@@ -114,7 +114,7 @@ def test_question_bank_has_10_dbms_questions() -> None:
 
 def test_student_answers_matrix_and_print_table() -> None:
     """Score 5 student answers across 2 DBMS questions, assert sensible marks, and print table."""
-    rows: list[tuple[str, str, float, float, float, str]] = []
+    rows: list[tuple[str, str, str, int, int, str]] = []
 
     for q_id, label, transcript, duration_s, check_fn in SAMPLE_CASES:
         question = get_question_by_id(q_id)
@@ -127,26 +127,23 @@ def test_student_answers_matrix_and_print_table() -> None:
             f"{q_id} [{label}] unexpected subject_score={subj['subject_score']} "
             f"concepts={subj['concepts']}"
         )
-        vias = ", ".join(f"{c['id']}:{c['via']}({c['similarity']:.2f})" for c in subj["concepts"])
-        rows.append(
-            (
-                q_id,
-                label,
-                subj["subject_score"],
-                subj["max_marks"],
-                comm["score_out_of_10"],
-                vias,
-            )
-        )
+        covered_ids = [c["id"] for c in subj["concepts"] if c["covered"]]
+        covered_str = f"{len(covered_ids)}/{len(subj['concepts'])} ({','.join(covered_ids) or '-'})"
+        via_str = ", ".join(f"{c['id']}:{c['via']}({c['similarity']:.2f})" for c in subj["concepts"])
+        marks_str = f"{subj['subject_score']:.1f}/{subj['max_marks']:.1f}"
+        rows.append((q_id, label, marks_str, covered_str, comm["score_out_of_10"], via_str))
 
     print("\n=== Scorer Evaluation Results Table ===")
-    header = f"{'Question':<8} | {'Answer Type':<12} | {'Subject':<9} | {'Comm/10':<7} | Concept Paths"
+    header = (
+        f"{'Question':<8} | {'Answer Type':<12} | {'Marks':<9} | "
+        f"{'Covered Concepts':<18} | {'Comm/10':<7} | Via"
+    )
     print(header)
-    print("-" * 105)
-    for q_id, label, subj_score, max_marks, comm_score, vias in rows:
+    print("-" * 120)
+    for q_id, label, marks_str, covered_str, comm_score, via_str in rows:
         print(
-            f"{q_id:<8} | {label:<12} | {subj_score:>4.1f}/{max_marks:<4.1f} | "
-            f"{comm_score:>7.2f} | {vias}"
+            f"{q_id:<8} | {label:<12} | {marks_str:<9} | "
+            f"{covered_str:<18} | {comm_score:>7.2f} | {via_str}"
         )
 
 
@@ -179,9 +176,11 @@ def test_borderline_routing_and_ollama_fallback() -> None:
         "app.scorer.router.route_request",
         return_value={"routed_to": "full_llm", "reasoning": "ok", "latency_ms": 0.1},
     ), patch(
-        "app.scorer.ollama.chat",
-        return_value={"message": {"content": '{"covered": true, "evidence": "fast retrieval"}'}},
-    ):
+        "app.scorer.ollama.Client",
+    ) as mock_client_cls:
+        mock_client_cls.return_value.chat.return_value = {
+            "message": {"content": '{"covered": true, "evidence": "fast retrieval"}'}
+        }
         res_llm = score_answer("It accelerates database reads.", question, config=cfg)
     assert res_llm["concepts"][0]["covered"] is True
     assert res_llm["concepts"][0]["via"] == "ollama_llm"
@@ -198,9 +197,9 @@ def test_borderline_routing_and_ollama_fallback() -> None:
         "app.scorer.router.route_request",
         return_value={"routed_to": "full_llm", "reasoning": "ok", "latency_ms": 0.1},
     ), patch(
-        "app.scorer.ollama.chat",
-        side_effect=ConnectionError("Ollama down"),
-    ):
+        "app.scorer.ollama.Client",
+    ) as mock_client_cls:
+        mock_client_cls.return_value.chat.side_effect = ConnectionError("Ollama down")
         res_down = score_answer("It accelerates database reads.", question, config=cfg)
     assert res_down["concepts"][0]["covered"] is True
     assert res_down["concepts"][0]["via"] == "ollama_fallback_similarity"
@@ -221,6 +220,14 @@ def test_borderline_routing_and_ollama_fallback() -> None:
     assert res_fb["concepts"][0]["covered"] is False
     assert res_fb["concepts"][0]["via"] == "router_similarity_fallback"
     assert res_fb["subject_score"] == 0.0
+
+
+def test_grammar_fallback_rules_when_languagetool_unavailable() -> None:
+    """Rule-based grammar fallback flags repeated words, lowercase starts, and short sentences."""
+    with patch("app.scorer._get_language_tool", return_value=None):
+        res = communication_score("the the database. ok.", duration_seconds=5.0)
+    assert res["grammar_errors"] >= 3
+    assert 0.0 <= res["score_out_of_10"] <= 10.0
 
 
 def test_communication_score_fillers_and_pace() -> None:

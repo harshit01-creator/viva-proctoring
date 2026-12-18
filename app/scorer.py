@@ -134,7 +134,8 @@ def _judge_borderline_with_ollama(
         f'Student transcript: "{transcript}"\n'
         'Reply ONLY with JSON matching {"covered": boolean, "evidence": "<short phrase>"}.'
     )
-    response = ollama.chat(
+    client = ollama.Client(timeout=5.0)
+    response = client.chat(
         model=config.ollama_model,
         messages=[{"role": "user", "content": prompt}],
         format="json",
@@ -273,15 +274,26 @@ def _find_fillers(transcript_lower: str, filler_words: list[str]) -> list[str]:
 
 
 def _count_grammar_errors_fallback(transcript: str) -> int:
-    """Lightweight offline grammar heuristic used only if Java/LanguageTool is unavailable."""
+    """Rule-based fallback grammar check used if Java/LanguageTool fails to start.
+
+    Checks:
+    1. Repeated adjacent words (e.g., "the the").
+    2. Missing capital letter at the start of a sentence.
+    3. Very short sentence fragments (< 3 words).
+    """
     errors = 0
-    # Repeated adjacent words (e.g., "the the", "is is").
+    # 1. Repeated adjacent words.
     errors += len(re.findall(r"\b([a-z]+)\s+\1\b", transcript.lower()))
-    # Obvious 'a' before vowel sound (excluding common 'u'/'eu' consonant-like starts).
-    errors += len(re.findall(r"\ba\s+[aeio][a-z]+\b", transcript.lower()))
-    # Common subject-verb mismatches in spoken transcripts.
-    errors += len(re.findall(r"\b(?:he|she|it)\s+(?:dont|don't|have|are)\b", transcript.lower()))
-    errors += len(re.findall(r"\b(?:they|we)\s+is\b", transcript.lower()))
+
+    # 2. Missing capital at sentence start + 3. very short sentences (< 3 words).
+    sentences = _split_sentences(transcript)
+    for sentence in sentences:
+        alpha_match = re.search(r"[A-Za-z]", sentence)
+        if alpha_match and alpha_match.group(0).islower():
+            errors += 1
+        words = re.findall(r"[A-Za-z0-9']+", sentence)
+        if 0 < len(words) < 3:
+            errors += 1
     return errors
 
 

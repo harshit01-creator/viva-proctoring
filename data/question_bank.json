@@ -1,0 +1,294 @@
+[
+  {
+    "q_id": "DBMS-01",
+    "question": "What is normalization?",
+    "max_marks": 5,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "reduces data redundancy",
+        "keywords": ["redundancy", "redundant", "duplicate", "duplication", "repetition"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "organizes data into related tables",
+        "keywords": ["tables", "relations", "decompose", "split"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "removes insertion, update, deletion anomalies",
+        "keywords": ["anomaly", "anomalies", "insertion", "deletion"],
+        "marks": 1
+      },
+      {
+        "id": "c4",
+        "text": "uses normal forms like 1NF 2NF 3NF",
+        "keywords": ["1nf", "2nf", "3nf", "bcnf", "normal form"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-02",
+    "question": "Explain ACID properties in database transactions.",
+    "max_marks": 5,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "atomicity means all operations succeed or none are applied",
+        "keywords": ["atomicity", "atomic", "all or nothing", "rollback"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "consistency preserves database rules and constraints",
+        "keywords": ["consistency", "consistent", "valid state", "constraints"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "isolation prevents concurrent transactions from interfering",
+        "keywords": ["isolation", "isolated", "concurrent", "interference"],
+        "marks": 1
+      },
+      {
+        "id": "c4",
+        "text": "durability ensures committed changes survive crashes",
+        "keywords": ["durability", "durable", "permanent", "crash"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-03",
+    "question": "What is the difference between a primary key and a foreign key?",
+    "max_marks": 5,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "primary key uniquely identifies each row in a table",
+        "keywords": ["primary key", "uniquely", "unique identifier", "row"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "primary key cannot contain null or duplicate values",
+        "keywords": ["not null", "null", "no duplicates", "distinct"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "foreign key references a primary key in another table",
+        "keywords": ["foreign key", "references", "another table", "parent table"],
+        "marks": 1
+      },
+      {
+        "id": "c4",
+        "text": "foreign key enforces referential integrity between tables",
+        "keywords": ["referential integrity", "relationship", "link", "integrity"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-04",
+    "question": "What is database indexing and how does a B-Tree index improve query speed?",
+    "max_marks": 5,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "index is a lookup data structure that speeds up record retrieval",
+        "keywords": ["index", "lookup", "faster retrieval", "speed up"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "avoids full table scans during search queries",
+        "keywords": ["full table scan", "table scan", "sequential scan"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "B-Tree keeps keys sorted in a balanced hierarchy for logarithmic search",
+        "keywords": ["b-tree", "btree", "balanced", "logarithmic", "sorted"],
+        "marks": 1
+      },
+      {
+        "id": "c4",
+        "text": "indexes add storage overhead and slow down writes",
+        "keywords": ["write overhead", "storage overhead", "slower insert", "tradeoff"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-05",
+    "question": "Explain the difference between INNER JOIN and LEFT JOIN.",
+    "max_marks": 4,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "inner join returns only rows with matching keys in both tables",
+        "keywords": ["inner join", "matching rows", "both tables", "intersection"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "left join returns all rows from the left table",
+        "keywords": ["left join", "all rows", "left table"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "unmatched right table columns appear as null in a left join",
+        "keywords": ["null", "unmatched", "no match"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-06",
+    "question": "What is a deadlock in DBMS and how can it be handled?",
+    "max_marks": 5,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "deadlock occurs when transactions wait cyclically for locks held by each other",
+        "keywords": ["deadlock", "circular wait", "wait for each other", "cycle"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "prevention uses lock ordering or timestamp protocols like wait-die",
+        "keywords": ["prevention", "wait-die", "wound-wait", "lock ordering", "timestamp"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "detection builds a wait-for graph to find cycles",
+        "keywords": ["wait-for graph", "detection", "cycle detection"],
+        "marks": 1
+      },
+      {
+        "id": "c4",
+        "text": "recovery aborts or rolls back a victim transaction to release locks",
+        "keywords": ["victim", "rollback", "abort", "kill"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-07",
+    "question": "Explain functional dependency and transitive dependency.",
+    "max_marks": 4,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "functional dependency means one attribute uniquely determines another attribute",
+        "keywords": ["functional dependency", "uniquely determines", "determinant"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "transitive dependency happens when A determines B and B determines C",
+        "keywords": ["transitive", "indirectly", "a determines b", "b determines c"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "removing transitive dependencies achieves third normal form 3NF",
+        "keywords": ["3nf", "third normal form", "remove transitive"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-08",
+    "question": "What is the difference between DELETE, TRUNCATE, and DROP in SQL?",
+    "max_marks": 5,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "delete is DML that removes selected rows using a WHERE clause",
+        "keywords": ["delete", "dml", "where", "specific rows"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "delete can be rolled back inside a transaction",
+        "keywords": ["rollback", "undo", "transaction log"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "truncate is DDL that rapidly removes all rows while keeping table structure",
+        "keywords": ["truncate", "ddl", "all rows", "keeps structure"],
+        "marks": 1
+      },
+      {
+        "id": "c4",
+        "text": "drop removes both the table data and its schema definition",
+        "keywords": ["drop", "schema", "entire table", "structure removed"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-09",
+    "question": "What is concurrency control and how does two-phase locking work?",
+    "max_marks": 5,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "concurrency control coordinates simultaneous transactions to preserve consistency",
+        "keywords": ["concurrency", "simultaneous", "serializability", "consistency"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "two-phase locking separates lock acquisition and lock release into two phases",
+        "keywords": ["two-phase", "2pl", "growing phase", "shrinking phase"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "shared locks allow concurrent reads while exclusive locks serialize writes",
+        "keywords": ["shared lock", "exclusive lock", "read lock", "write lock"],
+        "marks": 1
+      },
+      {
+        "id": "c4",
+        "text": "strict two-phase locking holds exclusive locks until commit or abort",
+        "keywords": ["strict 2pl", "commit", "cascading rollback"],
+        "marks": 1
+      }
+    ]
+  },
+  {
+    "q_id": "DBMS-10",
+    "question": "Explain the difference between OLTP and OLAP systems.",
+    "max_marks": 4,
+    "concepts": [
+      {
+        "id": "c1",
+        "text": "OLTP handles high volume short real-time operational transactions",
+        "keywords": ["oltp", "transactional", "real-time", "short queries", "operational"],
+        "marks": 2
+      },
+      {
+        "id": "c2",
+        "text": "OLAP supports complex analytical queries over historical aggregated data",
+        "keywords": ["olap", "analytical", "historical", "aggregation", "data warehouse"],
+        "marks": 1
+      },
+      {
+        "id": "c3",
+        "text": "OLTP favors normalized schemas whereas OLAP uses denormalized star schemas",
+        "keywords": ["normalized", "denormalized", "star schema", "snowflake"],
+        "marks": 1
+      }
+    ]
+  }
+]

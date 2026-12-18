@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session as OrmSession
 
 from app.database import get_db
-from app.models import Incident, Session, Student
+from app.models import Answer, Incident, Session, Student
 from app.schemas import (
+    AnswerSubmitRequest,
+    AnswerSubmitResponse,
     IncidentOut,
     SessionEventRequest,
     SessionEventResponse,
@@ -16,6 +18,7 @@ from app.schemas import (
     SessionStartRequest,
     SessionStartResponse,
 )
+from app.scorer import communication_score, get_question_by_id, score_answer
 
 router = APIRouter(prefix="/session", tags=["session"])
 
@@ -94,12 +97,49 @@ def log_session_event(
     return SessionEventResponse(status="logged")
 
 
+@router.post("/{session_id}/answer", response_model=AnswerSubmitResponse)
+def submit_session_answer(
+    session_id: str,
+    request: AnswerSubmitRequest,
+    db: OrmSession = Depends(get_db),
+) -> AnswerSubmitResponse:
+    """Score a student answer and persist the Answer row in SQLite."""
+    _get_session_or_404(db, session_id)
+    question = get_question_by_id(request.question_id)
+    if question is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Question '{request.question_id}' not found in question bank.",
+        )
+
+    subject_result = score_answer(request.transcript, question)
+    comm_result = communication_score(request.transcript, request.duration_seconds)
+
+    answer_row = Answer(
+        session_id=session_id,
+        question_id=request.question_id,
+        transcript=request.transcript,
+        subject_score=subject_result["subject_score"],
+        comm_score=comm_result["score_out_of_10"],
+    )
+    db.add(answer_row)
+    db.commit()
+
+    return AnswerSubmitResponse(
+        question_id=request.question_id,
+        subject_score=subject_result["subject_score"],
+        max_marks=subject_result["max_marks"],
+        concepts=subject_result["concepts"],
+        communication=comm_result,
+    )
+
+
 @router.get("/{session_id}/report", response_model=SessionReportResponse)
 def get_session_report(
     session_id: str,
     db: OrmSession = Depends(get_db),
 ) -> SessionReportResponse:
-    """Return a consolidated session report with stub scores and logged incidents."""
+    """Return a consolidated session report with aggregated scores and logged incidents."""
     session = _get_session_or_404(db, session_id)
     incidents = (
         db.query(Incident)
@@ -107,9 +147,22 @@ def get_session_report(
         .order_by(Incident.id.asc())
         .all()
     )
+    answers = (
+        db.query(Answer)
+        .filter(Answer.session_id == session_id)
+        .order_by(Answer.id.asc())
+        .all()
+    )
+    subject_total = round(
+        sum(a.subject_score for a in answers if a.subject_score is not None),
+        2,
+    )
+    comm_scores = [a.comm_score for a in answers if a.comm_score is not None]
+    comm_avg = round(sum(comm_scores) / len(comm_scores), 2) if comm_scores else 0.0
+
     return SessionReportResponse(
-        subject_score=0.0,
-        communication_score=0.0,
+        subject_score=subject_total,
+        communication_score=comm_avg,
         incidents=[IncidentOut.model_validate(item) for item in incidents],
         status=session.status,
     )

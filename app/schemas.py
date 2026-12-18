@@ -61,6 +61,44 @@ class SessionReportResponse(BaseModel):
     status: str
 
 
+class ConceptScoreOut(BaseModel):
+    """Per-concept grading explanation returned by the answer scorer."""
+
+    id: str
+    covered: bool
+    via: str
+    similarity: float
+
+
+class CommunicationScoreOut(BaseModel):
+    """Speech delivery and grammar evaluation payload."""
+
+    score_out_of_10: float
+    fluency: float
+    grammar_errors: int
+    words_per_minute: float
+    filler_count: int
+    fillers_found: list[str]
+
+
+class AnswerSubmitRequest(BaseModel):
+    """Request payload for submitting a transcribed student answer."""
+
+    question_id: str = Field(..., min_length=1, description="Question ID from question bank.")
+    transcript: str = Field(..., description="Transcribed student answer text.")
+    duration_seconds: float = Field(..., gt=0.0, description="Answer speaking duration in seconds.")
+
+
+class AnswerSubmitResponse(BaseModel):
+    """Response payload containing subject score, concept breakdown, and communication score."""
+
+    question_id: str
+    subject_score: float
+    max_marks: float
+    concepts: list[ConceptScoreOut]
+    communication: CommunicationScoreOut
+
+
 class RouterMetricsOut(BaseModel):
     """Live system resource and queue metrics collected by the router."""
 

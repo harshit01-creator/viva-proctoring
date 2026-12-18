@@ -1,0 +1,12 @@
+{
+  "full_llm_max_ram_percent": 70.0,
+  "full_llm_max_cpu_percent": 70.0,
+  "fallback_max_ram_percent": 85.0,
+  "fallback_max_cpu_percent": 85.0,
+  "queue_max_wait_seconds": 2.0,
+  "queue_max_size": 16,
+  "cache_max_size": 128,
+  "cache_similarity_threshold": 0.85,
+  "decision_history_limit": 20,
+  "cpu_sample_interval_seconds": 0.0
+}

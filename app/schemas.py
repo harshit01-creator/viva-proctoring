@@ -59,3 +59,34 @@ class SessionReportResponse(BaseModel):
     communication_score: float
     incidents: list[IncidentOut]
     status: str
+
+
+class RouterMetricsOut(BaseModel):
+    """Live system resource and queue metrics collected by the router."""
+
+    ram_percent: float
+    cpu_percent: float
+    active_sessions: int
+    queue_length: int
+    cache_size: int
+
+
+class RoutingDecisionOut(BaseModel):
+    """Recorded routing decision entry."""
+
+    task_type: str
+    routed_to: str
+    reasoning: str
+    latency_ms: float
+    timestamp: str
+    ram_percent: float
+    cpu_percent: float
+    active_sessions: int
+    queue_length: int
+
+
+class RouterStatusResponse(BaseModel):
+    """Response payload for GET /router/status."""
+
+    metrics: RouterMetricsOut
+    recent_decisions: list[RoutingDecisionOut]

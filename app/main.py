@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import init_db
+from app.routers.router_status import router as router_status_router
 from app.routers.session import router as session_router
 from app.schemas import HealthResponse
 
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(session_router)
+    application.include_router(router_status_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["health"])
     def health_check() -> HealthResponse:

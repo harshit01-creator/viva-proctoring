@@ -38,3 +38,5 @@ ENV/
 
 # Uploaded / runtime data
 data/uploads/
+data/incidents/
+data/models/

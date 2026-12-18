@@ -1,0 +1,12 @@
+{
+  "yolo_model_path": "data/models/yolov8n.pt",
+  "yolo_imgsz": 480,
+  "yolo_conf": 0.45,
+  "target_objects": ["cell phone", "laptop", "book"],
+  "consecutive_object_detections": 2,
+  "face_landmarker_path": "data/models/face_landmarker.task",
+  "no_face_seconds": 3.0,
+  "gaze_away_seconds": 3.0,
+  "gaze_yaw_threshold_degrees": 25.0,
+  "incidents_dir": "data/incidents"
+}

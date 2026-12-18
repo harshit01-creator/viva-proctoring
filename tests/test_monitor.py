@@ -1,0 +1,207 @@
+"""Tests for Module 2: live malpractice monitor (YOLOv8n + MediaPipe) and /frame endpoint."""
+
+from collections.abc import Generator
+from pathlib import Path
+from unittest.mock import patch
+
+import cv2
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.database import Base, get_db
+from app.main import create_app
+from app.models import Incident
+from app.monitor import (
+    MonitorConfig,
+    process_frame,
+    process_frame_with_details,
+    reset_session_state,
+)
+
+ASSETS_DIR = Path("tests/assets")
+
+
+@pytest.fixture()
+def monitor_db(tmp_path: Path) -> Generator[tuple[sessionmaker, MonitorConfig], None, None]:
+    """Provide an isolated SQLite session factory and temp incidents directory."""
+    reset_session_state()
+    db_file = tmp_path / "test_monitor.db"
+    engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    import app.models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+    cfg = MonitorConfig(incidents_dir=str(tmp_path / "incidents"))
+    yield TestingSessionLocal, cfg
+    reset_session_state()
+
+
+def test_monitor_assets_flags_and_latency(
+    monitor_db: tuple[sessionmaker, MonitorConfig],
+) -> None:
+    """Assert normal, multiple_faces, no_face (>3s), and cell_phone (2x) flags + print latency."""
+    SessionMaker, cfg = monitor_db
+    latencies: list[float] = []
+
+    normal_img = cv2.imread(str(ASSETS_DIR / "normal_face.jpg"))
+    two_faces_img = cv2.imread(str(ASSETS_DIR / "two_faces.jpg"))
+    no_face_img = cv2.imread(str(ASSETS_DIR / "no_face.jpg"))
+    phone_img = cv2.imread(str(ASSETS_DIR / "phone.jpg"))
+    assert normal_img is not None
+    assert two_faces_img is not None
+    assert no_face_img is not None
+    assert phone_img is not None
+
+    db = SessionMaker()
+    try:
+        # Warm up YOLO + FaceLandmarker once before measuring per-frame latencies.
+        process_frame_with_details("warmup-sess", normal_img, timestamp_s=0.0, db=db, config=cfg)
+        reset_session_state("warmup-sess")
+
+        # 1. Normal face -> 0 flags
+        flags_normal, det_normal = process_frame_with_details(
+            "sess-normal", normal_img, timestamp_s=0.0, db=db, config=cfg
+        )
+        latencies.append(det_normal["latency_ms"])
+        assert flags_normal == []
+
+        # 2. Two faces -> multiple_faces flag immediately + saved frame + DB row
+        flags_multi, det_multi = process_frame_with_details(
+            "sess-multi", two_faces_img, timestamp_s=0.0, db=db, config=cfg
+        )
+        latencies.append(det_multi["latency_ms"])
+        assert [f["type"] for f in flags_multi] == ["multiple_faces"]
+        assert Path(flags_multi[0]["frame_path"]).is_file()
+
+        # 3. No face -> absent <=3s ok, absent >3s triggers no_face
+        flags_absent_1, det_abs_1 = process_frame_with_details(
+            "sess-absent", no_face_img, timestamp_s=0.0, db=db, config=cfg
+        )
+        latencies.append(det_abs_1["latency_ms"])
+        assert flags_absent_1 == []
+
+        flags_absent_2, det_abs_2 = process_frame_with_details(
+            "sess-absent", no_face_img, timestamp_s=3.5, db=db, config=cfg
+        )
+        latencies.append(det_abs_2["latency_ms"])
+        assert [f["type"] for f in flags_absent_2] == ["no_face"]
+
+        # 4. Phone -> 1st detection does not flag; 2nd consecutive detection flags cell_phone
+        flags_phone_1, det_p1 = process_frame_with_details(
+            "sess-phone", phone_img, timestamp_s=0.0, db=db, config=cfg
+        )
+        latencies.append(det_p1["latency_ms"])
+        assert "cell_phone" not in [f["type"] for f in flags_phone_1]
+
+        flags_phone_2, det_p2 = process_frame_with_details(
+            "sess-phone", phone_img, timestamp_s=0.5, db=db, config=cfg
+        )
+        latencies.append(det_p2["latency_ms"])
+        assert "cell_phone" in [f["type"] for f in flags_phone_2]
+
+        stored_rows = db.query(Incident).all()
+        stored_types = {row.type for row in stored_rows}
+        assert {"multiple_faces", "no_face", "cell_phone"}.issubset(stored_types)
+        for row in stored_rows:
+            assert row.latency_ms is not None and row.latency_ms > 0.0
+            assert row.frame_path and Path(row.frame_path).is_file()
+    finally:
+        db.close()
+
+    avg_ms = sum(latencies) / len(latencies)
+    max_ms = max(latencies)
+    print(f"\n=== Monitor Per-Frame Latency ({len(latencies)} frames) ===")
+    print(f"Average latency: {avg_ms:.2f} ms | Max latency: {max_ms:.2f} ms")
+
+
+def test_monitor_gaze_away_threshold_over_3_seconds(
+    monitor_db: tuple[sessionmaker, MonitorConfig],
+) -> None:
+    """gaze_away flags only when head yaw exceeds threshold for > 3 seconds."""
+    SessionMaker, cfg = monitor_db
+    normal_img = cv2.imread(str(ASSETS_DIR / "normal_face.jpg"))
+    assert normal_img is not None
+
+    db = SessionMaker()
+    try:
+        with patch("app.monitor._detect_objects", return_value=[]), patch(
+            "app.monitor._detect_faces_and_yaw",
+            return_value={"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 40.0},
+        ):
+            first = process_frame("sess-gaze", normal_img, timestamp_s=10.0, db=db, config=cfg)
+            second = process_frame("sess-gaze", normal_img, timestamp_s=12.5, db=db, config=cfg)
+            third = process_frame("sess-gaze", normal_img, timestamp_s=13.5, db=db, config=cfg)
+
+        assert first == []
+        assert second == []
+        assert len(third) == 1
+        assert third[0]["type"] == "gaze_away"
+        assert third[0]["confidence"] > 0.0
+    finally:
+        db.close()
+
+
+@pytest.fixture()
+def monitor_client(
+    tmp_path: Path,
+) -> Generator[tuple[TestClient, MonitorConfig], None, None]:
+    """Isolated TestClient wired to temporary DB and monitor config."""
+    reset_session_state()
+    db_file = tmp_path / "test_monitor_api.db"
+    engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    import app.models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    cfg = MonitorConfig(incidents_dir=str(tmp_path / "incidents"))
+    test_app = create_app()
+    test_app.dependency_overrides[get_db] = override_get_db
+    with TestClient(test_app) as client:
+        yield client, cfg
+    reset_session_state()
+
+
+def test_post_session_frame_endpoint_logs_incident(
+    monitor_client: tuple[TestClient, MonitorConfig],
+) -> None:
+    """POST /session/{id}/frame analyzes uploaded image and logs Incident in report."""
+    client, cfg = monitor_client
+    start_resp = client.post(
+        "/session/start",
+        json={"student_id": "stu-mon-1", "question_set_id": "dbms"},
+    )
+    session_id = start_resp.json()["session_id"]
+
+    two_faces_bytes = (ASSETS_DIR / "two_faces.jpg").read_bytes()
+    with patch("app.routers.session.load_monitor_config", return_value=cfg):
+        frame_resp = client.post(
+            f"/session/{session_id}/frame",
+            files={"frame": ("two_faces.jpg", two_faces_bytes, "image/jpeg")},
+        )
+
+    assert frame_resp.status_code == 200
+    body = frame_resp.json()
+    assert body["session_id"] == session_id
+    assert body["latency_ms"] > 0.0
+    assert [f["type"] for f in body["flags"]] == ["multiple_faces"]
+
+    report = client.get(f"/session/{session_id}/report").json()
+    assert len(report["incidents"]) == 1
+    assert report["incidents"][0]["type"] == "multiple_faces"
+    assert report["incidents"][0]["latency_ms"] == body["latency_ms"]

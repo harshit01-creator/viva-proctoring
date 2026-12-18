@@ -53,6 +53,25 @@ class IncidentOut(BaseModel):
     timestamp: str
     frame_path: str | None = None
     confidence: float | None = None
+    latency_ms: float | None = None
+
+
+class MonitorFlagOut(BaseModel):
+    """Single malpractice flag emitted by the live monitor."""
+
+    type: str
+    timestamp: str
+    confidence: float
+    frame_path: str
+    latency_ms: float
+
+
+class FrameProcessResponse(BaseModel):
+    """Response payload returned by POST /session/{id}/frame."""
+
+    session_id: str
+    flags: list[MonitorFlagOut]
+    latency_ms: float
 
 
 class SessionReportResponse(BaseModel):

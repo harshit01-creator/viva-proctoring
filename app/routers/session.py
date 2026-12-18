@@ -4,16 +4,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.database import get_db
-from app.identity import load_identity_config, verify_identity
+from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
+from app.monitor import load_monitor_config, process_frame_with_details
 from app.schemas import (
     AnswerSubmitRequest,
     AnswerSubmitResponse,
+    FrameProcessResponse,
     IncidentOut,
     SessionEventRequest,
     SessionEventResponse,
@@ -203,6 +205,33 @@ def log_session_event(
     db.add(incident)
     db.commit()
     return SessionEventResponse(status="logged")
+
+
+@router.post("/{session_id}/frame", response_model=FrameProcessResponse)
+async def process_session_frame(
+    session_id: str,
+    frame: UploadFile = File(...),
+    db: OrmSession = Depends(get_db),
+) -> FrameProcessResponse:
+    """Inspect an uploaded webcam frame for malpractice and log any triggered incidents."""
+    session = _get_session_or_404(db, session_id)
+    _ensure_session_not_blocked(session)
+
+    frame_bytes = await frame.read()
+    frame_bgr = decode_image(frame_bytes)
+    if frame_bgr is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Uploaded frame could not be decoded as an image.",
+        )
+
+    cfg = load_monitor_config()
+    flags, inspection = process_frame_with_details(session_id, frame_bgr, db=db, config=cfg)
+    return FrameProcessResponse(
+        session_id=session_id,
+        flags=flags,
+        latency_ms=inspection["latency_ms"],
+    )
 
 
 @router.post("/{session_id}/answer", response_model=AnswerSubmitResponse)

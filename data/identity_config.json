@@ -1,0 +1,6 @@
+{
+  "model_name": "buffalo_s",
+  "det_size": [320, 320],
+  "cosine_distance_threshold": 0.60,
+  "uploads_dir": "data/uploads"
+}

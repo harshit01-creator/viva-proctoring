@@ -24,6 +24,9 @@ class SessionStartResponse(BaseModel):
     session_id: str
     identity_verified: bool
     first_question: str
+    distance: float | None = None
+    threshold: float | None = None
+    status: str = "active"
 
 
 class SessionEventRequest(BaseModel):

@@ -473,3 +473,51 @@ def test_post_answer_stores_scores_and_updates_report(scorer_client: TestClient)
     report = report_resp.json()
     assert report["subject_score"] == body["subject_score"]
     assert report["communication_score"] == body["communication"]["score_out_of_10"]
+
+
+RELATED_WRONG_CASES = [
+    (
+        "DBMS-01",
+        "wrong_kw_1",
+        "Normalization intentionally increases data redundancy by duplicating rows across unlinked tables so 1NF 2NF 3NF anomalies happen faster.",
+    ),
+    (
+        "DBMS-01",
+        "wrong_kw_2",
+        "In normalization, we merge all tables into one giant table to create insertion and deletion anomalies and maximize repetition.",
+    ),
+    (
+        "DBMS-01",
+        "wrong_kw_3",
+        "Normal forms like 1NF 2NF 3NF are used to copy duplicate records everywhere and avoid splitting relations.",
+    ),
+    (
+        "DBMS-02",
+        "wrong_kw_1",
+        "Atomicity means partial operations are saved even after a rollback, and consistency lets transactions violate constraints.",
+    ),
+    (
+        "DBMS-02",
+        "wrong_kw_2",
+        "Isolation allows concurrent transactions to freely overwrite each other while durability deletes committed changes on every crash.",
+    ),
+    (
+        "DBMS-02",
+        "wrong_kw_3",
+        "ACID drops isolation and durability so concurrent updates interfere and permanent data disappears during rollback.",
+    ),
+]
+
+
+def test_related_but_wrong_keyword_trap_report() -> None:
+    """Evaluate 3 related-but-wrong keyword-containing answers per 2 questions and report marks."""
+    print("\n=== Related-But-Wrong (Keyword Trap) Report ===")
+    print(f"{'Question':<8} | {'Case':<11} | {'Marks':<9} | Concept Vias")
+    print("-" * 95)
+    for q_id, label, transcript in RELATED_WRONG_CASES:
+        question = get_question_by_id(q_id)
+        assert question is not None
+        res = score_answer(transcript, question)
+        vias = ", ".join(f"{c['id']}:{c['via']}" for c in res["concepts"])
+        print(f"{q_id:<8} | {label:<11} | {res['subject_score']:>4.1f}/{res['max_marks']:<4.1f} | {vias}")
+        assert res["subject_score"] >= 0.0

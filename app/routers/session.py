@@ -1,12 +1,15 @@
-"""Session endpoints for starting sessions, logging incidents, and fetching reports."""
+"""Session endpoints for starting sessions, logging incidents, scoring answers, and reports."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session as OrmSession
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.database import get_db
+from app.identity import load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
 from app.schemas import (
     AnswerSubmitRequest,
@@ -25,12 +28,23 @@ router = APIRouter(prefix="/session", tags=["session"])
 STUB_FIRST_QUESTION = "Explain the difference between a process and a thread."
 
 
-def _ensure_student(db: OrmSession, student_id: str) -> Student:
-    """Return an existing student or create a placeholder record for stub sessions."""
+def _ensure_student(
+    db: OrmSession,
+    student_id: str,
+    enrollment_photo_path: str | None = None,
+) -> Student:
+    """Return an existing student or create a record, updating enrollment path if supplied."""
     student = db.get(Student, student_id)
     if student is not None:
+        if enrollment_photo_path is not None:
+            student.enrollment_photo_path = enrollment_photo_path
+            db.flush()
         return student
-    student = Student(id=student_id, name=f"Student {student_id}", enrollment_photo_path=None)
+    student = Student(
+        id=student_id,
+        name=f"Student {student_id}",
+        enrollment_photo_path=enrollment_photo_path,
+    )
     db.add(student)
     db.flush()
     return student
@@ -47,17 +61,109 @@ def _get_session_or_404(db: OrmSession, session_id: str) -> Session:
     return session
 
 
+def _ensure_session_not_blocked(session: Session) -> None:
+    """Reject operations on sessions blocked due to failed identity verification."""
+    if session.status == "blocked" or not session.identity_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Session '{session.id}' is blocked due to failed identity verification.",
+        )
+
+
+def _save_upload_file(upload: StarletteUploadFile, target_dir: Path, filename_prefix: str) -> Path:
+    """Persist an uploaded image to disk and return its path."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    suffix = Path(upload.filename or "photo.jpg").suffix or ".jpg"
+    dest = target_dir / f"{filename_prefix}{suffix}"
+    dest.write_bytes(upload.file.read())
+    return dest
+
+
 @router.post("/start", response_model=SessionStartResponse)
-def start_session(
-    request: SessionStartRequest,
+async def start_session(
+    request: Request,
     db: OrmSession = Depends(get_db),
 ) -> SessionStartResponse:
-    """Start a new viva proctoring session with stubbed identity and first question."""
-    _ensure_student(db, request.student_id)
+    """Start a viva session.
+
+    Supports multipart/form-data with enrollment_photo + webcam frame for live
+    identity verification (blocking the session on mismatch/invalid image), or
+    application/json for lightweight stub testing without photos.
+    """
+    content_type = request.headers.get("content-type", "").lower()
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        student_id = str(form.get("student_id", "")).strip()
+        question_set_id = str(form.get("question_set_id", "")).strip()
+        enrollment_photo = form.get("enrollment_photo")
+        frame_upload = form.get("frame")
+
+        if not student_id or not question_set_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="student_id and question_set_id are required.",
+            )
+        if not isinstance(enrollment_photo, StarletteUploadFile) or not isinstance(
+            frame_upload, StarletteUploadFile
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Both enrollment_photo and frame files are required.",
+            )
+
+        cfg = load_identity_config()
+        enroll_path = _save_upload_file(
+            enrollment_photo,
+            Path(cfg.uploads_dir),
+            f"{student_id}_{uuid4().hex[:8]}_enroll",
+        )
+        frame_bytes = await frame_upload.read()
+        verify_res = verify_identity(frame_bytes, enroll_path, config=cfg)
+
+        verified = bool(verify_res["verified"])
+        _ensure_student(db, student_id, enrollment_photo_path=str(enroll_path))
+        now = datetime.now(timezone.utc)
+        session = Session(
+            id=str(uuid4()),
+            student_id=student_id,
+            question_set_id=question_set_id,
+            status="active" if verified else "blocked",
+            started_at=now,
+            ended_at=None if verified else now,
+            identity_verified=verified,
+        )
+        db.add(session)
+        db.commit()
+
+        if not verified:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "session_id": session.id,
+                    "identity_verified": False,
+                    "status": "blocked",
+                    "distance": verify_res["distance"],
+                    "threshold": verify_res["threshold"],
+                    "reason": verify_res["reason"],
+                },
+            )
+
+        return SessionStartResponse(
+            session_id=session.id,
+            identity_verified=True,
+            first_question=STUB_FIRST_QUESTION,
+            distance=verify_res["distance"],
+            threshold=verify_res["threshold"],
+            status="active",
+        )
+
+    payload = SessionStartRequest.model_validate(await request.json())
+    _ensure_student(db, payload.student_id)
     session = Session(
         id=str(uuid4()),
-        student_id=request.student_id,
-        question_set_id=request.question_set_id,
+        student_id=payload.student_id,
+        question_set_id=payload.question_set_id,
         status="active",
         started_at=datetime.now(timezone.utc),
         ended_at=None,
@@ -78,8 +184,10 @@ def log_session_event(
     request: SessionEventRequest,
     db: OrmSession = Depends(get_db),
 ) -> SessionEventResponse:
-    """Persist an incident event for an existing viva session."""
-    _get_session_or_404(db, session_id)
+    """Persist an incident event for an active viva session."""
+    session = _get_session_or_404(db, session_id)
+    _ensure_session_not_blocked(session)
+
     raw_confidence = request.data.get("confidence")
     confidence = float(raw_confidence) if raw_confidence is not None else None
     raw_frame_path = request.data.get("frame_path")
@@ -104,7 +212,9 @@ def submit_session_answer(
     db: OrmSession = Depends(get_db),
 ) -> AnswerSubmitResponse:
     """Score a student answer and persist the Answer row in SQLite."""
-    _get_session_or_404(db, session_id)
+    session = _get_session_or_404(db, session_id)
+    _ensure_session_not_blocked(session)
+
     question = get_question_by_id(request.question_id)
     if question is None:
         raise HTTPException(

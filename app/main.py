@@ -1,17 +1,21 @@
-"""FastAPI application entrypoint with initial stub endpoints."""
+"""FastAPI application entrypoint with CORS, database setup, and routers."""
 
-from uuid import uuid4
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-from app.schemas import (
-    RouterStatusResponse,
-    SessionEventRequest,
-    SessionEventResponse,
-    SessionReportResponse,
-    SessionStartRequest,
-    SessionStartResponse,
-)
+from app.database import init_db
+from app.routers.session import router as session_router
+from app.schemas import HealthResponse
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    """Initialize SQLite schema when the application starts."""
+    init_db()
+    yield
 
 
 def create_app() -> FastAPI:
@@ -20,46 +24,23 @@ def create_app() -> FastAPI:
         title="Offline Viva Proctoring System",
         version="0.1.0",
         description="CPU-only offline viva proctoring and automated evaluation API.",
+        lifespan=lifespan,
     )
 
-    @application.post("/session/start", response_model=SessionStartResponse)
-    def start_session(request: SessionStartRequest) -> SessionStartResponse:
-        """Start a new viva proctoring session (stub)."""
-        return SessionStartResponse(
-            session_id=str(uuid4()),
-            status="stub",
-            message=f"Session start stub for candidate '{request.candidate_id}'.",
-        )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-    @application.post("/session/{session_id}/event", response_model=SessionEventResponse)
-    def record_session_event(
-        session_id: str,
-        request: SessionEventRequest,
-    ) -> SessionEventResponse:
-        """Ingest a proctoring or answer event for a session (stub)."""
-        return SessionEventResponse(
-            session_id=session_id,
-            event_type=request.event_type,
-            status="stub",
-            message="Session event stub.",
-        )
+    application.include_router(session_router)
 
-    @application.get("/session/{session_id}/report", response_model=SessionReportResponse)
-    def get_session_report(session_id: str) -> SessionReportResponse:
-        """Retrieve the consolidated viva proctoring report for a session (stub)."""
-        return SessionReportResponse(
-            session_id=session_id,
-            status="stub",
-            message="Session report stub.",
-        )
-
-    @application.get("/router/status", response_model=RouterStatusResponse)
-    def get_router_status() -> RouterStatusResponse:
-        """Retrieve current adaptive resource router status (stub)."""
-        return RouterStatusResponse(
-            status="stub",
-            message="Router status stub.",
-        )
+    @application.get("/health", response_model=HealthResponse, tags=["health"])
+    def health_check() -> HealthResponse:
+        """Return service health status."""
+        return HealthResponse(status="ok")
 
     return application
 

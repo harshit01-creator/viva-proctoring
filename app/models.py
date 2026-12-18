@@ -1,0 +1,83 @@
+"""SQLAlchemy ORM models for students, sessions, incidents, and answers."""
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+
+class Student(Base):
+    """Registered student record with reference enrollment photo path."""
+
+    __tablename__ = "students"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    enrollment_photo_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
+
+    sessions: Mapped[list["Session"]] = relationship(back_populates="student")
+
+
+class Session(Base):
+    """Viva examination session record."""
+
+    __tablename__ = "sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    student_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("students.id"),
+        nullable=False,
+        index=True,
+    )
+    question_set_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    identity_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    student: Mapped[Student] = relationship(back_populates="sessions")
+    incidents: Mapped[list["Incident"]] = relationship(back_populates="session")
+    answers: Mapped[list["Answer"]] = relationship(back_populates="session")
+
+
+class Incident(Base):
+    """Proctoring violation or flagged event recorded during a session."""
+
+    __tablename__ = "incidents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("sessions.id"),
+        nullable=False,
+        index=True,
+    )
+    type: Mapped[str] = mapped_column(String(64), nullable=False)
+    timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
+    frame_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    session: Mapped[Session] = relationship(back_populates="incidents")
+
+
+class Answer(Base):
+    """Transcribed and scored viva answer for a specific question."""
+
+    __tablename__ = "answers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("sessions.id"),
+        nullable=False,
+        index=True,
+    )
+    question_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subject_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    comm_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    session: Mapped[Session] = relationship(back_populates="answers")

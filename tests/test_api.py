@@ -1,62 +1,112 @@
-"""Tests for the FastAPI skeleton stub endpoints."""
+"""Pytest integration tests for the FastAPI skeleton endpoints."""
 
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.main import app
+from app.database import Base, get_db
+from app.main import create_app
 
-client = TestClient(app)
+
+@pytest.fixture()
+def client(tmp_path: Path) -> Generator[TestClient, None, None]:
+    """Provide a TestClient backed by an isolated temporary SQLite database."""
+    db_file = tmp_path / "test_viva.db"
+    engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    import app.models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    test_app = create_app()
+    test_app.dependency_overrides[get_db] = override_get_db
+
+    with TestClient(test_app) as test_client:
+        yield test_client
 
 
-def test_start_session_stub() -> None:
-    """POST /session/start returns a stub session payload with a generated ID."""
+def test_health_endpoint(client: TestClient) -> None:
+    """GET /health returns status ok."""
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_start_session_stub(client: TestClient) -> None:
+    """POST /session/start creates a session and returns stubbed verification and question."""
     response = client.post(
         "/session/start",
-        json={"candidate_id": "cand-001", "subject": "operating_systems"},
+        json={"student_id": "stu-001", "question_set_id": "os-set-1"},
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["status"] == "stub"
     assert isinstance(body["session_id"], str) and len(body["session_id"]) > 0
-    assert "cand-001" in body["message"]
+    assert body["identity_verified"] is True
+    assert isinstance(body["first_question"], str) and len(body["first_question"]) > 0
 
 
-def test_start_session_rejects_empty_candidate_id() -> None:
-    """POST /session/start validates non-empty candidate_id."""
-    response = client.post("/session/start", json={"candidate_id": ""})
-    assert response.status_code == 422
-
-
-def test_record_session_event_stub() -> None:
-    """POST /session/{id}/event echoes session_id and event_type in stub mode."""
-    response = client.post(
-        "/session/sess-123/event",
-        json={"event_type": "frame_check", "payload": {"frame_idx": 1}},
+def test_log_session_event_stub(client: TestClient) -> None:
+    """POST /session/{id}/event stores an incident and returns logged status."""
+    start_resp = client.post(
+        "/session/start",
+        json={"student_id": "stu-002", "question_set_id": "dbms-set-1"},
     )
-    assert response.status_code == 200
-    assert response.json() == {
-        "session_id": "sess-123",
-        "event_type": "frame_check",
-        "status": "stub",
-        "message": "Session event stub.",
+    session_id = start_resp.json()["session_id"]
+
+    event_resp = client.post(
+        f"/session/{session_id}/event",
+        json={
+            "type": "phone_detected",
+            "timestamp": "2026-12-18T19:00:00Z",
+            "data": {"confidence": 0.91, "frame_path": "data/uploads/frame_1.jpg"},
+        },
+    )
+    assert event_resp.status_code == 200
+    assert event_resp.json() == {"status": "logged"}
+
+
+def test_get_session_report_stub(client: TestClient) -> None:
+    """GET /session/{id}/report returns stub scores, incidents list, and session status."""
+    start_resp = client.post(
+        "/session/start",
+        json={"student_id": "stu-003", "question_set_id": "cn-set-1"},
+    )
+    session_id = start_resp.json()["session_id"]
+
+    report_resp = client.get(f"/session/{session_id}/report")
+    assert report_resp.status_code == 200
+    assert report_resp.json() == {
+        "subject_score": 0.0,
+        "communication_score": 0.0,
+        "incidents": [],
+        "status": "active",
     }
 
-
-def test_get_session_report_stub() -> None:
-    """GET /session/{id}/report returns the stub report payload."""
-    response = client.get("/session/sess-123/report")
-    assert response.status_code == 200
-    assert response.json() == {
-        "session_id": "sess-123",
-        "status": "stub",
-        "message": "Session report stub.",
-    }
-
-
-def test_get_router_status_stub() -> None:
-    """GET /router/status returns the stub router payload."""
-    response = client.get("/router/status")
-    assert response.status_code == 200
-    assert response.json() == {
-        "status": "stub",
-        "message": "Router status stub.",
-    }
+    client.post(
+        f"/session/{session_id}/event",
+        json={
+            "type": "gaze_away",
+            "timestamp": "2026-12-18T19:01:00Z",
+            "data": {"confidence": 0.85},
+        },
+    )
+    updated_report = client.get(f"/session/{session_id}/report")
+    assert updated_report.status_code == 200
+    body = updated_report.json()
+    assert len(body["incidents"]) == 1
+    assert body["incidents"][0]["type"] == "gaze_away"
+    assert body["incidents"][0]["confidence"] == 0.85

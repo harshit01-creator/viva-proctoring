@@ -1,51 +1,61 @@
-"""Pydantic request and response schemas for the API skeleton."""
+"""Pydantic request and response schemas for the Offline Viva Proctoring API."""
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class HealthResponse(BaseModel):
+    """Health-check response payload."""
+
+    status: str
 
 
 class SessionStartRequest(BaseModel):
-    """Request payload to start a new proctoring session."""
+    """Request payload to start a new viva session."""
 
-    candidate_id: str = Field(..., min_length=1, description="Unique candidate identifier.")
-    subject: str = Field(default="general", min_length=1, description="Viva subject name.")
+    student_id: str = Field(..., min_length=1, description="Unique student identifier.")
+    question_set_id: str = Field(..., min_length=1, description="Question set identifier.")
 
 
 class SessionStartResponse(BaseModel):
-    """Response payload returned when a session is initialized."""
+    """Response payload returned after starting a viva session."""
 
     session_id: str
-    status: str
-    message: str
+    identity_verified: bool
+    first_question: str
 
 
 class SessionEventRequest(BaseModel):
-    """Request payload representing a proctoring or viva event."""
+    """Request payload for logging a proctoring or session event."""
 
-    event_type: str = Field(..., min_length=1, description="Type of event submitted.")
-    payload: dict[str, Any] = Field(default_factory=dict, description="Optional event metadata.")
+    type: str = Field(..., min_length=1, description="Event or incident type.")
+    timestamp: str = Field(..., min_length=1, description="ISO-8601 event timestamp.")
+    data: dict[str, Any] = Field(default_factory=dict, description="Optional event metadata.")
 
 
 class SessionEventResponse(BaseModel):
-    """Response payload acknowledging an ingested session event."""
+    """Response payload confirming an event was logged."""
 
-    session_id: str
-    event_type: str
     status: str
-    message: str
+
+
+class IncidentOut(BaseModel):
+    """Serialized proctoring incident returned in session reports."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    type: str
+    timestamp: str
+    frame_path: str | None = None
+    confidence: float | None = None
 
 
 class SessionReportResponse(BaseModel):
-    """Response payload for a consolidated session report."""
+    """Consolidated report payload for a viva session."""
 
-    session_id: str
+    subject_score: float
+    communication_score: float
+    incidents: list[IncidentOut]
     status: str
-    message: str
-
-
-class RouterStatusResponse(BaseModel):
-    """Response payload describing adaptive resource router status."""
-
-    status: str
-    message: str

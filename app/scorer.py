@@ -1,8 +1,9 @@
-"""Concept-based answer scorer (MiniLM + Ollama judge) and communication scorer."""
+"""Concept-based answer scorer (MiniLM + alt_phrases + Ollama judge) and communication scorer."""
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from pathlib import Path
@@ -13,6 +14,8 @@ import ollama
 from pydantic import BaseModel, Field
 
 from app import router
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_QUESTION_BANK_PATH = Path("data/question_bank.json")
 DEFAULT_SCORER_CONFIG_PATH = Path("data/scorer_config.json")
@@ -27,6 +30,7 @@ class ScorerConfig(BaseModel):
     fallback_borderline_threshold: float = Field(default=0.50, ge=0.0, le=1.0)
     ollama_model: str = Field(default="qwen2.5:3b")
     ollama_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    ollama_timeout_seconds: float = Field(default=15.0, gt=0.0)
     filler_words: list[str] = Field(
         default_factory=lambda: ["um", "uh", "like", "you know", "basically", "actually"]
     )
@@ -122,6 +126,16 @@ def _encode_normalized(model: Any, texts: list[str]) -> np.ndarray:
     return vectors / norms
 
 
+def _snapshot_router_load() -> tuple[float, float]:
+    """Capture the latest router RAM and CPU percentages used for the decision."""
+    with router.default_router._history_lock:
+        if router.default_router._history:
+            latest = router.default_router._history[-1]
+            return float(latest["ram_percent"]), float(latest["cpu_percent"])
+    metrics = router.default_router.collect_metrics()
+    return float(metrics["ram_percent"]), float(metrics["cpu_percent"])
+
+
 def _judge_borderline_with_ollama(
     transcript: str,
     concept_text: str,
@@ -134,7 +148,7 @@ def _judge_borderline_with_ollama(
         f'Student transcript: "{transcript}"\n'
         'Reply ONLY with JSON matching {"covered": boolean, "evidence": "<short phrase>"}.'
     )
-    client = ollama.Client(timeout=5.0)
+    client = ollama.Client(timeout=config.ollama_timeout_seconds)
     response = client.chat(
         model=config.ollama_model,
         messages=[{"role": "user", "content": prompt}],
@@ -154,21 +168,48 @@ def _resolve_borderline(
     concept_text: str,
     similarity: float,
     config: ScorerConfig,
-) -> tuple[bool, str]:
+) -> tuple[bool, str, str | None]:
     """Resolve borderline concept via Adaptive Resource Router and optional Ollama judge."""
     decision = router.route_request("llm_judge")
     routed_to = decision["routed_to"]
+    ram, cpu = _snapshot_router_load()
 
     if routed_to == "full_llm":
         try:
-            covered, _ = _judge_borderline_with_ollama(transcript, concept_text, config)
-            return covered, "ollama_llm"
-        except Exception:
-            # Ollama unreachable or returned invalid JSON: safe similarity-only fallback.
-            return similarity >= config.fallback_borderline_threshold, "ollama_fallback_similarity"
+            covered, evidence = _judge_borderline_with_ollama(transcript, concept_text, config)
+            logger.info(
+                "Borderline concept judged via Ollama '%s' (RAM=%.1f%%, CPU=%.1f%%, covered=%s)",
+                config.ollama_model,
+                ram,
+                cpu,
+                covered,
+            )
+            return covered, "ollama_llm", evidence
+        except Exception as exc:
+            logger.warning(
+                "Ollama unreachable/failed; forced similarity fallback (RAM=%.1f%%, CPU=%.1f%%): %s",
+                ram,
+                cpu,
+                exc,
+            )
+            return (
+                similarity >= config.fallback_borderline_threshold,
+                f"fallback_ollama_unreachable(ram={ram:.1f}%,cpu={cpu:.1f}%)",
+                f"ollama_error: {exc}",
+            )
 
-    # similarity_fallback, queue, or cache: deterministic threshold without LLM call.
-    return similarity >= config.fallback_borderline_threshold, f"router_{routed_to}"
+    logger.info(
+        "Router forced '%s' fallback (RAM=%.1f%%, CPU=%.1f%%): %s",
+        routed_to,
+        ram,
+        cpu,
+        decision.get("reasoning", ""),
+    )
+    return (
+        similarity >= config.fallback_borderline_threshold,
+        f"fallback_router_{routed_to}(ram={ram:.1f}%,cpu={cpu:.1f}%)",
+        None,
+    )
 
 
 def score_answer(
@@ -192,6 +233,7 @@ def score_answer(
                     "covered": False,
                     "via": "empty",
                     "similarity": 0.0,
+                    "evidence": None,
                 }
                 for concept in concepts
             ],
@@ -208,6 +250,7 @@ def score_answer(
     for concept in concepts:
         concept_id = str(concept["id"])
         concept_text = str(concept["text"])
+        alt_phrases = [str(p).strip() for p in concept.get("alt_phrases", []) if str(p).strip()]
         concept_marks = float(concept.get("marks", 0))
         keywords = [str(kw) for kw in concept.get("keywords", [])]
 
@@ -219,21 +262,24 @@ def score_answer(
                     "covered": True,
                     "via": "keyword",
                     "similarity": 1.0,
+                    "evidence": None,
                 }
             )
             earned_marks += concept_marks
             continue
 
-        # Layer 2: MiniLM semantic similarity between transcript sentences and concept text.
+        # Layer 2: MiniLM similarity against concept text AND all alt_phrases (take max).
         if model is None:
             model = _get_minilm_model(cfg.minilm_model_name)
         if sentence_vecs is None:
             sentence_vecs = _encode_normalized(model, sentences)
 
-        concept_vec = _encode_normalized(model, [concept_text])[0]
-        raw_sim = float(np.max(sentence_vecs @ concept_vec))
+        targets = [concept_text, *alt_phrases]
+        target_vecs = _encode_normalized(model, targets)
+        raw_sim = float(np.max(sentence_vecs @ target_vecs.T))
         similarity = round(max(0.0, min(1.0, raw_sim)), 4)
 
+        evidence: str | None = None
         if similarity >= cfg.covered_threshold:
             covered = True
             via = "minilm"
@@ -242,7 +288,7 @@ def score_answer(
             via = "missed"
         else:
             # Layer 3: borderline (0.40 - 0.60) routed via Adaptive Resource Router.
-            covered, via = _resolve_borderline(cleaned, concept_text, similarity, cfg)
+            covered, via, evidence = _resolve_borderline(cleaned, concept_text, similarity, cfg)
 
         if covered:
             earned_marks += concept_marks
@@ -253,6 +299,7 @@ def score_answer(
                 "covered": covered,
                 "via": via,
                 "similarity": similarity,
+                "evidence": evidence,
             }
         )
 
@@ -282,10 +329,8 @@ def _count_grammar_errors_fallback(transcript: str) -> int:
     3. Very short sentence fragments (< 3 words).
     """
     errors = 0
-    # 1. Repeated adjacent words.
     errors += len(re.findall(r"\b([a-z]+)\s+\1\b", transcript.lower()))
 
-    # 2. Missing capital at sentence start + 3. very short sentences (< 3 words).
     sentences = _split_sentences(transcript)
     for sentence in sentences:
         alpha_match = re.search(r"[A-Za-z]", sentence)

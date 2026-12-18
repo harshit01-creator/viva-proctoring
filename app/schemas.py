@@ -68,6 +68,7 @@ class ConceptScoreOut(BaseModel):
     covered: bool
     via: str
     similarity: float
+    evidence: str | None = None
 
 
 class CommunicationScoreOut(BaseModel):

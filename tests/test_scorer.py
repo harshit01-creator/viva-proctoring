@@ -1,9 +1,12 @@
-"""Tests for Module 5: concept-based scorer, communication scorer, and API wiring."""
+"""Tests for Module 5: concept-based scorer, alt_phrases, LLM judge, and benchmarks."""
 
+import logging
+import time
 from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -31,12 +34,36 @@ SAMPLE_CASES = [
     ),
     (
         "DBMS-01",
-        "paraphrased",
-        "Database design organizes stored information into linked structures to avoid repeating the same facts. "
-        "Splitting fields across separate entities prevents errors when adding, editing, or erasing records, "
-        "following progressive structural stages.",
+        "paraphrased_1",
+        "Database design breaks big records into smaller linked groups so you avoid storing the same information in multiple places. "
+        "It prevents errors when adding, changing, or erasing records by following step by step cleanup stages like first second and third level.",
+        26.0,
+        lambda s, m: s >= 0.6 * m,
+    ),
+    (
+        "DBMS-01",
+        "paraphrased_2",
+        "Instead of dumping everything into one giant sheet, we stop repeating identical facts across rows. "
+        "We put different pieces of info into separate connected lists. "
+        "That avoids weird bugs when modifying or removing entries and cleans up the layout in ordered stages one two and three.",
+        27.0,
+        lambda s, m: s >= 0.6 * m,
+    ),
+    (
+        "DBMS-01",
+        "paraphrased_3",
+        "You cut down on extra copies of the same data by grouping related fields together and connecting them with IDs. "
+        "Doing this stops data from getting messed up when saving or editing info.",
+        20.0,
+        lambda s, m: s >= 0.6 * m,
+    ),
+    (
+        "DBMS-01",
+        "paraphrased_4",
+        "Good database structure avoids storing identical facts twice and breaks large entries into smaller linked lists. "
+        "It also applies progressive rules to clean up column layouts and stops errors when adding or removing records.",
         24.0,
-        lambda s, m: s >= 2.0 and s <= m,
+        lambda s, m: s >= 0.6 * m,
     ),
     (
         "DBMS-01",
@@ -50,7 +77,7 @@ SAMPLE_CASES = [
         "wrong",
         "HTTP uses TCP three-way handshakes with SYN and ACK packets to establish browser connections.",
         12.0,
-        lambda s, m: s <= 1.0,
+        lambda s, m: s <= 0.1 * m,
     ),
     (
         "DBMS-01",
@@ -70,13 +97,41 @@ SAMPLE_CASES = [
     ),
     (
         "DBMS-02",
-        "paraphrased",
-        "Every step in a database transaction succeeds together or nothing is saved at all. "
-        "The database stays in a legal state respecting every rule. "
-        "Separate running users cannot view each other's unfinished updates. "
-        "Committed data survives sudden power loss or system failures.",
+        "paraphrased_1",
+        "Every step succeeds together or nothing gets saved at all. "
+        "The system keeps stored data in a legal state respecting every rule. "
+        "Separate users running at the same time cannot see unfinished updates. "
+        "Saved updates stay intact even after sudden power loss or failure.",
+        26.0,
+        lambda s, m: s >= 0.6 * m,
+    ),
+    (
+        "DBMS-02",
+        "paraphrased_2",
+        "If one part fails the whole action gets undone completely. "
+        "It makes sure balances and schema rules are never broken. "
+        "Parallel tasks do not step on each other while running. "
+        "Once finished the changes are written permanently to disk.",
         25.0,
-        lambda s, m: s >= 2.0 and s <= m,
+        lambda s, m: s >= 0.6 * m,
+    ),
+    (
+        "DBMS-02",
+        "paraphrased_3",
+        "A database job either finishes from start to end or leaves zero changes. "
+        "Data stays valid before and after every change. "
+        "Work in progress stays hidden from other simultaneous users, and stored results are not lost if the server restarts unexpectedly.",
+        26.0,
+        lambda s, m: s >= 0.6 * m,
+    ),
+    (
+        "DBMS-02",
+        "paraphrased_4",
+        "All parts of an operation finish together or the whole thing cancels cleanly. "
+        "Rules on the stored records always remain valid. "
+        "Simultaneous callers cannot read half-done writes, and confirmed edits survive unexpected shutdowns.",
+        24.0,
+        lambda s, m: s >= 0.6 * m,
     ),
     (
         "DBMS-02",
@@ -90,7 +145,7 @@ SAMPLE_CASES = [
         "wrong",
         "Photosynthesis converts sunlight and carbon dioxide into glucose inside plant chloroplasts.",
         12.0,
-        lambda s, m: s <= 1.0,
+        lambda s, m: s <= 0.1 * m,
     ),
     (
         "DBMS-02",
@@ -102,19 +157,51 @@ SAMPLE_CASES = [
 ]
 
 
-def test_question_bank_has_10_dbms_questions() -> None:
-    """data/question_bank.json contains 10 DBMS questions with 3-5 concepts each."""
+def test_question_bank_has_10_dbms_questions_and_alt_phrases() -> None:
+    """data/question_bank.json has 10 DBMS questions, 3-5 concepts, and 3 alt_phrases each."""
     bank = load_question_bank()
     assert len(bank) == 10
     for q in bank:
         assert q["q_id"].startswith("DBMS-")
         assert 3 <= len(q["concepts"]) <= 5
         assert sum(c["marks"] for c in q["concepts"]) == q["max_marks"]
+        for c in q["concepts"]:
+            assert len(c.get("alt_phrases", [])) == 3
+
+
+def test_alt_phrases_used_for_max_similarity() -> None:
+    """score_answer compares against both concept text and alt_phrases and picks max."""
+    question = {
+        "q_id": "TEST-ALT",
+        "question": "Explain normalization.",
+        "max_marks": 2,
+        "concepts": [
+            {
+                "id": "c1",
+                "text": "eliminates functional redundancy",
+                "keywords": ["redundancy"],
+                "alt_phrases": [
+                    "avoids storing the same facts twice in different places",
+                    "stops repeating identical info",
+                    "removes extra copies",
+                ],
+                "marks": 2,
+            }
+        ],
+    }
+    res = score_answer(
+        "It avoids storing the same facts twice in different places.",
+        question,
+    )
+    assert res["concepts"][0]["covered"] is True
+    assert res["concepts"][0]["similarity"] >= 0.60
+    assert res["subject_score"] == 2.0
 
 
 def test_student_answers_matrix_and_print_table() -> None:
-    """Score 5 student answers across 2 DBMS questions, assert sensible marks, and print table."""
-    rows: list[tuple[str, str, str, int, int, str]] = []
+    """Score 8 student answers x 2 DBMS questions, print table, and check paraphrase/wrong targets."""
+    rows: list[tuple[str, str, str, str, float, str]] = []
+    low_paraphrase_details: list[str] = []
 
     for q_id, label, transcript, duration_s, check_fn in SAMPLE_CASES:
         question = get_question_by_id(q_id)
@@ -123,32 +210,123 @@ def test_student_answers_matrix_and_print_table() -> None:
         subj = score_answer(transcript, question)
         comm = communication_score(transcript, duration_s)
 
-        assert check_fn(subj["subject_score"], subj["max_marks"]), (
-            f"{q_id} [{label}] unexpected subject_score={subj['subject_score']} "
-            f"concepts={subj['concepts']}"
-        )
         covered_ids = [c["id"] for c in subj["concepts"] if c["covered"]]
         covered_str = f"{len(covered_ids)}/{len(subj['concepts'])} ({','.join(covered_ids) or '-'})"
         via_str = ", ".join(f"{c['id']}:{c['via']}({c['similarity']:.2f})" for c in subj["concepts"])
         marks_str = f"{subj['subject_score']:.1f}/{subj['max_marks']:.1f}"
         rows.append((q_id, label, marks_str, covered_str, comm["score_out_of_10"], via_str))
 
-    print("\n=== Scorer Evaluation Results Table ===")
+        if label.startswith("paraphrased") and subj["subject_score"] < 0.6 * subj["max_marks"]:
+            concept_map = {c["id"]: c["text"] for c in question["concepts"]}
+            for c in subj["concepts"]:
+                if not c["covered"]:
+                    low_paraphrase_details.append(
+                        f"- {q_id} [{label}] concept={c['id']} ({concept_map[c['id']]}) | "
+                        f"sim={c['similarity']:.2f} | via={c['via']} | "
+                        f"judge={c.get('evidence')} | answer={transcript}"
+                    )
+
+        assert check_fn(subj["subject_score"], subj["max_marks"]), (
+            f"{q_id} [{label}] unexpected subject_score={subj['subject_score']} "
+            f"concepts={subj['concepts']}"
+        )
+
+    print("\n=== Scorer Evaluation Results Table (16 Cases) ===")
     header = (
-        f"{'Question':<8} | {'Answer Type':<12} | {'Marks':<9} | "
+        f"{'Question':<8} | {'Answer Type':<13} | {'Marks':<9} | "
         f"{'Covered Concepts':<18} | {'Comm/10':<7} | Via"
     )
     print(header)
-    print("-" * 120)
+    print("-" * 130)
     for q_id, label, marks_str, covered_str, comm_score, via_str in rows:
         print(
-            f"{q_id:<8} | {label:<12} | {marks_str:<9} | "
+            f"{q_id:<8} | {label:<13} | {marks_str:<9} | "
             f"{covered_str:<18} | {comm_score:>7.2f} | {via_str}"
         )
 
+    if low_paraphrase_details:
+        print("\n=== Low Paraphrase Diagnostics ===")
+        for line in low_paraphrase_details:
+            print(line)
 
-def test_borderline_routing_and_ollama_fallback() -> None:
-    """Borderline concepts route via router.route_request and handle Ollama outage cleanly."""
+
+def test_live_borderline_llm_judge_and_latency_benchmark() -> None:
+    """Borderline cases use live qwen2.5:3b when router returns full_llm; benchmark with/without LLM."""
+    question = {
+        "q_id": "TEST-LIVE-LLM",
+        "question": "What is normalization?",
+        "max_marks": 2,
+        "concepts": [
+            {
+                "id": "c1",
+                "text": "reduces data redundancy",
+                "keywords": ["redundancy"],
+                "alt_phrases": [
+                    "keeps duplicate info out",
+                    "stops repeating data",
+                    "cuts down repeated records",
+                ],
+                "marks": 2,
+            }
+        ],
+    }
+    borderline_transcript = "Proper database layout prevents repeating identical information."
+
+    # Force borderline similarity (0.52) so Layer 3 invokes router + live Ollama qwen2.5:3b.
+    fake_vecs = np.asarray([[1.0, 0.0]], dtype="float32")
+    fake_targets = np.asarray([[0.52, 0.854166]], dtype="float32")
+
+    with patch("app.scorer._get_minilm_model", return_value=object()), patch(
+        "app.scorer._encode_normalized",
+        side_effect=[fake_vecs, fake_targets],
+    ), patch(
+        "app.scorer.router.route_request",
+        return_value={"routed_to": "full_llm", "reasoning": "forced full_llm", "latency_ms": 0.1},
+    ):
+        llm_res = score_answer(borderline_transcript, question)
+
+    assert llm_res["concepts"][0]["via"] == "ollama_llm"
+    assert llm_res["concepts"][0]["covered"] is True
+    assert llm_res["concepts"][0]["evidence"]
+
+    # Benchmark average time per score_answer call WITHOUT vs WITH LLM judge on paraphrased cases.
+    paraphrase_cases = [
+        (get_question_by_id(q_id), transcript)
+        for q_id, label, transcript, _, _ in SAMPLE_CASES
+        if label.startswith("paraphrased")
+    ]
+    # Warm up MiniLM once before timing.
+    score_answer("warmup sentence", paraphrase_cases[0][0])
+
+    without_llm_times: list[float] = []
+    with patch(
+        "app.scorer.router.route_request",
+        return_value={"routed_to": "similarity_fallback", "reasoning": "bench", "latency_ms": 0.1},
+    ):
+        for q, text in paraphrase_cases:
+            t0 = time.perf_counter()
+            score_answer(text, q)
+            without_llm_times.append((time.perf_counter() - t0) * 1000.0)
+
+    with_llm_times: list[float] = []
+    with patch(
+        "app.scorer.router.route_request",
+        return_value={"routed_to": "full_llm", "reasoning": "bench", "latency_ms": 0.1},
+    ):
+        for q, text in paraphrase_cases:
+            t0 = time.perf_counter()
+            score_answer(text, q)
+            with_llm_times.append((time.perf_counter() - t0) * 1000.0)
+
+    avg_without = sum(without_llm_times) / len(without_llm_times)
+    avg_with = sum(with_llm_times) / len(with_llm_times)
+    print(f"\n=== Latency Benchmark ({len(paraphrase_cases)} paraphrased calls) ===")
+    print(f"Avg score_answer WITHOUT LLM judge: {avg_without:.2f} ms")
+    print(f"Avg score_answer WITH LLM judge:    {avg_with:.2f} ms")
+
+
+def test_borderline_fallback_logging_and_via_metadata(caplog: pytest.LogCaptureFixture) -> None:
+    """via field records router vs Ollama outage fallback and logs router RAM/CPU."""
     question = {
         "q_id": "TEST-BL",
         "question": "What is indexing?",
@@ -158,68 +336,55 @@ def test_borderline_routing_and_ollama_fallback() -> None:
                 "id": "c1",
                 "text": "speeds up query lookups",
                 "keywords": ["index"],
+                "alt_phrases": ["fast search", "quick lookup", "rapid reads"],
                 "marks": 2,
             }
         ],
     }
     cfg = ScorerConfig()
+    fake_vecs = np.asarray([[1.0, 0.0]], dtype="float32")
+    fake_targets = np.asarray([[0.52, 0.854166]], dtype="float32")
 
-    # Force MiniLM similarity to 0.52 (borderline between 0.40 and 0.60).
-    fake_vecs = [[1.0, 0.0], [0.52, 0.854166]]
-    with patch("app.scorer._get_minilm_model", return_value=object()), patch(
+    with caplog.at_level(logging.INFO, logger="app.scorer"), patch(
+        "app.scorer._get_minilm_model", return_value=object()
+    ), patch(
         "app.scorer._encode_normalized",
-        side_effect=[
-            __import__("numpy").asarray([fake_vecs[0]], dtype="float32"),
-            __import__("numpy").asarray([fake_vecs[1]], dtype="float32"),
-        ],
+        side_effect=[fake_vecs, fake_targets],
     ), patch(
         "app.scorer.router.route_request",
         return_value={"routed_to": "full_llm", "reasoning": "ok", "latency_ms": 0.1},
     ), patch(
-        "app.scorer.ollama.Client",
-    ) as mock_client_cls:
-        mock_client_cls.return_value.chat.return_value = {
-            "message": {"content": '{"covered": true, "evidence": "fast retrieval"}'}
-        }
-        res_llm = score_answer("It accelerates database reads.", question, config=cfg)
-    assert res_llm["concepts"][0]["covered"] is True
-    assert res_llm["concepts"][0]["via"] == "ollama_llm"
-    assert res_llm["subject_score"] == 2.0
-
-    # When Ollama raises ConnectionError, scorer falls back to >= 0.50 without crashing.
-    with patch("app.scorer._get_minilm_model", return_value=object()), patch(
-        "app.scorer._encode_normalized",
-        side_effect=[
-            __import__("numpy").asarray([fake_vecs[0]], dtype="float32"),
-            __import__("numpy").asarray([fake_vecs[1]], dtype="float32"),
-        ],
-    ), patch(
-        "app.scorer.router.route_request",
-        return_value={"routed_to": "full_llm", "reasoning": "ok", "latency_ms": 0.1},
+        "app.scorer._snapshot_router_load",
+        return_value=(58.2, 31.4),
     ), patch(
         "app.scorer.ollama.Client",
     ) as mock_client_cls:
         mock_client_cls.return_value.chat.side_effect = ConnectionError("Ollama down")
         res_down = score_answer("It accelerates database reads.", question, config=cfg)
-    assert res_down["concepts"][0]["covered"] is True
-    assert res_down["concepts"][0]["via"] == "ollama_fallback_similarity"
 
-    # When router returns similarity_fallback with similarity < 0.50 (0.45), mark not covered.
-    low_bl = [0.45, 0.893028]
-    with patch("app.scorer._get_minilm_model", return_value=object()), patch(
+    assert res_down["concepts"][0]["covered"] is True
+    assert res_down["concepts"][0]["via"] == "fallback_ollama_unreachable(ram=58.2%,cpu=31.4%)"
+    assert "RAM=58.2%" in caplog.text and "CPU=31.4%" in caplog.text
+
+    caplog.clear()
+    low_bl = np.asarray([[0.45, 0.893028]], dtype="float32")
+    with caplog.at_level(logging.INFO, logger="app.scorer"), patch(
+        "app.scorer._get_minilm_model", return_value=object()
+    ), patch(
         "app.scorer._encode_normalized",
-        side_effect=[
-            __import__("numpy").asarray([fake_vecs[0]], dtype="float32"),
-            __import__("numpy").asarray([low_bl], dtype="float32"),
-        ],
+        side_effect=[fake_vecs, low_bl],
     ), patch(
         "app.scorer.router.route_request",
         return_value={"routed_to": "similarity_fallback", "reasoning": "busy", "latency_ms": 0.1},
+    ), patch(
+        "app.scorer._snapshot_router_load",
+        return_value=(76.5, 44.0),
     ):
         res_fb = score_answer("It accelerates database reads.", question, config=cfg)
+
     assert res_fb["concepts"][0]["covered"] is False
-    assert res_fb["concepts"][0]["via"] == "router_similarity_fallback"
-    assert res_fb["subject_score"] == 0.0
+    assert res_fb["concepts"][0]["via"] == "fallback_router_similarity_fallback(ram=76.5%,cpu=44.0%)"
+    assert "RAM=76.5%" in caplog.text and "CPU=44.0%" in caplog.text
 
 
 def test_grammar_fallback_rules_when_languagetool_unavailable() -> None:

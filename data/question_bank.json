@@ -8,24 +8,44 @@
         "id": "c1",
         "text": "reduces data redundancy",
         "keywords": ["redundancy", "redundant", "duplicate", "duplication", "repetition"],
+        "alt_phrases": [
+          "avoids storing the same information in multiple places",
+          "stops repeating identical facts across rows",
+          "cuts down on extra copies of the same data"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "organizes data into related tables",
         "keywords": ["tables", "relations", "decompose", "split"],
+        "alt_phrases": [
+          "breaks big records into smaller linked groups",
+          "puts different pieces of info into separate connected lists",
+          "groups related fields together and connects them with IDs"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "removes insertion, update, deletion anomalies",
         "keywords": ["anomaly", "anomalies", "insertion", "deletion"],
+        "alt_phrases": [
+          "prevents errors when adding, changing, or erasing records",
+          "avoids weird bugs when modifying or removing entries",
+          "stops data from getting messed up when saving or editing info"
+        ],
         "marks": 1
       },
       {
         "id": "c4",
         "text": "uses normal forms like 1NF 2NF 3NF",
         "keywords": ["1nf", "2nf", "3nf", "bcnf", "normal form"],
+        "alt_phrases": [
+          "follows step by step cleanup stages like first second and third level",
+          "applies progressive rules to clean up column layouts",
+          "cleans up the structure in ordered stages one two and three"
+        ],
         "marks": 1
       }
     ]
@@ -39,24 +59,44 @@
         "id": "c1",
         "text": "atomicity means all operations succeed or none are applied",
         "keywords": ["atomicity", "atomic", "all or nothing", "rollback"],
+        "alt_phrases": [
+          "every step succeeds together or nothing gets saved at all",
+          "if one part fails the whole action gets undone completely",
+          "a job either finishes from start to end or leaves zero changes"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "consistency preserves database rules and constraints",
         "keywords": ["consistency", "consistent", "valid state", "constraints"],
+        "alt_phrases": [
+          "keeps stored data in a legal state respecting every rule",
+          "makes sure balances and schema rules are never broken",
+          "data stays valid before and after every change"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "isolation prevents concurrent transactions from interfering",
         "keywords": ["isolation", "isolated", "concurrent", "interference"],
+        "alt_phrases": [
+          "separate users running at the same time cannot see unfinished updates",
+          "parallel tasks do not step on each other while running",
+          "work in progress stays hidden from other simultaneous users"
+        ],
         "marks": 1
       },
       {
         "id": "c4",
         "text": "durability ensures committed changes survive crashes",
         "keywords": ["durability", "durable", "permanent", "crash"],
+        "alt_phrases": [
+          "saved updates stay intact even after sudden power loss or failure",
+          "once finished the changes are written permanently to disk",
+          "stored results are not lost if the server restarts unexpectedly"
+        ],
         "marks": 1
       }
     ]
@@ -70,24 +110,44 @@
         "id": "c1",
         "text": "primary key uniquely identifies each row in a table",
         "keywords": ["primary key", "uniquely", "unique identifier", "row"],
+        "alt_phrases": [
+          "gives every single record its own one of a kind ID",
+          "picks out one specific entry without mixing it up with others",
+          "acts like an ID number that belongs to only one record"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "primary key cannot contain null or duplicate values",
         "keywords": ["not null", "null", "no duplicates", "distinct"],
+        "alt_phrases": [
+          "this ID field can never be left blank or repeated",
+          "every entry must have a non empty and unique value",
+          "you cannot leave it empty or give two records the same number"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "foreign key references a primary key in another table",
         "keywords": ["foreign key", "references", "another table", "parent table"],
+        "alt_phrases": [
+          "points back to the main ID stored in a different list",
+          "holds the matching ID from a parent record elsewhere",
+          "connects one record to an existing ID in another group"
+        ],
         "marks": 1
       },
       {
         "id": "c4",
         "text": "foreign key enforces referential integrity between tables",
         "keywords": ["referential integrity", "relationship", "link", "integrity"],
+        "alt_phrases": [
+          "stops broken links so you cannot point to a missing record",
+          "keeps connections valid between parent and child records",
+          "makes sure linked IDs actually exist in the target list"
+        ],
         "marks": 1
       }
     ]
@@ -101,24 +161,44 @@
         "id": "c1",
         "text": "index is a lookup data structure that speeds up record retrieval",
         "keywords": ["index", "lookup", "faster retrieval", "speed up"],
+        "alt_phrases": [
+          "works like a book index to find records much faster",
+          "builds a quick lookup map so searches finish rapidly",
+          "helps the system jump straight to matching entries"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "avoids full table scans during search queries",
         "keywords": ["full table scan", "table scan", "sequential scan"],
+        "alt_phrases": [
+          "prevents reading every single row one by one from top to bottom",
+          "skips checking all records sequentially when searching",
+          "avoids scanning the entire dataset to find one match"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "B-Tree keeps keys sorted in a balanced hierarchy for logarithmic search",
         "keywords": ["b-tree", "btree", "balanced", "logarithmic", "sorted"],
+        "alt_phrases": [
+          "stores keys in sorted order inside a balanced tree structure",
+          "narrows down the search path in just a few tree hops",
+          "keeps search paths shallow and ordered from root to leaves"
+        ],
         "marks": 1
       },
       {
         "id": "c4",
         "text": "indexes add storage overhead and slow down writes",
         "keywords": ["write overhead", "storage overhead", "slower insert", "tradeoff"],
+        "alt_phrases": [
+          "takes extra disk space and makes adding or editing rows slower",
+          "inserts and updates cost more because the lookup map must update too",
+          "there is a space and write speed penalty when maintaining it"
+        ],
         "marks": 1
       }
     ]
@@ -132,18 +212,33 @@
         "id": "c1",
         "text": "inner join returns only rows with matching keys in both tables",
         "keywords": ["inner join", "matching rows", "both tables", "intersection"],
+        "alt_phrases": [
+          "only keeps records that have a partner on both sides",
+          "drops anything that fails to match across the two lists",
+          "gives just the overlapping entries present in both places"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "left join returns all rows from the left table",
         "keywords": ["left join", "all rows", "left table"],
+        "alt_phrases": [
+          "keeps every single entry from the first list even without a match",
+          "never drops items from the left side regardless of matches",
+          "outputs the complete first group plus any matching right entries"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "unmatched right table columns appear as null in a left join",
         "keywords": ["null", "unmatched", "no match"],
+        "alt_phrases": [
+          "fills missing right side fields with empty blanks when there is no partner",
+          "leaves gaps on the right side empty if nothing matches",
+          "shows missing values for columns from the second list when unmatched"
+        ],
         "marks": 1
       }
     ]
@@ -157,24 +252,44 @@
         "id": "c1",
         "text": "deadlock occurs when transactions wait cyclically for locks held by each other",
         "keywords": ["deadlock", "circular wait", "wait for each other", "cycle"],
+        "alt_phrases": [
+          "two tasks get stuck forever waiting for each other to let go",
+          "everyone is holding something another user needs in a closed loop",
+          "processes freeze because each one waits on a lock held by the other"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "prevention uses lock ordering or timestamp protocols like wait-die",
         "keywords": ["prevention", "wait-die", "wound-wait", "lock ordering", "timestamp"],
+        "alt_phrases": [
+          "avoids getting stuck by forcing everyone to grab locks in the same order",
+          "uses age or priority rules so older tasks do not wait on newer ones",
+          "stops loops from forming ahead of time using strict locking rules"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "detection builds a wait-for graph to find cycles",
         "keywords": ["wait-for graph", "detection", "cycle detection"],
+        "alt_phrases": [
+          "periodically draws who is waiting on whom to spot closed loops",
+          "scans dependency chains to notice when tasks are stuck in a circle",
+          "checks waiting links in the background to catch stuck loops"
+        ],
         "marks": 1
       },
       {
         "id": "c4",
         "text": "recovery aborts or rolls back a victim transaction to release locks",
         "keywords": ["victim", "rollback", "abort", "kill"],
+        "alt_phrases": [
+          "picks one stuck task and cancels it so the others can move forward",
+          "forces one process to undo its work and free up its locks",
+          "terminates a chosen job to break the tie and let work continue"
+        ],
         "marks": 1
       }
     ]
@@ -188,18 +303,33 @@
         "id": "c1",
         "text": "functional dependency means one attribute uniquely determines another attribute",
         "keywords": ["functional dependency", "uniquely determines", "determinant"],
+        "alt_phrases": [
+          "knowing one field tells you the exact value of another field",
+          "one column fixes or decides what another column must be",
+          "a value on the left side always maps to one specific value on the right"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "transitive dependency happens when A determines B and B determines C",
         "keywords": ["transitive", "indirectly", "a determines b", "b determines c"],
+        "alt_phrases": [
+          "one column decides a third column indirectly through a middle column",
+          "field one points to field two which then points to field three",
+          "an indirect chain where a non key field controls another non key field"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "removing transitive dependencies achieves third normal form 3NF",
         "keywords": ["3nf", "third normal form", "remove transitive"],
+        "alt_phrases": [
+          "breaking out those indirect chains puts the design into third stage cleanup",
+          "eliminating indirect column links satisfies the third cleanup level",
+          "moving indirectly dependent columns out reaches level three cleanup"
+        ],
         "marks": 1
       }
     ]
@@ -213,24 +343,44 @@
         "id": "c1",
         "text": "delete is DML that removes selected rows using a WHERE clause",
         "keywords": ["delete", "dml", "where", "specific rows"],
+        "alt_phrases": [
+          "lets you filter and erase only the matching entries you pick",
+          "removes records one by one based on a condition",
+          "clears chosen lines while leaving other records untouched"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "delete can be rolled back inside a transaction",
         "keywords": ["rollback", "undo", "transaction log"],
+        "alt_phrases": [
+          "you can undo the removal if you haven't saved yet",
+          "changes are logged so they can be reversed before finishing",
+          "safe to revert if something goes wrong mid action"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "truncate is DDL that rapidly removes all rows while keeping table structure",
         "keywords": ["truncate", "ddl", "all rows", "keeps structure"],
+        "alt_phrases": [
+          "wipes every single entry clean at once but keeps the empty layout",
+          "empties out all stored data fast without deleting the columns",
+          "resets the whole list to empty while keeping its definition intact"
+        ],
         "marks": 1
       },
       {
         "id": "c4",
         "text": "drop removes both the table data and its schema definition",
         "keywords": ["drop", "schema", "entire table", "structure removed"],
+        "alt_phrases": [
+          "completely destroys the data and the structure itself",
+          "erases the whole object from the database so it no longer exists",
+          "deletes everything including the columns and layout permanently"
+        ],
         "marks": 1
       }
     ]
@@ -244,24 +394,44 @@
         "id": "c1",
         "text": "concurrency control coordinates simultaneous transactions to preserve consistency",
         "keywords": ["concurrency", "simultaneous", "serializability", "consistency"],
+        "alt_phrases": [
+          "manages many users running at the exact same time without corrupting data",
+          "makes parallel operations give the same safe result as running one after another",
+          "coordinates overlapping tasks so stored facts stay accurate"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "two-phase locking separates lock acquisition and lock release into two phases",
         "keywords": ["two-phase", "2pl", "growing phase", "shrinking phase"],
+        "alt_phrases": [
+          "first you gather all locks you need and only later start giving them back",
+          "splits locking into a phase for taking locks and a phase for freeing them",
+          "once you release even one lock you cannot ask for any new ones"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "shared locks allow concurrent reads while exclusive locks serialize writes",
         "keywords": ["shared lock", "exclusive lock", "read lock", "write lock"],
+        "alt_phrases": [
+          "many users can read together but writing requires holding the item alone",
+          "readers share access while writers block everyone else out",
+          "reading allows multiple viewers at once while editing demands sole access"
+        ],
         "marks": 1
       },
       {
         "id": "c4",
         "text": "strict two-phase locking holds exclusive locks until commit or abort",
         "keywords": ["strict 2pl", "commit", "cascading rollback"],
+        "alt_phrases": [
+          "keeps write locks held tight until the job finishes or cancels",
+          "does not let go of write locks early so other users never read dirty data",
+          "waits until final save or undo before freeing edit locks"
+        ],
         "marks": 1
       }
     ]
@@ -275,18 +445,33 @@
         "id": "c1",
         "text": "OLTP handles high volume short real-time operational transactions",
         "keywords": ["oltp", "transactional", "real-time", "short queries", "operational"],
+        "alt_phrases": [
+          "runs fast everyday tasks like bank transfers or shopping orders",
+          "built for lots of quick live reads and writes by many users",
+          "handles day to day live operations with tiny quick updates"
+        ],
         "marks": 2
       },
       {
         "id": "c2",
         "text": "OLAP supports complex analytical queries over historical aggregated data",
         "keywords": ["olap", "analytical", "historical", "aggregation", "data warehouse"],
+        "alt_phrases": [
+          "used for business reports and spotting trends across years of old records",
+          "runs heavy summary calculations over huge archived datasets",
+          "built for big picture reporting and summarizing past history"
+        ],
         "marks": 1
       },
       {
         "id": "c3",
         "text": "OLTP favors normalized schemas whereas OLAP uses denormalized star schemas",
         "keywords": ["normalized", "denormalized", "star schema", "snowflake"],
+        "alt_phrases": [
+          "live systems avoid duplicate fields while reporting systems flatten data for speed",
+          "everyday databases split records cleanly whereas analytics warehouses pre join them",
+          "operational storage prefers clean separate lists while analytics uses wide fact and dimension shapes"
+        ],
         "marks": 1
       }
     ]

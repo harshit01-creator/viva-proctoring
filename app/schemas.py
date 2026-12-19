@@ -113,13 +113,18 @@ class AnswerSubmitRequest(BaseModel):
 
 
 class AnswerSubmitResponse(BaseModel):
-    """Response payload containing subject score, concept breakdown, and communication score."""
+    """Response payload containing subject score, communication score, and next flow step."""
 
     question_id: str
+    transcript: str = ""
     subject_score: float
     max_marks: float
     concepts: list[ConceptScoreOut]
     communication: CommunicationScoreOut
+    next_question: str | None = None
+    next_question_id: str | None = None
+    is_followup: bool = False
+    finished: bool = False
 
 
 class RouterMetricsOut(BaseModel):

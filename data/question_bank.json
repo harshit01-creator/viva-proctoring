@@ -13,6 +13,7 @@
           "stops repeating identical facts across rows",
           "cuts down on extra copies of the same data"
         ],
+        "followup": "What happens to duplicate or repeated data when you normalize a database?",
         "marks": 2
       },
       {
@@ -24,6 +25,7 @@
           "puts different pieces of info into separate connected lists",
           "groups related fields together and connects them with IDs"
         ],
+        "followup": "How does normalization restructure a large unorganized table?",
         "marks": 1
       },
       {
@@ -35,6 +37,7 @@
           "avoids weird bugs when modifying or removing entries",
           "stops data from getting messed up when saving or editing info"
         ],
+        "followup": "What kinds of modification anomalies can occur if a table is not normalized?",
         "marks": 1
       },
       {
@@ -46,6 +49,7 @@
           "applies progressive rules to clean up column layouts",
           "cleans up the structure in ordered stages one two and three"
         ],
+        "followup": "Which standard normal forms are applied step by step during normalization?",
         "marks": 1
       }
     ]
@@ -64,6 +68,7 @@
           "if one part fails the whole action gets undone completely",
           "a job either finishes from start to end or leaves zero changes"
         ],
+        "followup": "What does atomicity guarantee if a transaction fails halfway through?",
         "marks": 2
       },
       {
@@ -75,6 +80,7 @@
           "makes sure balances and schema rules are never broken",
           "data stays valid before and after every change"
         ],
+        "followup": "How does consistency protect database integrity rules across a transaction?",
         "marks": 1
       },
       {
@@ -86,6 +92,7 @@
           "parallel tasks do not step on each other while running",
           "work in progress stays hidden from other simultaneous users"
         ],
+        "followup": "What does isolation prevent when multiple transactions run concurrently?",
         "marks": 1
       },
       {
@@ -97,6 +104,7 @@
           "once finished the changes are written permanently to disk",
           "stored results are not lost if the server restarts unexpectedly"
         ],
+        "followup": "What happens to committed data if the system crashes immediately afterward?",
         "marks": 1
       }
     ]
@@ -115,6 +123,7 @@
           "picks out one specific entry without mixing it up with others",
           "acts like an ID number that belongs to only one record"
         ],
+        "followup": "What is the main role of a primary key within its own table?",
         "marks": 2
       },
       {
@@ -126,6 +135,7 @@
           "every entry must have a non empty and unique value",
           "you cannot leave it empty or give two records the same number"
         ],
+        "followup": "What constraints apply to NULL or duplicate values in a primary key column?",
         "marks": 1
       },
       {
@@ -137,6 +147,7 @@
           "holds the matching ID from a parent record elsewhere",
           "connects one record to an existing ID in another group"
         ],
+        "followup": "How does a foreign key relate one table to another table?",
         "marks": 1
       },
       {
@@ -148,6 +159,7 @@
           "keeps connections valid between parent and child records",
           "makes sure linked IDs actually exist in the target list"
         ],
+        "followup": "What integrity rule does a foreign key enforce between parent and child tables?",
         "marks": 1
       }
     ]
@@ -166,6 +178,7 @@
           "builds a quick lookup map so searches finish rapidly",
           "helps the system jump straight to matching entries"
         ],
+        "followup": "What purpose does an index serve when retrieving records?",
         "marks": 2
       },
       {
@@ -177,6 +190,7 @@
           "skips checking all records sequentially when searching",
           "avoids scanning the entire dataset to find one match"
         ],
+        "followup": "Which expensive scan operation does an index help the query engine avoid?",
         "marks": 1
       },
       {
@@ -188,6 +202,7 @@
           "narrows down the search path in just a few tree hops",
           "keeps search paths shallow and ordered from root to leaves"
         ],
+        "followup": "How does a B-Tree organize keys to achieve fast lookup times?",
         "marks": 1
       },
       {
@@ -199,6 +214,7 @@
           "inserts and updates cost more because the lookup map must update too",
           "there is a space and write speed penalty when maintaining it"
         ],
+        "followup": "What tradeoffs or downsides do indexes introduce for disk space and writes?",
         "marks": 1
       }
     ]
@@ -217,6 +233,7 @@
           "drops anything that fails to match across the two lists",
           "gives just the overlapping entries present in both places"
         ],
+        "followup": "Which rows are included in the result of an INNER JOIN?",
         "marks": 2
       },
       {
@@ -228,6 +245,7 @@
           "never drops items from the left side regardless of matches",
           "outputs the complete first group plus any matching right entries"
         ],
+        "followup": "How does a LEFT JOIN treat rows from the left table that have no match?",
         "marks": 1
       },
       {
@@ -239,6 +257,7 @@
           "leaves gaps on the right side empty if nothing matches",
           "shows missing values for columns from the second list when unmatched"
         ],
+        "followup": "What values appear in the right-table columns when a LEFT JOIN row has no match?",
         "marks": 1
       }
     ]
@@ -257,6 +276,7 @@
           "everyone is holding something another user needs in a closed loop",
           "processes freeze because each one waits on a lock held by the other"
         ],
+        "followup": "Describe the lock-waiting situation that causes a deadlock between transactions.",
         "marks": 2
       },
       {
@@ -268,6 +288,7 @@
           "uses age or priority rules so older tasks do not wait on newer ones",
           "stops loops from forming ahead of time using strict locking rules"
         ],
+        "followup": "How can a DBMS prevent deadlocks before they occur?",
         "marks": 1
       },
       {
@@ -279,6 +300,7 @@
           "scans dependency chains to notice when tasks are stuck in a circle",
           "checks waiting links in the background to catch stuck loops"
         ],
+        "followup": "What structure does deadlock detection inspect to discover existing deadlocks?",
         "marks": 1
       },
       {
@@ -290,6 +312,7 @@
           "forces one process to undo its work and free up its locks",
           "terminates a chosen job to break the tie and let work continue"
         ],
+        "followup": "Once a deadlock is detected, how does the DBMS recover and break the cycle?",
         "marks": 1
       }
     ]
@@ -308,6 +331,7 @@
           "one column fixes or decides what another column must be",
           "a value on the left side always maps to one specific value on the right"
         ],
+        "followup": "What does it mean for attribute X to functionally determine attribute Y?",
         "marks": 2
       },
       {
@@ -319,6 +343,7 @@
           "field one points to field two which then points to field three",
           "an indirect chain where a non key field controls another non key field"
         ],
+        "followup": "How does a transitive dependency arise across three attributes A, B, and C?",
         "marks": 1
       },
       {
@@ -330,6 +355,7 @@
           "eliminating indirect column links satisfies the third cleanup level",
           "moving indirectly dependent columns out reaches level three cleanup"
         ],
+        "followup": "Which normal form is satisfied once transitive dependencies are eliminated?",
         "marks": 1
       }
     ]
@@ -348,6 +374,7 @@
           "removes records one by one based on a condition",
           "clears chosen lines while leaving other records untouched"
         ],
+        "followup": "How does DELETE select which rows to remove from a table?",
         "marks": 2
       },
       {
@@ -359,6 +386,7 @@
           "changes are logged so they can be reversed before finishing",
           "safe to revert if something goes wrong mid action"
         ],
+        "followup": "Can a DELETE operation be rolled back within a transaction, and why?",
         "marks": 1
       },
       {
@@ -370,6 +398,7 @@
           "empties out all stored data fast without deleting the columns",
           "resets the whole list to empty while keeping its definition intact"
         ],
+        "followup": "What does TRUNCATE remove and what does it leave intact?",
         "marks": 1
       },
       {
@@ -381,6 +410,7 @@
           "erases the whole object from the database so it no longer exists",
           "deletes everything including the columns and layout permanently"
         ],
+        "followup": "How is DROP more destructive than TRUNCATE?",
         "marks": 1
       }
     ]
@@ -399,6 +429,7 @@
           "makes parallel operations give the same safe result as running one after another",
           "coordinates overlapping tasks so stored facts stay accurate"
         ],
+        "followup": "Why does a DBMS need concurrency control when multiple transactions run together?",
         "marks": 2
       },
       {
@@ -410,6 +441,7 @@
           "splits locking into a phase for taking locks and a phase for freeing them",
           "once you release even one lock you cannot ask for any new ones"
         ],
+        "followup": "What are the two phases of two-phase locking (2PL)?",
         "marks": 1
       },
       {
@@ -421,6 +453,7 @@
           "readers share access while writers block everyone else out",
           "reading allows multiple viewers at once while editing demands sole access"
         ],
+        "followup": "How do shared locks and exclusive locks differ for reads versus writes?",
         "marks": 1
       },
       {
@@ -432,6 +465,7 @@
           "does not let go of write locks early so other users never read dirty data",
           "waits until final save or undo before freeing edit locks"
         ],
+        "followup": "When are exclusive locks released in Strict 2PL?",
         "marks": 1
       }
     ]
@@ -450,6 +484,7 @@
           "built for lots of quick live reads and writes by many users",
           "handles day to day live operations with tiny quick updates"
         ],
+        "followup": "What kind of workload is an OLTP system designed to handle?",
         "marks": 2
       },
       {
@@ -461,6 +496,7 @@
           "runs heavy summary calculations over huge archived datasets",
           "built for big picture reporting and summarizing past history"
         ],
+        "followup": "How do OLAP queries and datasets differ from OLTP?",
         "marks": 1
       },
       {
@@ -472,6 +508,7 @@
           "everyday databases split records cleanly whereas analytics warehouses pre join them",
           "operational storage prefers clean separate lists while analytics uses wide fact and dimension shapes"
         ],
+        "followup": "How do schema designs typically differ between OLTP and OLAP?",
         "marks": 1
       }
     ]

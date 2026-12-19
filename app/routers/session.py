@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.database import get_db
+from app.flow import advance_flow, init_session_flow
 from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
 from app.monitor import load_monitor_config, process_frame_with_details
@@ -24,6 +25,7 @@ from app.schemas import (
     SessionStartResponse,
 )
 from app.scorer import communication_score, get_question_by_id, score_answer
+from app.stt import transcribe
 
 router = APIRouter(prefix="/session", tags=["session"])
 
@@ -151,10 +153,11 @@ async def start_session(
                 },
             )
 
+        first_q = init_session_flow(session.id, session.question_set_id)
         return SessionStartResponse(
             session_id=session.id,
             identity_verified=True,
-            first_question=STUB_FIRST_QUESTION,
+            first_question=first_q["question"] if first_q else STUB_FIRST_QUESTION,
             distance=verify_res["distance"],
             threshold=verify_res["threshold"],
             status="active",
@@ -173,10 +176,11 @@ async def start_session(
     )
     db.add(session)
     db.commit()
+    first_q = init_session_flow(session.id, session.question_set_id)
     return SessionStartResponse(
         session_id=session.id,
         identity_verified=session.identity_verified,
-        first_question=STUB_FIRST_QUESTION,
+        first_question=first_q["question"] if first_q else STUB_FIRST_QUESTION,
     )
 
 
@@ -235,41 +239,103 @@ async def process_session_frame(
 
 
 @router.post("/{session_id}/answer", response_model=AnswerSubmitResponse)
-def submit_session_answer(
+async def submit_session_answer(
     session_id: str,
-    request: AnswerSubmitRequest,
+    request: Request,
     db: OrmSession = Depends(get_db),
 ) -> AnswerSubmitResponse:
-    """Score a student answer and persist the Answer row in SQLite."""
+    """Accept audio or transcript, transcribe if audio, score, persist, and advance flow."""
     session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
 
-    question = get_question_by_id(request.question_id)
+    content_type = request.headers.get("content-type", "").lower()
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        question_id = str(form.get("question_id", "")).strip()
+        if not question_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="question_id is required.",
+            )
+
+        audio_upload = form.get("audio")
+        if isinstance(audio_upload, StarletteUploadFile):
+            cfg = load_identity_config()
+            audio_path = _save_upload_file(
+                audio_upload,
+                Path(cfg.uploads_dir),
+                f"{session_id}_{uuid4().hex[:8]}_audio",
+            )
+            try:
+                stt_res = transcribe(audio_path)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc),
+                ) from exc
+            transcript = stt_res["text"]
+            raw_dur = form.get("duration_seconds")
+            duration_seconds = (
+                float(stt_res["duration_seconds"])
+                if stt_res["duration_seconds"] > 0.0
+                else (float(raw_dur) if raw_dur is not None else 0.0)
+            )
+        else:
+            transcript = str(form.get("transcript", ""))
+            raw_dur = form.get("duration_seconds")
+            if raw_dur is None or float(raw_dur) <= 0.0:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="duration_seconds > 0 is required for transcript answers.",
+                )
+            duration_seconds = float(raw_dur)
+    else:
+        payload = AnswerSubmitRequest.model_validate(await request.json())
+        question_id = payload.question_id
+        transcript = payload.transcript
+        duration_seconds = payload.duration_seconds
+
+    question = get_question_by_id(question_id)
     if question is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Question '{request.question_id}' not found in question bank.",
+            detail=f"Question '{question_id}' not found in question bank.",
         )
 
-    subject_result = score_answer(request.transcript, question)
-    comm_result = communication_score(request.transcript, request.duration_seconds)
+    subject_result = score_answer(transcript, question)
+    comm_result = communication_score(transcript, duration_seconds)
 
     answer_row = Answer(
         session_id=session_id,
-        question_id=request.question_id,
-        transcript=request.transcript,
+        question_id=question_id,
+        transcript=transcript,
         subject_score=subject_result["subject_score"],
         comm_score=comm_result["score_out_of_10"],
     )
     db.add(answer_row)
+
+    flow_res = advance_flow(
+        session_id=session_id,
+        question_id=question_id,
+        score_result=subject_result,
+        question_set_id=session.question_set_id,
+    )
+    if flow_res["finished"]:
+        session.status = "completed"
+        session.ended_at = datetime.now(timezone.utc)
     db.commit()
 
     return AnswerSubmitResponse(
-        question_id=request.question_id,
+        question_id=question_id,
+        transcript=transcript,
         subject_score=subject_result["subject_score"],
         max_marks=subject_result["max_marks"],
         concepts=subject_result["concepts"],
         communication=comm_result,
+        next_question=flow_res["next_question"],
+        next_question_id=flow_res["next_question_id"],
+        is_followup=flow_res["is_followup"],
+        finished=flow_res["finished"],
     )
 
 

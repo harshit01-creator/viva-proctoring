@@ -22,3 +22,6 @@ onnx==1.24.0
 opencv-python==5.1.0.95
 ultralytics==8.4.247
 mediapipe==1.4.0
+faster-whisper==1.2.1
+ctranslate2==4.9.4
+av==18.1.1

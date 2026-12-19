@@ -106,6 +106,23 @@ class SessionReportResponse(BaseModel):
     status: str
 
 
+class SessionSummaryOut(BaseModel):
+    """Compact summary entry returned by GET /sessions."""
+
+    session_id: str
+    student_id: str
+    student_name: str
+    question_set_id: str
+    status: str
+    identity_verified: bool
+    started_at: str
+    ended_at: str | None = None
+    subject_score_total: float
+    communication_score_avg: float
+    incident_count: int
+    overall_risk: str
+
+
 class ConceptScoreOut(BaseModel):
     """Per-concept grading explanation returned by the answer scorer."""
 

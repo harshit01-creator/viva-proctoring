@@ -1,0 +1,85 @@
+"""Tests for the offline Instructor Dashboard, /sessions, and /dashboard/session-demo."""
+
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.database import Base, get_db
+from app.main import create_app
+
+
+@pytest.fixture()
+def dashboard_client(tmp_path: Path) -> Generator[TestClient, None, None]:
+    """Isolated TestClient backed by a temporary SQLite DB."""
+    db_file = tmp_path / "test_dashboard.db"
+    engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    import app.models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    test_app = create_app()
+    test_app.dependency_overrides[get_db] = override_get_db
+    with TestClient(test_app) as client:
+        yield client
+
+
+def test_get_sessions_list_with_risk_and_status(dashboard_client: TestClient) -> None:
+    """GET /sessions lists sessions with status, risk badge, scores, and incident counts."""
+    s1 = dashboard_client.post(
+        "/session/start",
+        json={"student_id": "stu-dash-1", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+
+    dashboard_client.post(
+        f"/session/{s1}/event",
+        json={"type": "gaze_away", "timestamp": "2026-12-19T13:00:00Z", "data": {"confidence": 0.9}},
+    )
+
+    resp = dashboard_client.get("/sessions")
+    assert resp.status_code == 200
+    sessions = resp.json()
+    assert len(sessions) == 1
+    assert sessions[0]["session_id"] == s1
+    assert sessions[0]["student_id"] == "stu-dash-1"
+    assert sessions[0]["status"] == "active"
+    assert sessions[0]["incident_count"] == 1
+    assert sessions[0]["overall_risk"] == "medium"
+
+
+def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) -> None:
+    """/dashboard and /dashboard/session-demo serve offline HTML without external CDNs."""
+    dash_resp = dashboard_client.get("/dashboard")
+    assert dash_resp.status_code == 200
+    assert "text/html" in dash_resp.headers["content-type"]
+    dash_html = dash_resp.text
+    assert "https://cdn" not in dash_html.lower()
+    assert "http://cdn" not in dash_html.lower()
+    assert "/sessions" in dash_html
+    assert "/router/status" in dash_html
+    assert "/incidents/" in dash_html
+    assert "3000" in dash_html
+
+    demo_resp = dashboard_client.get("/dashboard/session-demo")
+    assert demo_resp.status_code == 200
+    assert "text/html" in demo_resp.headers["content-type"]
+    demo_html = demo_resp.text
+    assert "https://cdn" not in demo_html.lower()
+    assert "getUserMedia" in demo_html
+    assert "/frame" in demo_html
+    assert "/answer" in demo_html
+    assert "500" in demo_html

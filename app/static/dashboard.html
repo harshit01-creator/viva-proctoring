@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Instructor Dashboard - Offline Viva Proctoring</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #1d4ed8;
+      --low: #15803d;
+      --medium: #b45309;
+      --high: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header {
+      background: #0f172a; color: #fff; padding: 1rem 1.5rem;
+      display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+    }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    header nav a {
+      color: #e2e8f0; text-decoration: none; margin-left: 1rem; padding: 0.4rem 0.75rem;
+      border: 1px solid #334155; border-radius: 6px; font-size: 0.9rem;
+    }
+    header nav a.cta { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
+    main { max-width: 1320px; margin: 1.25rem auto; padding: 0 1rem 2rem; display: grid; gap: 1.25rem; }
+    .top-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1.25rem; }
+    @media (max-width: 960px) { .top-grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 1rem 1.2rem; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .card h2 { margin: 0 0 0.75rem; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: center; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { border-bottom: 1px solid var(--border); padding: 0.5rem 0.45rem; text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover { background: #f1f5f9; }
+    tr.selected { background: #eff6ff; }
+    .badge {
+      display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem;
+      font-weight: 700; color: #fff; text-transform: uppercase;
+    }
+    .risk-low, .status-completed, .status-active { background: var(--low); }
+    .status-active { background: #0284c7; }
+    .risk-medium { background: var(--medium); }
+    .risk-high, .status-blocked { background: var(--high); }
+    .metrics-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; margin-bottom: 0.9rem; }
+    .metric-box { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem; }
+    .metric-box .label { font-size: 0.75rem; color: var(--muted); }
+    .metric-box .val { font-size: 1.15rem; font-weight: 700; margin-top: 0.2rem; }
+    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.7rem; margin-bottom: 1rem; }
+    .incident-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.8rem; }
+    .incident-card { border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem; background: #fff; }
+    .incident-card img { width: 100%; height: 130px; object-fit: cover; border-radius: 6px; background: #e2e8f0; display: block; margin-bottom: 0.45rem; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+    button { background: var(--primary); color: #fff; border: none; border-radius: 6px; padding: 0.35rem 0.7rem; cursor: pointer; font-size: 0.82rem; }
+    .scroll-box { max-height: 280px; overflow-y: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Offline Viva Proctoring — Instructor Dashboard</h1>
+    <nav>
+      <a href="/docs" target="_blank">API Docs</a>
+      <a href="/dashboard/session-demo" class="cta">Launch Live Webcam/Mic Demo</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="top-grid">
+      <section class="card">
+        <h2>
+          <span>Sessions</span>
+          <button type="button" onclick="loadSessions()">Refresh</button>
+        </h2>
+        <div class="scroll-box">
+          <table>
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Set</th>
+                <th>Status</th>
+                <th>Risk</th>
+                <th>Score</th>
+                <th>Flags</th>
+              </tr>
+            </thead>
+            <tbody id="sessions-body">
+              <tr><td colspan="6" class="muted">Loading sessions...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>Adaptive Resource Router (PS1)</span>
+          <span class="muted" id="router-updated">Refreshing every 3s</span>
+        </h2>
+        <div class="metrics-row">
+          <div class="metric-box"><div class="label">RAM %</div><div class="val" id="m-ram">-</div></div>
+          <div class="metric-box"><div class="label">CPU %</div><div class="val" id="m-cpu">-</div></div>
+          <div class="metric-box"><div class="label">Active</div><div class="val" id="m-sess">-</div></div>
+          <div class="metric-box"><div class="label">Queue</div><div class="val" id="m-queue">-</div></div>
+        </div>
+        <div class="scroll-box">
+          <table>
+            <thead>
+              <tr><th>Time</th><th>Task</th><th>Route</th><th>Latency</th><th>Reason</th></tr>
+            </thead>
+            <tbody id="router-decisions">
+              <tr><td colspan="5" class="muted">Waiting for routing decisions...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="card" id="detail-panel">
+      <h2>
+        <span id="detail-title">Session Detail</span>
+        <span id="detail-links"></span>
+      </h2>
+      <div id="detail-content" class="muted">Select a session above to inspect identity verification, concept marks, communication score, and incident thumbnails.</div>
+    </section>
+  </main>
+
+  <script>
+    let selectedSessionId = null;
+
+    function esc(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function frameUrl(framePath) {
+      if (!framePath) return "";
+      const parts = String(framePath).replace(/\\/g, "/").split("/");
+      return "/incidents/" + encodeURIComponent(parts[parts.length - 1]);
+    }
+
+    async function loadSessions() {
+      const tbody = document.getElementById("sessions-body");
+      try {
+        const res = await fetch("/sessions");
+        const sessions = await res.json();
+        if (!sessions.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="muted">No sessions recorded yet. Start one via Live Demo.</td></tr>';
+          return;
+        }
+        if (!selectedSessionId) {
+          selectedSessionId = sessions[0].session_id;
+          loadSessionDetail(selectedSessionId);
+        }
+        tbody.innerHTML = sessions.map(s => {
+          const selClass = s.session_id === selectedSessionId ? "selected" : "";
+          return `
+            <tr class="clickable ${selClass}" onclick="selectSession('${esc(s.session_id)}')">
+              <td><strong>${esc(s.student_id)}</strong><div class="muted">${esc(s.session_id.slice(0, 8))}</div></td>
+              <td>${esc(s.question_set_id)}</td>
+              <td><span class="badge status-${esc(s.status)}">${esc(s.status)}</span></td>
+              <td><span class="badge risk-${esc(s.overall_risk)}">${esc(s.overall_risk)}</span></td>
+              <td>${Number(s.subject_score_total).toFixed(1)}</td>
+              <td>${s.incident_count}</td>
+            </tr>`;
+        }).join("");
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted">Error loading sessions: ${esc(err)}</td></tr>`;
+      }
+    }
+
+    function selectSession(sessionId) {
+      selectedSessionId = sessionId;
+      loadSessions();
+      loadSessionDetail(sessionId);
+    }
+
+    async function loadSessionDetail(sessionId) {
+      const content = document.getElementById("detail-content");
+      const title = document.getElementById("detail-title");
+      const links = document.getElementById("detail-links");
+      title.textContent = "Session Detail: " + sessionId;
+      links.innerHTML = `<a href="/session/${encodeURIComponent(sessionId)}/report.html" target="_blank"><button type="button">Open HTML Report</button></a>`;
+      try {
+        const res = await fetch(`/session/${encodeURIComponent(sessionId)}/report`);
+        if (!res.ok) {
+          content.textContent = "Unable to load session report.";
+          return;
+        }
+        const r = await res.json();
+        const qRows = (r.per_question || []).map(q => `
+          <tr>
+            <td>${esc(q.question)}</td>
+            <td>${esc(q.transcript)}</td>
+            <td><strong>${Number(q.marks).toFixed(2)}</strong></td>
+            <td>${esc((q.concepts_covered || []).join(", ") || "-")}</td>
+            <td>${esc((q.concepts_missed || []).join(", ") || "-")}</td>
+            <td>${Number(q.comm_score).toFixed(2)}/10</td>
+          </tr>`).join("") || '<tr><td colspan="6" class="muted">No answers recorded yet.</td></tr>';
+
+        const incCards = (r.incidents || []).map(inc => {
+          const thumb = inc.frame_path
+            ? `<img src="${frameUrl(inc.frame_path)}" alt="${esc(inc.type)}" />`
+            : `<div class="muted" style="height:130px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border-radius:6px;">No image</div>`;
+          return `
+            <div class="incident-card">
+              ${thumb}
+              <div><strong>${esc(inc.type)}</strong></div>
+              <div class="muted">${esc(inc.timestamp)}</div>
+              <div class="muted">Confidence: ${inc.confidence != null ? Number(inc.confidence).toFixed(2) : "-"}</div>
+            </div>`;
+        }).join("") || '<p class="muted">No malpractice incidents logged.</p>';
+
+        content.innerHTML = `
+          <div class="detail-grid">
+            <div class="metric-box"><div class="label">Student</div><div class="val">${esc(r.student.name)}</div></div>
+            <div class="metric-box"><div class="label">Identity Verified</div><div class="val">${r.identity_verified ? "YES" : "NO"}</div></div>
+            <div class="metric-box"><div class="label">Subject Total</div><div class="val">${Number(r.subject_score_total).toFixed(2)}</div></div>
+            <div class="metric-box"><div class="label">Communication Avg</div><div class="val">${Number(r.communication_score_avg).toFixed(2)}/10</div></div>
+            <div class="metric-box"><div class="label">Duration</div><div class="val">${Number(r.duration).toFixed(1)}s</div></div>
+            <div class="metric-box"><div class="label">Overall Risk</div><div class="val"><span class="badge risk-${esc(r.overall_risk)}">${esc(r.overall_risk)}</span></div></div>
+          </div>
+          <h3>Per-Question Evaluation</h3>
+          <table>
+            <thead>
+              <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered</th><th>Missed</th><th>Comm</th></tr>
+            </thead>
+            <tbody>${qRows}</tbody>
+          </table>
+          <h3>Incident Timeline (${(r.incidents || []).length})</h3>
+          <div class="incident-grid">${incCards}</div>`;
+      } catch (err) {
+        content.textContent = "Error loading detail: " + err;
+      }
+    }
+
+    async function loadRouterStatus() {
+      try {
+        const res = await fetch("/router/status");
+        const data = await res.json();
+        const m = data.metrics || {};
+        document.getElementById("m-ram").textContent = (m.ram_percent ?? 0).toFixed(1) + "%";
+        document.getElementById("m-cpu").textContent = (m.cpu_percent ?? 0).toFixed(1) + "%";
+        document.getElementById("m-sess").textContent = m.active_sessions ?? 0;
+        document.getElementById("m-queue").textContent = m.queue_length ?? 0;
+        document.getElementById("router-updated").textContent = "Updated " + new Date().toLocaleTimeString();
+
+        const tbody = document.getElementById("router-decisions");
+        const decisions = (data.recent_decisions || []).slice(-20).reverse();
+        if (!decisions.length) {
+          tbody.innerHTML = '<tr><td colspan="5" class="muted">No routing decisions yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = decisions.map(d => `
+          <tr>
+            <td class="muted">${esc(String(d.timestamp).slice(11, 19))}</td>
+            <td>${esc(d.task_type)}</td>
+            <td><strong>${esc(d.routed_to)}</strong></td>
+            <td>${Number(d.latency_ms).toFixed(2)} ms</td>
+            <td class="muted">${esc(d.reasoning)}</td>
+          </tr>`).join("");
+      } catch (err) {
+        document.getElementById("router-updated").textContent = "Router poll failed";
+      }
+    }
+
+    loadSessions();
+    loadRouterStatus();
+    setInterval(loadRouterStatus, 3000);
+    setInterval(loadSessions, 5000);
+  </script>
+</body>
+</html>

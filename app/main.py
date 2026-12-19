@@ -2,11 +2,14 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.database import init_db
+from app.routers.dashboard import router as dashboard_router
 from app.routers.router_status import router as router_status_router
 from app.routers.session import router as session_router
 from app.schemas import HealthResponse
@@ -38,6 +41,11 @@ def create_app() -> FastAPI:
 
     application.include_router(session_router)
     application.include_router(router_status_router)
+    application.include_router(dashboard_router)
+
+    incidents_dir = Path("data/incidents")
+    incidents_dir.mkdir(parents=True, exist_ok=True)
+    application.mount("/incidents", StaticFiles(directory=str(incidents_dir)), name="incidents")
 
     @application.get("/health", response_model=HealthResponse, tags=["health"])
     def health_check() -> HealthResponse:

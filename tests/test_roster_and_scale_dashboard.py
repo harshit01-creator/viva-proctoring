@@ -1,0 +1,174 @@
+"""Tests for Part 1: Student ID validation, roster import, scalable dashboard query/CSV, and student page."""
+
+from collections.abc import Generator
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.database import Base, get_db
+from app.identity import IdentityConfig
+from app.main import create_app
+from app.monitor import reset_session_state
+from scripts.import_roster import import_roster_csv
+
+ASSETS_DIR = Path("tests/assets")
+
+
+@pytest.fixture()
+def cohort_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker, IdentityConfig], None, None]:
+    """Isolated TestClient backed by a temporary SQLite DB."""
+    reset_session_state()
+    db_file = tmp_path / "test_cohort.db"
+    engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    import app.models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    id_cfg = IdentityConfig(uploads_dir=str(tmp_path / "uploads"))
+    test_app = create_app()
+    test_app.dependency_overrides[get_db] = override_get_db
+    with TestClient(test_app) as client:
+        yield client, TestingSessionLocal, id_cfg
+    reset_session_state()
+
+
+def test_empty_and_duplicate_active_student_id_rejected(
+    cohort_client: tuple[TestClient, sessionmaker, IdentityConfig],
+) -> None:
+    """Reject whitespace student_id (422) and duplicate active sessions (409), allow after /end."""
+    client, _, _ = cohort_client
+
+    empty_resp = client.post(
+        "/session/start",
+        json={"student_id": "   ", "question_set_id": "dbms-quick"},
+    )
+    assert empty_resp.status_code == 422
+
+    first = client.post(
+        "/session/start",
+        json={"student_id": "22CS001", "question_set_id": "dbms-quick"},
+    )
+    assert first.status_code == 200
+    sid = first.json()["session_id"]
+
+    dup = client.post(
+        "/session/start",
+        json={"student_id": "22CS001", "question_set_id": "dbms-quick"},
+    )
+    assert dup.status_code == 409
+    assert dup.json()["detail"]["code"] == "duplicate_active_session"
+
+    client.post(f"/session/{sid}/end")
+    restarted = client.post(
+        "/session/start",
+        json={"student_id": "22CS001", "question_set_id": "dbms-quick"},
+    )
+    assert restarted.status_code == 200
+
+
+def test_roster_import_selects_enrollment_photo_automatically(
+    cohort_client: tuple[TestClient, sessionmaker, IdentityConfig],
+    tmp_path: Path,
+) -> None:
+    """Imported CSV roster maps student_id to name and automatic enrollment_photo verification."""
+    client, SessionLocalTest, id_cfg = cohort_client
+    roster_photo = ASSETS_DIR / "normal_face.jpg"
+    csv_file = tmp_path / "roster.csv"
+    csv_file.write_text(
+        f"student_id,name,enrollment_photo_path\n22CS101,Asha Nair,{roster_photo.as_posix()}\n",
+        encoding="utf-8",
+    )
+
+    db = SessionLocalTest()
+    try:
+        stats = import_roster_csv(csv_file, db)
+        assert stats == {"created": 1, "updated": 0, "skipped": 0}
+    finally:
+        db.close()
+
+    face_bytes = roster_photo.read_bytes()
+    with patch("app.routers.session.load_identity_config", return_value=id_cfg):
+        resp = client.post(
+            "/session/start",
+            data={"student_id": "22CS101", "question_set_id": "dbms-quick", "prefer_roster": "1"},
+            files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["identity_verified"] is True
+
+    rep = client.get(f"/session/{body['session_id']}/report").json()
+    assert rep["student"]["name"] == "Asha Nair"
+    assert rep["student"]["enrollment_photo_path"] == roster_photo.as_posix()
+
+
+def test_dashboard_search_filter_sort_pagination_export_and_student_page(
+    cohort_client: tuple[TestClient, sessionmaker, IdentityConfig],
+) -> None:
+    """Server-side query filters, sorts high-risk first, paginates 50/page, exports CSV, and serves /dashboard/student/{id}."""
+    client, _, _ = cohort_client
+
+    # Create 55 sessions across students so pagination (50/page) spans 2 pages.
+    flagged_sid = None
+    for idx in range(55):
+        sid_str = f"ROLL-{idx:03d}"
+        s_resp = client.post(
+            "/session/start",
+            json={"student_id": sid_str, "question_set_id": "dbms-quick"},
+        ).json()["session_id"]
+        if idx == 12:
+            flagged_sid = s_resp
+            for ev_i, ev_t in enumerate(["tab_switch", "window_blur", "copy_paste_attempt"]):
+                client.post(
+                    f"/session/{s_resp}/event",
+                    json={"type": ev_t, "timestamp": f"2026-12-19T20:00:0{ev_i}Z", "data": {}},
+                )
+        else:
+            client.post(f"/session/{s_resp}/end")
+
+    p1 = client.get("/sessions/query?page=1&page_size=50&sort=risk").json()
+    assert p1["total"] == 55
+    assert p1["total_pages"] == 2
+    assert len(p1["items"]) == 50
+    # Flagged high-risk session sorts first.
+    assert p1["items"][0]["session_id"] == flagged_sid
+    assert p1["items"][0]["overall_risk"] == "high"
+    assert p1["items"][0]["violation_count"] == 3
+
+    p2 = client.get("/sessions/query?page=2&page_size=50&sort=risk").json()
+    assert len(p2["items"]) == 5
+
+    # Search by ID + filter by risk.
+    filtered = client.get("/sessions/query?q=ROLL-012&risk=high").json()
+    assert filtered["total"] == 1
+    assert filtered["items"][0]["student_id"] == "ROLL-012"
+
+    # CSV export reflects filtered results.
+    csv_resp = client.get("/sessions/export.csv?q=ROLL-012&risk=high")
+    assert csv_resp.status_code == 200
+    assert "text/csv" in csv_resp.headers["content-type"]
+    lines = csv_resp.text.strip().splitlines()
+    assert len(lines) == 2
+    assert "ROLL-012" in lines[1]
+
+    # Per-student JSON and HTML page.
+    stu_json = client.get("/students/ROLL-012")
+    assert stu_json.status_code == 200
+    assert len(stu_json.json()["sessions"]) == 1
+    assert client.get("/dashboard/student/ROLL-012").status_code == 200
+    assert client.get("/students/DOES-NOT-EXIST").status_code == 404

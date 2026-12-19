@@ -10,6 +10,7 @@ from uuid import uuid4
 import numpy as np
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import HTMLResponse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -66,6 +67,24 @@ ALLOWED_AUDIO_CONTENT_TYPES = frozenset(
         "audio/mp3",
     }
 )
+
+
+def _ensure_no_duplicate_active_session(db: OrmSession, student_id: str) -> None:
+    """Reject starting a second concurrent active session for the same student_id."""
+    active = (
+        db.query(Session)
+        .filter(Session.student_id == student_id, Session.status == "active")
+        .first()
+    )
+    if active is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "duplicate_active_session",
+                "message": f"Student '{student_id}' already has an active session ('{active.id}').",
+                "active_session_id": active.id,
+            },
+        )
 
 
 def _ensure_student(
@@ -291,32 +310,48 @@ async def start_session(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="student_id and question_set_id are required.",
             )
-        if not isinstance(enrollment_photo, StarletteUploadFile) or not isinstance(
-            frame_upload, StarletteUploadFile
-        ):
+        _ensure_no_duplicate_active_session(db, student_id)
+
+        prefer_roster = str(form.get("prefer_roster", "")).strip() == "1"
+        existing_student = db.get(Student, student_id)
+        roster_photo_path = (
+            Path(existing_student.enrollment_photo_path)
+            if existing_student and existing_student.enrollment_photo_path
+            and Path(existing_student.enrollment_photo_path).is_file()
+            else None
+        )
+
+        if not isinstance(frame_upload, StarletteUploadFile):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Both enrollment_photo and frame files are required.",
+                detail="frame image file is required.",
+            )
+        if roster_photo_path is None and not isinstance(enrollment_photo, StarletteUploadFile):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Both enrollment_photo and frame files are required when no roster photo exists.",
             )
 
-        enroll_bytes = await _read_bounded_upload(enrollment_photo)
-        _validate_image_upload(enrollment_photo, enroll_bytes)
+        cfg = load_identity_config()
+        if roster_photo_path is not None and (prefer_roster or not isinstance(enrollment_photo, StarletteUploadFile)):
+            enroll_path = roster_photo_path
+        else:
+            enroll_bytes = await _read_bounded_upload(enrollment_photo)
+            _validate_image_upload(enrollment_photo, enroll_bytes)
+            enroll_path = _save_upload_bytes(
+                enroll_bytes,
+                enrollment_photo.filename,
+                Path(cfg.uploads_dir),
+                f"{student_id}_{uuid4().hex[:8]}_enroll",
+                default_suffix=".jpg",
+            )
 
         frame_bytes = await _read_bounded_upload(frame_upload)
         frame_bgr = _validate_image_upload(frame_upload, frame_bytes)
-
-        cfg = load_identity_config()
-        enroll_path = _save_upload_bytes(
-            enroll_bytes,
-            enrollment_photo.filename,
-            Path(cfg.uploads_dir),
-            f"{student_id}_{uuid4().hex[:8]}_enroll",
-            default_suffix=".jpg",
-        )
         verify_res = verify_identity(frame_bgr, enroll_path, config=cfg)
 
         verified = bool(verify_res["verified"])
-        _ensure_student(db, student_id, enrollment_photo_path=str(enroll_path))
+        _ensure_student(db, student_id, enrollment_photo_path=enroll_path.as_posix())
         now = datetime.now(timezone.utc)
         session = Session(
             id=str(uuid4()),
@@ -353,7 +388,14 @@ async def start_session(
             status="active",
         )
 
-    payload = SessionStartRequest.model_validate(await request.json())
+    try:
+        payload = SessionStartRequest.model_validate(await request.json())
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=json.loads(exc.json()),
+        ) from exc
+    _ensure_no_duplicate_active_session(db, payload.student_id)
     _ensure_student(db, payload.student_id)
     session = Session(
         id=str(uuid4()),

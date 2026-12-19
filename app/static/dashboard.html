@@ -80,24 +80,55 @@
       <section class="card">
         <h2>
           <span>Sessions</span>
-          <button type="button" onclick="loadSessions()">Refresh</button>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+            <button type="button" onclick="exportFilteredCsv()" style="background:#0f766e;">Export CSV</button>
+            <button type="button" onclick="loadSessions()">Refresh</button>
+          </div>
         </h2>
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+          <input id="filter-q" type="search" placeholder="Search ID or name..." oninput="onFilterChange()" style="flex:1.4;min-width:140px;padding:0.35rem;border:1px solid #cbd5e1;border-radius:6px;" />
+          <select id="filter-risk" onchange="onFilterChange()" style="padding:0.35rem;border:1px solid #cbd5e1;border-radius:6px;">
+            <option value="all">All Risks</option>
+            <option value="high">High Risk</option>
+            <option value="medium">Medium Risk</option>
+            <option value="low">Low Risk</option>
+          </select>
+          <select id="filter-status" onchange="onFilterChange()" style="padding:0.35rem;border:1px solid #cbd5e1;border-radius:6px;">
+            <option value="all">All Statuses</option>
+            <option value="active">active</option>
+            <option value="completed">completed</option>
+            <option value="terminated_violations">terminated_violations</option>
+            <option value="blocked">blocked</option>
+          </select>
+          <select id="filter-sort" onchange="onFilterChange()" style="padding:0.35rem;border:1px solid #cbd5e1;border-radius:6px;">
+            <option value="risk">Flagged First (Risk)</option>
+            <option value="newest">Newest First</option>
+          </select>
+        </div>
         <div class="scroll-box">
           <table>
             <thead>
               <tr>
-                <th>Student</th>
-                <th>Set</th>
+                <th>Student ID</th>
+                <th>Name</th>
                 <th>Status</th>
+                <th>Violations</th>
                 <th>Risk</th>
                 <th>Score</th>
-                <th>Flags</th>
+                <th>Start Time</th>
               </tr>
             </thead>
             <tbody id="sessions-body">
-              <tr><td colspan="6" class="muted">Loading sessions...</td></tr>
+              <tr><td colspan="7" class="muted">Loading sessions...</td></tr>
             </tbody>
           </table>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.55rem;font-size:0.82rem;">
+          <span id="page-info" class="muted">Page 1 of 1 (0 total)</span>
+          <div style="display:flex;gap:0.4rem;">
+            <button id="btn-prev-page" type="button" onclick="changePage(-1)">Prev</button>
+            <button id="btn-next-page" type="button" onclick="changePage(1)">Next</button>
+          </div>
         </div>
       </section>
 
@@ -136,6 +167,9 @@
 
   <script>
     let selectedSessionId = null;
+    let currentPage = 1;
+    let totalPages = 1;
+    const PAGE_SIZE = 50;
 
     function esc(value) {
       return String(value ?? "")
@@ -151,13 +185,54 @@
       return "/incidents/" + encodeURIComponent(parts[parts.length - 1]);
     }
 
+    function buildFilterParams(includePage = true) {
+      const params = new URLSearchParams();
+      const q = (document.getElementById("filter-q")?.value || "").trim();
+      const risk = document.getElementById("filter-risk")?.value || "all";
+      const status = document.getElementById("filter-status")?.value || "all";
+      const sort = document.getElementById("filter-sort")?.value || "risk";
+      if (q) params.set("q", q);
+      if (risk !== "all") params.set("risk", risk);
+      if (status !== "all") params.set("status", status);
+      params.set("sort", sort);
+      if (includePage) {
+        params.set("page", String(currentPage));
+        params.set("page_size", String(PAGE_SIZE));
+      }
+      return params.toString();
+    }
+
+    function onFilterChange() {
+      currentPage = 1;
+      loadSessions();
+    }
+
+    function changePage(delta) {
+      const next = currentPage + delta;
+      if (next < 1 || next > totalPages) return;
+      currentPage = next;
+      loadSessions();
+    }
+
+    function exportFilteredCsv() {
+      window.location.href = `/sessions/export.csv?${buildFilterParams(false)}`;
+    }
+
     async function loadSessions() {
       const tbody = document.getElementById("sessions-body");
       try {
-        const res = await fetch("/sessions");
-        const sessions = await res.json();
+        const res = await fetch(`/sessions/query?${buildFilterParams(true)}`);
+        const pageData = await res.json();
+        const sessions = pageData.items || [];
+        currentPage = pageData.page || 1;
+        totalPages = pageData.total_pages || 1;
+        document.getElementById("page-info").textContent =
+          `Page ${currentPage} of ${totalPages} (${pageData.total || 0} total)`;
+        document.getElementById("btn-prev-page").disabled = currentPage <= 1;
+        document.getElementById("btn-next-page").disabled = currentPage >= totalPages;
+
         if (!sessions.length) {
-          tbody.innerHTML = '<tr><td colspan="6" class="muted">No sessions recorded yet. Start one via Live Demo.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="7" class="muted">No matching sessions found.</td></tr>';
           return;
         }
         if (!selectedSessionId) {
@@ -169,24 +244,20 @@
           const refBadge = s.refinement_status === "pending"
             ? ' <span class="badge refining">refining...</span>'
             : (s.llm_refined_count > 0 ? ' <span class="badge refined">LLM-refined</span>' : "");
-          const flagTags = (s.grouped_flags || []).map(g => {
-            if (g === "browser_integrity" && s.browser_integrity) {
-              return `<div class="muted">${esc(g)} (${s.browser_integrity.total_count}, ${Number(s.browser_integrity.total_seconds_away || 0).toFixed(1)}s)</div>`;
-            }
-            return `<div class="muted">${esc(g)}</div>`;
-          }).join("");
+          const startStr = String(s.started_at || "").slice(0, 19).replace("T", " ");
           return `
             <tr class="clickable ${selClass}" onclick="selectSession('${esc(s.session_id)}')">
-              <td><strong>${esc(s.student_id)}</strong><div class="muted">${esc(s.session_id.slice(0, 8))}</div></td>
-              <td>${esc(s.question_set_id)}</td>
+              <td><a href="/dashboard/student/${encodeURIComponent(s.student_id)}" onclick="event.stopPropagation()"><strong>${esc(s.student_id)}</strong></a><div class="muted">${esc(s.session_id.slice(0, 8))}</div></td>
+              <td>${esc(s.student_name)}</td>
               <td><span class="badge status-${esc(s.status)}">${esc(s.status)}</span></td>
+              <td>${Number(s.violation_count || 0)} / ${Number(s.max_violations || 5)}</td>
               <td><span class="badge risk-${esc(s.overall_risk)}">${esc(s.overall_risk)}</span></td>
               <td>${Number(s.subject_score_total).toFixed(1)}${refBadge}</td>
-              <td>${s.incident_count}${flagTags}</td>
+              <td class="muted">${esc(startStr)}</td>
             </tr>`;
         }).join("");
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" class="muted">Error loading sessions: ${esc(err)}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="muted">Error loading sessions: ${esc(err)}</td></tr>`;
       }
     }
 

@@ -1,9 +1,14 @@
-"""Instructor dashboard, live webcam/mic demo pages, and session list endpoint."""
+"""Instructor dashboard, large-cohort query/export, per-student view, and live demo pages."""
 
+from __future__ import annotations
+
+import csv
+import io
+import math
 from pathlib import Path
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.orm import Session as OrmSession
 
 from app.database import get_db
@@ -14,29 +19,79 @@ from app.report import (
     load_report_config,
     summarize_browser_integrity,
 )
-from app.schemas import SessionSummaryOut
+from app.schemas import SessionPageResponse, SessionSummaryOut, StudentDetailResponse
 
 router = APIRouter(tags=["dashboard"])
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+RISK_SORT_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 
-@router.get("/sessions", response_model=list[SessionSummaryOut])
-def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
-    """Return all recorded viva sessions ordered newest first with risk summaries."""
+def _build_filtered_session_summaries(
+    db: OrmSession,
+    q: str | None = None,
+    risk: str | None = None,
+    status_filter: str | None = None,
+    sort_by: str = "newest",
+    student_id_exact: str | None = None,
+) -> list[SessionSummaryOut]:
+    """Assemble and filter/sort session summaries cleanly in bulk."""
     cfg = load_report_config()
-    sessions = db.query(Session).order_by(Session.started_at.desc()).all()
+    sess_query = db.query(Session)
+    if student_id_exact is not None:
+        sess_query = sess_query.filter(Session.student_id == student_id_exact)
+    if status_filter and status_filter.strip().lower() not in ("", "all"):
+        sess_query = sess_query.filter(Session.status == status_filter.strip())
+
+    sessions = sess_query.order_by(Session.started_at.desc()).all()
+    if not sessions:
+        return []
+
+    session_ids = [s.id for s in sessions]
+    student_ids = list({s.student_id for s in sessions})
+
+    students_map = {
+        stu.id: stu for stu in db.query(Student).filter(Student.id.in_(student_ids)).all()
+    }
+    answers_by_sess: dict[str, list[Answer]] = {}
+    for ans in db.query(Answer).filter(Answer.session_id.in_(session_ids)).all():
+        answers_by_sess.setdefault(ans.session_id, []).append(ans)
+
+    incidents_by_sess: dict[str, list[Incident]] = {}
+    for inc in (
+        db.query(Incident)
+        .filter(Incident.session_id.in_(session_ids))
+        .order_by(Incident.id.asc())
+        .all()
+    ):
+        incidents_by_sess.setdefault(inc.session_id, []).append(inc)
+
+    q_norm = (q or "").strip().lower()
+    risk_norm = (risk or "").strip().lower()
     summaries: list[SessionSummaryOut] = []
 
     for sess in sessions:
-        student = db.get(Student, sess.student_id)
-        answers = db.query(Answer).filter(Answer.session_id == sess.id).all()
-        incidents = db.query(Incident).filter(Incident.session_id == sess.id).order_by(Incident.id.asc()).all()
+        student = students_map.get(sess.student_id)
+        stu_name = student.name if student else f"Student {sess.student_id}"
+        if q_norm and (q_norm not in sess.student_id.lower() and q_norm not in stu_name.lower()):
+            continue
+
+        answers = answers_by_sess.get(sess.id, [])
+        incidents = incidents_by_sess.get(sess.id, [])
         incident_count = len(incidents)
         raw_vcount = getattr(sess, "violation_count", None)
         violation_count = int(raw_vcount) if raw_vcount is not None and raw_vcount > 0 else incident_count
         grouped_flags = list(dict.fromkeys(get_incident_category(inc.type) for inc in incidents))
         browser_summary = summarize_browser_integrity(incidents)
+        overall_risk = compute_overall_risk(
+            max(incident_count, violation_count),
+            cfg,
+            browser_violation_count=browser_summary["total_count"],
+            browser_seconds_away=browser_summary["total_seconds_away"],
+        )
+
+        if risk_norm and risk_norm != "all" and overall_risk != risk_norm:
+            continue
 
         subject_total = round(
             sum(float(a.subject_score) for a in answers if a.subject_score is not None),
@@ -54,7 +109,7 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
             SessionSummaryOut(
                 session_id=sess.id,
                 student_id=sess.student_id,
-                student_name=student.name if student else f"Student {sess.student_id}",
+                student_name=stu_name,
                 question_set_id=sess.question_set_id,
                 status=sess.status,
                 identity_verified=bool(sess.identity_verified),
@@ -68,17 +123,145 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
                 termination_reason=getattr(sess, "termination_reason", None),
                 grouped_flags=grouped_flags,
                 browser_integrity=browser_summary,
-                overall_risk=compute_overall_risk(
-                    max(incident_count, violation_count),
-                    cfg,
-                    browser_violation_count=browser_summary["total_count"],
-                    browser_seconds_away=browser_summary["total_seconds_away"],
-                ),
+                overall_risk=overall_risk,
                 refinement_status="pending" if any_pending else "finalized",
                 llm_refined_count=llm_refined_count,
             )
         )
+
+    if sort_by == "risk":
+        summaries.sort(
+            key=lambda s: (
+                RISK_SORT_ORDER.get(s.overall_risk, 9),
+                -s.violation_count,
+                -s.incident_count,
+            )
+        )
     return summaries
+
+
+@router.get("/sessions", response_model=list[SessionSummaryOut])
+def list_sessions(
+    q: str | None = Query(default=None),
+    risk: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    sort: str = Query(default="newest"),
+    db: OrmSession = Depends(get_db),
+) -> list[SessionSummaryOut]:
+    """Return recorded viva sessions with optional search, filter, and sort."""
+    return _build_filtered_session_summaries(
+        db, q=q, risk=risk, status_filter=status_filter, sort_by=sort
+    )
+
+
+@router.get("/sessions/query", response_model=SessionPageResponse)
+def query_sessions_paginated(
+    q: str | None = Query(default=None),
+    risk: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    sort: str = Query(default="risk"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    db: OrmSession = Depends(get_db),
+) -> SessionPageResponse:
+    """Server-side search, risk/status filter, sort (flagged first), and 50/page pagination."""
+    all_rows = _build_filtered_session_summaries(
+        db, q=q, risk=risk, status_filter=status_filter, sort_by=sort
+    )
+    total = len(all_rows)
+    total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+    safe_page = min(page, total_pages)
+    start = (safe_page - 1) * page_size
+    end = start + page_size
+    return SessionPageResponse(
+        items=all_rows[start:end],
+        total=total,
+        page=safe_page,
+        page_size=page_size,
+        total_pages=total_pages,
+    )
+
+
+@router.get("/sessions/export.csv")
+def export_sessions_csv(
+    q: str | None = Query(default=None),
+    risk: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    sort: str = Query(default="risk"),
+    db: OrmSession = Depends(get_db),
+) -> Response:
+    """Export filtered and sorted session rows as a downloadable CSV."""
+    rows = _build_filtered_session_summaries(
+        db, q=q, risk=risk, status_filter=status_filter, sort_by=sort
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "student_id",
+            "student_name",
+            "session_id",
+            "question_set_id",
+            "status",
+            "violation_count",
+            "max_violations",
+            "overall_risk",
+            "subject_score_total",
+            "communication_score_avg",
+            "started_at",
+            "ended_at",
+            "termination_reason",
+        ]
+    )
+    for row in rows:
+        writer.writerow(
+            [
+                row.student_id,
+                row.student_name,
+                row.session_id,
+                row.question_set_id,
+                row.status,
+                row.violation_count,
+                row.max_violations,
+                row.overall_risk,
+                row.subject_score_total,
+                row.communication_score_avg,
+                row.started_at,
+                row.ended_at or "",
+                row.termination_reason or "",
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="viva_sessions.csv"'},
+    )
+
+
+@router.get("/students/{student_id}", response_model=StudentDetailResponse)
+def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> StudentDetailResponse:
+    """Return roster metadata and all sessions for a specific student ID."""
+    student = db.get(Student, student_id)
+    sessions = _build_filtered_session_summaries(db, sort_by="newest", student_id_exact=student_id)
+    if student is None and not sessions:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Student '{student_id}' not found.",
+        )
+    return StudentDetailResponse(
+        student_id=student_id,
+        name=student.name if student else f"Student {student_id}",
+        enrollment_photo_path=student.enrollment_photo_path if student else None,
+        sessions=sessions,
+    )
+
+
+@router.get("/dashboard/student/{student_id}", response_class=HTMLResponse)
+def student_detail_page(student_id: str) -> HTMLResponse:
+    """Serve the per-student offline history HTML page."""
+    _ = student_id
+    html_text = (STATIC_DIR / "student.html").read_text(encoding="utf-8")
+    return HTMLResponse(content=html_text)
 
 
 @router.get("/dashboard", response_class=HTMLResponse)

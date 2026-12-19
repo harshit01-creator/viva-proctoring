@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class HealthResponse(BaseModel):
@@ -16,6 +16,14 @@ class SessionStartRequest(BaseModel):
 
     student_id: str = Field(..., min_length=1, description="Unique student identifier.")
     question_set_id: str = Field(..., min_length=1, description="Question set identifier.")
+
+    @field_validator("student_id", "question_set_id")
+    @classmethod
+    def _non_empty_stripped(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty or whitespace.")
+        return cleaned
 
 
 class SessionStartResponse(BaseModel):
@@ -208,6 +216,25 @@ class SessionSummaryOut(BaseModel):
     overall_risk: str
     refinement_status: str = "finalized"
     llm_refined_count: int = 0
+
+
+class SessionPageResponse(BaseModel):
+    """Paginated session query payload for large cohorts."""
+
+    items: list[SessionSummaryOut]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+class StudentDetailResponse(BaseModel):
+    """Per-student roster and session history response."""
+
+    student_id: str
+    name: str
+    enrollment_photo_path: str | None = None
+    sessions: list[SessionSummaryOut]
 
 
 class ConceptScoreOut(BaseModel):

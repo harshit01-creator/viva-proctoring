@@ -272,7 +272,7 @@
       const res = await fetch("/session/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ student_id: "debug-tools-preview", question_set_id: "dbms-quick" }),
+        body: JSON.stringify({ student_id: `debug-tools-${Date.now()}`, question_set_id: "dbms-quick" }),
       });
       if (!res.ok) return;
       debugSessionId = (await res.json()).session_id;

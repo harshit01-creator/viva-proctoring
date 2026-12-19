@@ -79,8 +79,8 @@
       </div>
       <div id="gaze-calibrating-banner" class="calib-banner">Look at the screen — calibrating neutral gaze baseline (3 s)...</div>
 
-      <label for="student-id">Student ID</label>
-      <input id="student-id" value="demo-student-1" />
+      <label for="student-id">Student ID (Roll Number, required)</label>
+      <input id="student-id" value="" placeholder="e.g. 22CS042" required />
 
       <label for="question-set">Question Set</label>
       <select id="question-set">
@@ -459,6 +459,10 @@
       const qSet = document.getElementById("question-set").value;
       const enrollInput = document.getElementById("enroll-file");
       const statusDiv = document.getElementById("identity-status");
+      if (!studentId) {
+        statusDiv.innerHTML = `<span class="flag-pill">Student ID (Roll Number) is required.</span>`;
+        return;
+      }
 
       // Resume AudioContext, run one-time Sound check, and request fullscreen/keyboard lock on user click.
       ensureAudioContext();
@@ -470,11 +474,13 @@
 
       const captured = await captureFrameBlob();
       const webcamBlob = captured.blob;
-      const enrollBlob = enrollInput.files.length ? enrollInput.files[0] : webcamBlob;
+      const hasEnrollFile = enrollInput.files.length > 0;
+      const enrollBlob = hasEnrollFile ? enrollInput.files[0] : webcamBlob;
 
       const form = new FormData();
       form.append("student_id", studentId);
       form.append("question_set_id", qSet);
+      form.append("prefer_roster", hasEnrollFile ? "0" : "1");
       form.append("enrollment_photo", enrollBlob, "enroll.jpg");
       form.append("frame", webcamBlob, "webcam.jpg");
 
@@ -482,7 +488,8 @@
       const data = await res.json();
       if (!res.ok) {
         const d = data.detail || data;
-        statusDiv.innerHTML = `<span class="flag-pill">BLOCKED: ${d.reason || "Verification failed"} (dist=${d.distance})</span>`;
+        const msg = d.message || (d.reason ? `${d.reason} (dist=${d.distance})` : "Verification failed");
+        statusDiv.innerHTML = `<span class="flag-pill">BLOCKED: ${msg}</span>`;
         setSessionState("idle");
         await exitExamFullscreenSafely();
         return;

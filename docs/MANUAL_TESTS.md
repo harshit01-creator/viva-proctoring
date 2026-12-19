@@ -1,15 +1,14 @@
 # Manual Browser-Integrity Test Checklist
 
-Run the server (local or Docker) and open `http://127.0.0.1:8000/dashboard/session-demo`, ensure **Browser lock** is checked (default ON), allow webcam/microphone permissions, and click **Start Session & Verify Identity**.
+Run the server (local or Docker) and open `http://127.0.0.1:8000/dashboard/session-demo` (or launch `scripts\start_exam_kiosk.bat` for Edge kiosk mode). Ensure **Browser lock** and **Beep alerts** are checked (default ON), allow webcam/microphone permissions, and click **Start Session & Verify Identity**.
 
 | Step | Action in Browser | Expected Result |
 |---|---|---|
-| 1 | Click **Start Session & Verify Identity** | Browser enters fullscreen mode after the click; **Violations** counter reads `0`; webcam proctoring starts (`500 ms`). |
-| 2 | Open a new tab or switch to another browser tab, wait ~5 s, then return to the viva tab | Returning logs one `tab_switch` event (`seconds_away` ~= `5.0`), red banner displays `"Leaving the exam window was recorded (1 time)."`, and **Violations** increments by `1`. |
-| 3 | Press `Alt+Tab` or click another visible desktop window (keeping the viva tab visible), wait >1.5 s, then click back | Logs `window_blur` (without double-logging `tab_switch` for the same departure), updates the red banner count, and ignores file-picker (`Enroll Photo`) or browser mic/cam prompts. |
-| 4 | Press `Esc` while in fullscreen | Logs `fullscreen_exit` and displays the **Re-enter Fullscreen** button on the red banner. |
-| 5 | Select question text and press `Ctrl+C` / `Ctrl+V` or right-click for context menu | Browser blocks the copy/cut/paste/context-menu action via `preventDefault()` and logs `copy_paste_attempt` (debounced at `1.5 s`). |
-| 6 | Press `F12`, `Ctrl+Shift+I`, `Ctrl+Shift+J`, or `Ctrl+U` | Shortcut is suppressed (`preventDefault()` where the browser allows) and logs `devtools_shortcut`. |
-| 7 | Click **Re-enter Fullscreen** on the red banner | Browser re-enters fullscreen and hides the **Re-enter Fullscreen** button while keeping the recorded violation counter visible. |
-| 8 | Try closing/refreshing the active viva tab | Browser triggers a native `beforeunload` leave-confirmation prompt while the session is active and **Browser lock** is ON. |
-| 9 | Uncheck **Browser lock** (rehearsal mode) and open `/dashboard` or `/session/{id}/report` | Subsequent tab/focus/copy actions stop logging; instructor report groups all browser events under `browser_integrity` with counts per type, total `seconds_away`, and updated `overall_risk` (`medium` for `1–2`, `high` for `>=3` or `>30 s` away). |
+| 1 | Click **Start Session & Verify Identity** | `sessionState` switches `idle` -> `active`, browser enters fullscreen, `navigator.keyboard.lock()` engages (Chrome/Edge), `AudioContext` initializes inside click, and **Violations** starts at `0`. |
+| 2 | Switch to another browser tab, wait ~5 s, then return | Returning logs `tab_switch` (`seconds_away` ~= `5.0`), plays **one 0.25 s 880 Hz beep** with brief screen flash, increments **Violations**, and shows `"Leaving the exam window was recorded (1 time)."` banner. |
+| 3 | Press `Alt+Tab` or click another visible desktop window (page stays visible), wait >1.5 s, then click back | Logs `window_blur` (without double-logging `tab_switch`), plays one beep + flash, and ignores browser permission/file-picker prompts. |
+| 4 | Press `Esc` (or exit fullscreen) while active | `fullscreen_exit` logs + plays one beep, and full-screen opaque overlay **"Return to fullscreen to continue"** blocks the exam UI until **Re-enter Fullscreen** is clicked. |
+| 5 | Select text (`Ctrl+A`), `Ctrl+C`/`Ctrl+V`, right-click, `Ctrl+P`, `Ctrl+S`, `Ctrl+U`, `F12`, or `Ctrl+Shift+I/J/C` | Browser prevents the action (`preventDefault()` where allowed), logs `copy_paste_attempt` or `devtools_shortcut` (`1.5 s` debounce), and plays one beep + flash. |
+| 6 | Trigger continuous monitor flag (e.g. hold phone in view for 10+ s) | Plays **one beep** when `cell_phone`/`unauthorized_object` is newly raised; does **not** beep on every 500 ms frame while active; beeps again only after the flag clears or after the `5 s` cooldown (max 1 beep/sec globally). |
+| 7 | Click **End Session** (or complete final question) | `sessionState` switches `active` -> `ended`, exits fullscreen, calls `navigator.keyboard.unlock()`, detaches all blockers/listeners, stops `/frame` polling and beeps, shows `"Session ended - you may now leave this page"`, and **View Session Report** loads cleanly. |
+| 8 | After **End Session**, test `Ctrl+C`/`Ctrl+V`, switch tabs, and leave page | Copy/paste works normally, switching tabs does not trigger violation logs or beeps, and leaving/closing the page triggers no warnings. |

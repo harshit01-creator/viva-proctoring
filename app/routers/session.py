@@ -549,6 +549,21 @@ async def submit_session_answer(
     )
 
 
+@router.post("/{session_id}/end", response_model=SessionEventResponse)
+def end_session(
+    session_id: str,
+    db: OrmSession = Depends(get_db),
+) -> SessionEventResponse:
+    """Mark an active viva session as completed and record its end timestamp."""
+    session = _get_session_or_404(db, session_id)
+    _ensure_session_not_blocked(session)
+    if session.status != "completed":
+        session.status = "completed"
+        session.ended_at = datetime.now(timezone.utc)
+        db.commit()
+    return SessionEventResponse(status="ended")
+
+
 @router.get("/{session_id}/report", response_model=SessionReportResponse)
 def get_session_report(
     session_id: str,

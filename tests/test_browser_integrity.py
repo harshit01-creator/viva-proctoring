@@ -175,20 +175,64 @@ def test_event_endpoint_rejects_unknown_session_404_and_unknown_type_422(
     assert bad_seconds.status_code == 422
 
 
+def test_end_session_endpoint_and_report_access(integrity_client: TestClient) -> None:
+    """POST /session/{id}/end marks session completed while preserving /report access and 404 checks."""
+    assert integrity_client.post("/session/missing-sess/end").status_code == 404
+
+    session_id = integrity_client.post(
+        "/session/start",
+        json={"student_id": "stu-bi-end", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+
+    integrity_client.post(
+        f"/session/{session_id}/event",
+        json={"type": "copy_paste_attempt", "timestamp": "2026-12-19T18:15:00Z", "data": {"action": "copy"}},
+    )
+    end_resp = integrity_client.post(f"/session/{session_id}/end")
+    assert end_resp.status_code == 200
+    assert end_resp.json() == {"status": "ended"}
+
+    rep = integrity_client.get(f"/session/{session_id}/report")
+    assert rep.status_code == 200
+    assert rep.json()["status"] == "completed"
+    assert rep.json()["browser_integrity"]["total_count"] == 1
+
+
 def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestClient) -> None:
-    """Live session demo page embeds fullscreen, lock toggle, debounced listeners, and banner."""
+    """Live session demo page embeds strict exam lock states, beep alert, overlay, and unlock hooks."""
     html = integrity_client.get("/dashboard/session-demo").text
     for expected in (
         "browser-lock-toggle",
         "Browser lock",
+        "beep-toggle",
+        "Beep alerts",
+        "sessionState",
+        "End Session",
+        "Return to fullscreen to continue",
+        "Session ended - you may now leave this page",
         "Re-enter Fullscreen",
         "Leaving the exam window was recorded",
         "requestFullscreen",
+        "navigator.keyboard.lock",
+        "navigator.keyboard.unlock",
+        "attachExamLockListeners",
+        "detachExamLockListeners",
+        "AudioContext",
+        "stopActiveBeep",
+        "880",
+        "0.25",
+        "5000",
+        "1000",
+        "violation-flash",
         "tab_switch",
         "window_blur",
         "fullscreen_exit",
         "copy_paste_attempt",
         "devtools_shortcut",
+        "select_all",
+        "ctrl+p",
+        "ctrl+s",
+        "ctrl+u",
         "beforeunload",
         "1500",
     ):

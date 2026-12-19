@@ -29,5 +29,6 @@
   "fallback_borderline_threshold": 0.50,
   "ollama_model": "qwen2.5:3b",
   "ollama_temperature": 0.0,
+  "ollama_timeout_seconds": 25.0,
   "filler_words": ["um", "uh", "like", "you know", "basically", "actually"]
 }

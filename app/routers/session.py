@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import numpy as np
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session as OrmSession
@@ -27,11 +28,28 @@ from app.schemas import (
     SessionStartResponse,
 )
 from app.scorer import communication_score, get_question_by_id, score_answer
-from app.stt import transcribe
+from app.stt import SUPPORTED_AUDIO_FORMATS, transcribe
 
 router = APIRouter(prefix="/session", tags=["session"])
 
 STUB_FIRST_QUESTION = "Explain the difference between a process and a thread."
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
+ALLOWED_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp"})
+ALLOWED_IMAGE_CONTENT_TYPES = frozenset(
+    {"image/jpeg", "image/jpg", "image/png", "image/webp", "image/bmp"}
+)
+ALLOWED_AUDIO_CONTENT_TYPES = frozenset(
+    {
+        "audio/webm",
+        "video/webm",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/wave",
+        "audio/mpeg",
+        "audio/mp3",
+    }
+)
 
 
 def _ensure_student(
@@ -76,12 +94,109 @@ def _ensure_session_not_blocked(session: Session) -> None:
         )
 
 
-def _save_upload_file(upload: StarletteUploadFile, target_dir: Path, filename_prefix: str) -> Path:
-    """Persist an uploaded image to disk and return its path."""
+async def _read_bounded_upload(
+    upload: StarletteUploadFile,
+    max_bytes: int = MAX_UPLOAD_BYTES,
+) -> bytes:
+    """Read an uploaded file in chunks and reject payloads larger than max_bytes with 413."""
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 1024 * 1024
+    while True:
+        chunk = await upload.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"Uploaded file exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _validate_image_upload(upload: StarletteUploadFile, raw_bytes: bytes) -> np.ndarray:
+    """Validate uploaded image extension/MIME/content and return BGR ndarray or raise 415."""
+    suffix = Path(upload.filename or "").suffix.lower()
+    content_type = (upload.content_type or "").lower().split(";")[0].strip()
+
+    if suffix and suffix not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported image extension '{suffix}'.",
+        )
+    if (
+        content_type
+        and content_type != "application/octet-stream"
+        and content_type not in ALLOWED_IMAGE_CONTENT_TYPES
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported image media type '{content_type}'.",
+        )
+
+    decoded = decode_image(raw_bytes)
+    if decoded is None:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Uploaded file is not a valid readable image.",
+        )
+    return decoded
+
+
+def _validate_audio_upload(upload: StarletteUploadFile, raw_bytes: bytes) -> None:
+    """Validate uploaded audio extension/MIME/container or raise 415."""
+    suffix = Path(upload.filename or "").suffix.lower()
+    content_type = (upload.content_type or "").lower().split(";")[0].strip()
+
+    if suffix not in SUPPORTED_AUDIO_FORMATS:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported audio format '{suffix}'. Supported: .webm, .wav, .mp3.",
+        )
+    if (
+        content_type
+        and content_type != "application/octet-stream"
+        and content_type not in ALLOWED_AUDIO_CONTENT_TYPES
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported audio media type '{content_type}'.",
+        )
+    if raw_bytes:
+        # Reject non-audio payloads disguised with an audio filename extension.
+        import av
+        import io
+
+        try:
+            with av.open(io.BytesIO(raw_bytes)) as container:
+                if not container.streams.audio:
+                    raise HTTPException(
+                        status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                        detail="Uploaded file contains no audio stream.",
+                    )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="Uploaded file could not be decoded as valid audio.",
+            ) from exc
+
+
+def _save_upload_bytes(
+    raw_bytes: bytes,
+    original_filename: str | None,
+    target_dir: Path,
+    filename_prefix: str,
+    default_suffix: str = ".jpg",
+) -> Path:
+    """Persist validated upload bytes to disk and return the saved file path."""
     target_dir.mkdir(parents=True, exist_ok=True)
-    suffix = Path(upload.filename or "photo.jpg").suffix or ".jpg"
+    suffix = Path(original_filename or "").suffix.lower() or default_suffix
     dest = target_dir / f"{filename_prefix}{suffix}"
-    dest.write_bytes(upload.file.read())
+    dest.write_bytes(raw_bytes)
     return dest
 
 
@@ -118,14 +233,21 @@ async def start_session(
                 detail="Both enrollment_photo and frame files are required.",
             )
 
+        enroll_bytes = await _read_bounded_upload(enrollment_photo)
+        _validate_image_upload(enrollment_photo, enroll_bytes)
+
+        frame_bytes = await _read_bounded_upload(frame_upload)
+        frame_bgr = _validate_image_upload(frame_upload, frame_bytes)
+
         cfg = load_identity_config()
-        enroll_path = _save_upload_file(
-            enrollment_photo,
+        enroll_path = _save_upload_bytes(
+            enroll_bytes,
+            enrollment_photo.filename,
             Path(cfg.uploads_dir),
             f"{student_id}_{uuid4().hex[:8]}_enroll",
+            default_suffix=".jpg",
         )
-        frame_bytes = await frame_upload.read()
-        verify_res = verify_identity(frame_bytes, enroll_path, config=cfg)
+        verify_res = verify_identity(frame_bgr, enroll_path, config=cfg)
 
         verified = bool(verify_res["verified"])
         _ensure_student(db, student_id, enrollment_photo_path=str(enroll_path))
@@ -223,13 +345,8 @@ async def process_session_frame(
     session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
 
-    frame_bytes = await frame.read()
-    frame_bgr = decode_image(frame_bytes)
-    if frame_bgr is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Uploaded frame could not be decoded as an image.",
-        )
+    frame_bytes = await _read_bounded_upload(frame)
+    frame_bgr = _validate_image_upload(frame, frame_bytes)
 
     cfg = load_monitor_config()
     flags, inspection = process_frame_with_details(session_id, frame_bgr, db=db, config=cfg)
@@ -262,17 +379,22 @@ async def submit_session_answer(
 
         audio_upload = form.get("audio")
         if isinstance(audio_upload, StarletteUploadFile):
+            audio_bytes = await _read_bounded_upload(audio_upload)
+            _validate_audio_upload(audio_upload, audio_bytes)
+
             cfg = load_identity_config()
-            audio_path = _save_upload_file(
-                audio_upload,
+            audio_path = _save_upload_bytes(
+                audio_bytes,
+                audio_upload.filename,
                 Path(cfg.uploads_dir),
                 f"{session_id}_{uuid4().hex[:8]}_audio",
+                default_suffix=".wav",
             )
             try:
                 stt_res = transcribe(audio_path)
             except ValueError as exc:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                     detail=str(exc),
                 ) from exc
             transcript = stt_res["text"]

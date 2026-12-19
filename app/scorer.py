@@ -57,7 +57,7 @@ class ScorerConfig(BaseModel):
     fallback_borderline_threshold: float = Field(default=0.50, ge=0.0, le=1.0)
     ollama_model: str = Field(default="qwen2.5:3b")
     ollama_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
-    ollama_timeout_seconds: float = Field(default=15.0, gt=0.0)
+    ollama_timeout_seconds: float = Field(default=25.0, gt=0.0)
     filler_words: list[str] = Field(
         default_factory=lambda: ["um", "uh", "like", "you know", "basically", "actually"]
     )

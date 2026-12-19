@@ -1,0 +1,155 @@
+"""Security basics tests: 404 unknown session, 413 (>10 MB) upload, 415 media type."""
+
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.database import Base, get_db
+from app.main import create_app
+
+
+@pytest.fixture()
+def sec_client(tmp_path: Path) -> Generator[TestClient, None, None]:
+    """Isolated FastAPI TestClient backed by a temporary SQLite database."""
+    db_file = tmp_path / "test_security.db"
+    engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    import app.models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    test_app = create_app()
+    test_app.dependency_overrides[get_db] = override_get_db
+    with TestClient(test_app) as client:
+        yield client
+
+
+def test_unknown_session_ids_return_404(sec_client: TestClient) -> None:
+    """All session endpoints reject unknown session IDs with HTTP 404."""
+    unknown = "non-existent-session-999"
+    face_bytes = Path("tests/assets/normal_face.jpg").read_bytes()
+
+    r_event = sec_client.post(
+        f"/session/{unknown}/event",
+        json={"type": "gaze_away", "timestamp": "2026-12-19T14:00:00Z", "data": {}},
+    )
+    r_frame = sec_client.post(
+        f"/session/{unknown}/frame",
+        files={"frame": ("face.jpg", face_bytes, "image/jpeg")},
+    )
+    r_answer = sec_client.post(
+        f"/session/{unknown}/answer",
+        json={"question_id": "DBMS-01", "transcript": "test", "duration_seconds": 5.0},
+    )
+    r_report = sec_client.get(f"/session/{unknown}/report")
+    r_html = sec_client.get(f"/session/{unknown}/report.html")
+
+    assert r_event.status_code == 404
+    assert r_frame.status_code == 404
+    assert r_answer.status_code == 404
+    assert r_report.status_code == 404
+    assert r_html.status_code == 404
+
+
+def test_oversized_uploads_return_413(sec_client: TestClient) -> None:
+    """Uploads exceeding 10 MB return HTTP 413 on start, frame, and answer endpoints."""
+    oversized = b"\x00" * (10 * 1024 * 1024 + 1024)
+    face_bytes = Path("tests/assets/normal_face.jpg").read_bytes()
+
+    r_start = sec_client.post(
+        "/session/start",
+        data={"student_id": "stu-big", "question_set_id": "dbms-quick"},
+        files={
+            "enrollment_photo": ("big.jpg", oversized, "image/jpeg"),
+            "frame": ("face.jpg", face_bytes, "image/jpeg"),
+        },
+    )
+    assert r_start.status_code == 413
+
+    sid = sec_client.post(
+        "/session/start",
+        json={"student_id": "stu-sec-1", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+
+    r_frame = sec_client.post(
+        f"/session/{sid}/frame",
+        files={"frame": ("big.jpg", oversized, "image/jpeg")},
+    )
+    assert r_frame.status_code == 413
+
+    r_audio = sec_client.post(
+        f"/session/{sid}/answer",
+        data={"question_id": "DBMS-01"},
+        files={"audio": ("big.wav", oversized, "audio/wav")},
+    )
+    assert r_audio.status_code == 413
+
+
+def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> None:
+    """Non-image and non-audio uploads (by MIME, ext, or spoofed bytes) return HTTP 415."""
+    face_bytes = Path("tests/assets/normal_face.jpg").read_bytes()
+    txt_bytes = b"this is plain text, not media"
+
+    # Non-image on /session/start
+    r_start_txt = sec_client.post(
+        "/session/start",
+        data={"student_id": "stu-mime", "question_set_id": "dbms-quick"},
+        files={
+            "enrollment_photo": ("notes.txt", txt_bytes, "text/plain"),
+            "frame": ("face.jpg", face_bytes, "image/jpeg"),
+        },
+    )
+    assert r_start_txt.status_code == 415
+
+    # Spoofed .jpg containing plain text
+    r_start_spoof = sec_client.post(
+        "/session/start",
+        data={"student_id": "stu-spoof", "question_set_id": "dbms-quick"},
+        files={
+            "enrollment_photo": ("face.jpg", face_bytes, "image/jpeg"),
+            "frame": ("fake.jpg", txt_bytes, "image/jpeg"),
+        },
+    )
+    assert r_start_spoof.status_code == 415
+
+    sid = sec_client.post(
+        "/session/start",
+        json={"student_id": "stu-sec-2", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+
+    # Non-image on /frame
+    r_frame_txt = sec_client.post(
+        f"/session/{sid}/frame",
+        files={"frame": ("payload.txt", txt_bytes, "text/plain")},
+    )
+    assert r_frame_txt.status_code == 415
+
+    # Non-audio on /answer
+    r_audio_txt = sec_client.post(
+        f"/session/{sid}/answer",
+        data={"question_id": "DBMS-01"},
+        files={"audio": ("notes.txt", txt_bytes, "text/plain")},
+    )
+    assert r_audio_txt.status_code == 415
+
+    # Spoofed .wav containing plain text
+    r_audio_spoof = sec_client.post(
+        f"/session/{sid}/answer",
+        data={"question_id": "DBMS-01"},
+        files={"audio": ("fake.wav", txt_bytes, "audio/wav")},
+    )
+    assert r_audio_spoof.status_code == 415

@@ -78,11 +78,13 @@ Measured with `psutil` on Windows 11 (`16.79 GB` host RAM) across a live local `
 
 | Component | Measured RSS (MB) | Measured RSS (GB) | Notes |
 |---|---:|---:|---|
-| Host Baseline RAM (before starting API) | `14,040 MB` used | `14.04 / 16.79 GB` (83.6%) | Windows OS + desktop apps (`ollama.exe` + `ollama app.exe` = `59.2 MB` before `qwen2.5:3b` load; `684.8 MB` once `llama-server.exe` loaded) |
-| **API Process (`uvicorn` + all 5 local models warmed up)** | **`1,699.9 MB`** | **`1.66 GB`** | InsightFace `buffalo_s`, YOLOv8n, MediaPipe `FaceLandmarker`, `all-MiniLM-L6-v2`, `faster-whisper base` |
-| **Ollama Processes (`llama-server.exe` 641.8 MB + `ollama.exe` 34.9 MB + `ollama app.exe` 8.6 MB)** | **`685.3 MB`** | **`0.67 GB`** | `ollama ps` shows `qwen2.5:3b` model size `2.2 GB` (`100% GPU` offload on this host; without GPU offload, `2.2 GB` sits in system RAM) |
-| **Total Project Footprint (`API RSS + Ollama RSS`)** | **`2,385.2 MB`** | **`2.33 GB`** | **Under 8 GB: YES** (`2.33 GB` measured host RSS; even on a pure CPU-only host with `2.2 GB` model in RAM, ~`3.86 GB` < `8 GB`) |
-| Host RAM During Active Session | `14,690 MB` used | `14.69 / 16.79 GB` (87.5%) | — |
+| Host Baseline RAM (default GPU session) | `14,040 MB` used | `14.04 / 16.79 GB` (83.6%) | Windows OS + desktop apps (`ollama.exe` + `ollama app.exe` = `59.2 MB` idle; `684.8 MB` after model load) |
+| **Default Session: API Process + Ollama (`100% GPU` offload)** | **`1,699.9 + 685.3 MB`** | **`1.66 + 0.67 = 2.33 GB`** | `llama-server.exe` `641.8 MB` + `ollama.exe` `34.9 MB` + `ollama app.exe` `8.6 MB` (`qwen2.5:3b` `2.2 GB` on GPU VRAM) |
+| Host Baseline RAM (CPU-only run, fresh restart) | `7,750 MB` used | `7.75 / 16.79 GB` (46.2%) | Measured before starting `ollama serve` (`CUDA_VISIBLE_DEVICES=-1`, `OLLAMA_NUM_GPU=0`, `OLLAMA_LLM_LIBRARY=cpu`) |
+| **CPU-Only Session (`100% CPU`, GPU disabled): API Process** | **`1,743.8 MB`** | **`1.70 GB`** | All 5 local models warmed up (`InsightFace`, `YOLOv8n`, `MediaPipe`, `MiniLM`, `faster-whisper base`) |
+| **CPU-Only Session (`100% CPU`, GPU disabled): Ollama Processes** | **`2,113.2 MB`** | **`2.06 GB`** | `llama-server.exe` `2,070.6 MB` + `ollama.exe` `42.6 MB` (`ollama ps`: `qwen2.5:3b`, `2.2 GB`, `100% CPU`) |
+| **CPU-Only Total Project Footprint (`API RSS + Ollama RSS`)** | **`3,857.0 MB`** | **`3.77 GB`** | **Under 8 GB: YES (`3.77 GB < 8.00 GB`)** — CPU-only `qwen2.5:3b` judge latency: `5,434.5 ms` direct / `9,082.2 ms` full `/answer` |
+| Host RAM During CPU-Only Active Session | `11,930 MB` used | `11.93 / 16.79 GB` (71.0%) | Headroom remaining on a 16.79 GB host: `4.86 GB` (and on an 8 GB host, `~4.23 GB` remains for OS) |
 
 ## 7. Docker Verification (`docker compose up --build`)
 - **Image (`srce-api:latest`):** `4.8 GB` disk usage (`1.31 GB` content size), `FROM python:3.11.9-slim` with all 5 local models pre-downloaded at build time.

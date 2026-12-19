@@ -1,12 +1,13 @@
 """SQLite database configuration and session management via SQLAlchemy."""
 
+import os
 from collections.abc import Generator
 from pathlib import Path
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-DATABASE_PATH = Path("data/viva_proctoring.db")
+DATABASE_PATH = Path(os.environ.get("VIVA_DB_PATH", "data/viva_proctoring.db"))
 DATABASE_URL = f"sqlite:///{DATABASE_PATH.as_posix()}"
 
 engine = create_engine(

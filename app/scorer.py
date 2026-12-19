@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 from pathlib import Path
@@ -273,7 +274,8 @@ def _judge_with_ollama(
         "- Reply covered=false if it is contradicted, reversed, or only the keyword is mentioned without the meaning.\n"
         'JSON only: {"covered": bool, "reason": "<short>"}'
     )
-    client = ollama.Client(timeout=config.ollama_timeout_seconds)
+    ollama_host = os.environ.get("OLLAMA_HOST", "").strip() or None
+    client = ollama.Client(host=ollama_host, timeout=config.ollama_timeout_seconds)
     response = client.chat(
         model=config.ollama_model,
         messages=[{"role": "user", "content": prompt}],

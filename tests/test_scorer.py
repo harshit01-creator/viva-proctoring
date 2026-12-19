@@ -30,7 +30,7 @@ SAMPLE_CASES = [
         "Normalization reduces data redundancy and organizes data into related tables. "
         "It removes insertion, update, and deletion anomalies using normal forms like 1NF, 2NF, and 3NF.",
         25.0,
-        lambda s, m: s >= 4.0 and s <= m,
+        lambda s, m: s == m,
     ),
     (
         "DBMS-01",
@@ -93,7 +93,7 @@ SAMPLE_CASES = [
         "ACID stands for atomicity where all operations succeed or rollback, consistency preserving valid constraints, "
         "isolation so concurrent transactions do not interfere, and durability so committed changes survive crashes.",
         28.0,
-        lambda s, m: s >= 4.0 and s <= m,
+        lambda s, m: s == m,
     ),
     (
         "DBMS-02",

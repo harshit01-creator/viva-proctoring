@@ -193,35 +193,50 @@ def _token_indices_for_phrase(
     return indices
 
 
-def _has_nearby_negation(
+def _find_nearby_negations(
     sentence: str,
     matched_keywords: list[str],
     negation_patterns: list[str],
     window_words: int,
-) -> bool:
-    """Return True if any negation/contradiction pattern appears within window_words of a keyword."""
+) -> list[str]:
+    """Return negation/contradiction patterns appearing within window_words of a keyword."""
     if not matched_keywords or not negation_patterns:
-        return False
+        return []
     lower = sentence.lower()
     token_spans = [(m.start(), m.end()) for m in re.finditer(r"[a-z0-9']+", lower)]
     if not token_spans:
-        return False
+        return []
 
     kw_indices: list[int] = []
     for kw in matched_keywords:
         kw_indices.extend(_token_indices_for_phrase(token_spans, lower, kw))
     if not kw_indices:
-        return False
+        return []
 
-    neg_indices: list[int] = []
+    matched_negs: list[str] = []
     for pat in negation_patterns:
-        neg_indices.extend(_token_indices_for_phrase(token_spans, lower, pat))
+        pat_indices = _token_indices_for_phrase(token_spans, lower, pat)
+        if any(
+            abs(n_idx - k_idx) <= window_words
+            for k_idx in kw_indices
+            for n_idx in pat_indices
+        ):
+            matched_negs.append(pat)
+    return matched_negs
 
-    return any(
-        abs(n_idx - k_idx) <= window_words
-        for k_idx in kw_indices
-        for n_idx in neg_indices
-    )
+
+def _pattern_in_concept_wording(pattern: str, concept_text: str, alt_phrases: list[str]) -> bool:
+    """Return True if a negation/verb pattern belongs to the concept's own wording."""
+    corpus = " ".join([concept_text, *alt_phrases]).lower()
+    pat_clean = pattern.lower().strip()
+    if re.search(rf"\b{re.escape(pat_clean)}\b", corpus):
+        return True
+    # Match shared morphological stem (e.g., "interfere" <-> "interfering") for >=6-char words.
+    if len(pat_clean) >= 6 and " " not in pat_clean:
+        stem = pat_clean[:-1] if pat_clean.endswith(("e", "s")) else pat_clean
+        if len(stem) >= 5 and re.search(rf"\b{re.escape(stem)}[a-z]*\b", corpus):
+            return True
+    return False
 
 
 def _encode_normalized(model: Any, texts: list[str]) -> np.ndarray:
@@ -276,6 +291,7 @@ def _judge_with_ollama(
 def _resolve_keyword_candidate_via_judge(
     sentence: str,
     concept_text: str,
+    similarity: float,
     has_negation: bool,
     config: ScorerConfig,
 ) -> tuple[bool, str, str | None]:
@@ -301,19 +317,25 @@ def _resolve_keyword_candidate_via_judge(
             return False, via_label, reason
         except Exception as exc:
             logger.warning(
-                "Ollama unreachable on keyword candidate; rejecting safely (RAM=%.1f%%, CPU=%.1f%%): %s",
+                "Ollama unreachable on keyword candidate (RAM=%.1f%%, CPU=%.1f%%): %s",
                 ram,
                 cpu,
                 exc,
             )
+            if similarity >= 0.75 and not has_negation:
+                return True, f"keyword_high_sim_ollama_down(ram={ram:.1f}%,cpu={cpu:.1f}%)", None
             return False, f"{reject_prefix}_ollama_down(ram={ram:.1f}%,cpu={cpu:.1f}%)", f"ollama_error: {exc}"
 
     logger.info(
-        "Router '%s' forced safe rejection for keyword candidate (RAM=%.1f%%, CPU=%.1f%%)",
+        "Router '%s' fallback on keyword candidate (RAM=%.1f%%, CPU=%.1f%%, sim=%.2f, neg=%s)",
         routed_to,
         ram,
         cpu,
+        similarity,
+        has_negation,
     )
+    if similarity >= 0.75 and not has_negation:
+        return True, f"keyword_high_sim(router={routed_to},ram={ram:.1f}%,cpu={cpu:.1f}%)", None
     return False, f"{reject_prefix}(router={routed_to},ram={ram:.1f}%,cpu={cpu:.1f}%)", None
 
 
@@ -420,12 +442,20 @@ def score_answer(
             best_idx, best_kws = max(kw_hits, key=lambda pair: float(sent_max_sims[pair[0]]))
             matched_sentence = sentences[best_idx]
             similarity = round(max(0.0, min(1.0, float(sent_max_sims[best_idx]))), 4)
-            has_neg = _has_nearby_negation(
+            nearby_negs = _find_nearby_negations(
                 matched_sentence,
                 best_kws,
                 cfg.negation_patterns,
                 cfg.negation_window_words,
             )
+            # High-similarity override: ignore negation tokens that belong to the concept's own wording.
+            if similarity >= 0.80 and nearby_negs:
+                nearby_negs = [
+                    pat
+                    for pat in nearby_negs
+                    if not _pattern_in_concept_wording(pat, concept_text, alt_phrases)
+                ]
+            has_neg = bool(nearby_negs)
 
             if similarity >= cfg.keyword_min_similarity and not has_neg:
                 covered = True
@@ -434,6 +464,7 @@ def score_answer(
                 covered, via, evidence = _resolve_keyword_candidate_via_judge(
                     matched_sentence,
                     concept_text,
+                    similarity,
                     has_neg,
                     cfg,
                 )

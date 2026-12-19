@@ -84,12 +84,15 @@ class StudentReportOut(BaseModel):
 class QuestionReportOut(BaseModel):
     """Per-question evaluation entry in consolidated session reports."""
 
+    question_id: str = ""
     question: str
     transcript: str
     marks: float
     concepts_covered: list[str]
     concepts_missed: list[str]
     comm_score: float
+    refinement_status: str = "finalized"
+    llm_refined: bool = False
 
 
 class SessionReportResponse(BaseModel):
@@ -104,6 +107,9 @@ class SessionReportResponse(BaseModel):
     overall_risk: str
     duration: float
     status: str
+    refinement_status: str = "finalized"
+    llm_refined: bool = False
+    llm_refined_answers: list[str] = Field(default_factory=list)
 
 
 class SessionSummaryOut(BaseModel):
@@ -121,6 +127,8 @@ class SessionSummaryOut(BaseModel):
     communication_score_avg: float
     incident_count: int
     overall_risk: str
+    refinement_status: str = "finalized"
+    llm_refined_count: int = 0
 
 
 class ConceptScoreOut(BaseModel):
@@ -155,12 +163,15 @@ class AnswerSubmitRequest(BaseModel):
 class AnswerSubmitResponse(BaseModel):
     """Response payload containing subject score, communication score, and next flow step."""
 
+    answer_id: int | None = None
     question_id: str
     transcript: str = ""
     subject_score: float
     max_marks: float
     concepts: list[ConceptScoreOut]
     communication: CommunicationScoreOut
+    refinement_status: str = "finalized"
+    llm_refined: bool = False
     next_question: str | None = None
     next_question_id: str | None = None
     is_followup: bool = False

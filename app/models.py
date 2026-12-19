@@ -37,6 +37,7 @@ class Session(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     identity_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    report_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     student: Mapped[Student] = relationship(back_populates="sessions")
     incidents: Mapped[list["Incident"]] = relationship(back_populates="session")
@@ -79,7 +80,10 @@ class Answer(Base):
     question_id: Mapped[str] = mapped_column(String(64), nullable=False)
     transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
     subject_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_marks: Mapped[float | None] = mapped_column(Float, nullable=True)
     comm_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     concepts_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    refinement_status: Mapped[str] = mapped_column(String(32), nullable=False, default="finalized")
+    llm_refined: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     session: Mapped[Session] = relationship(back_populates="answers")

@@ -34,6 +34,11 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
         )
         comm_scores = [float(a.comm_score) for a in answers if a.comm_score is not None]
         comm_avg = round(sum(comm_scores) / len(comm_scores), 2) if comm_scores else 0.0
+        any_pending = any(
+            (getattr(a, "refinement_status", "finalized") or "finalized") == "pending"
+            for a in answers
+        )
+        llm_refined_count = sum(1 for a in answers if bool(getattr(a, "llm_refined", False)))
 
         summaries.append(
             SessionSummaryOut(
@@ -49,6 +54,8 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
                 communication_score_avg=comm_avg,
                 incident_count=incident_count,
                 overall_risk=compute_overall_risk(incident_count, cfg),
+                refinement_status="pending" if any_pending else "finalized",
+                llm_refined_count=llm_refined_count,
             )
         )
     return summaries

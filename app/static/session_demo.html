@@ -23,6 +23,8 @@
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     .flag-pill { display: inline-block; background: #fee2e2; color: #991b1b; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; margin: 0.2rem; }
     .ok-pill { display: inline-block; background: #dcfce7; color: #166534; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+    .refining-pill { display: inline-block; background: #7c3aed; color: #fff; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+    .refined-pill { display: inline-block; background: #0f766e; color: #fff; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
     .question-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 0.9rem; margin: 0.75rem 0; }
     pre { background: #f1f5f9; padding: 0.65rem; border-radius: 6px; overflow-x: auto; font-size: 0.8rem; }
   </style>
@@ -76,6 +78,7 @@
       <button id="btn-text" type="button" class="secondary" onclick="submitTextAnswer()" disabled>Submit Text Answer</button>
 
       <h3 style="margin-top:1rem;">Last Evaluation Result</h3>
+      <div id="refinement-banner" style="margin-bottom:0.5rem;"></div>
       <pre id="score-output">No answer submitted yet.</pre>
       <div id="report-link"></div>
     </section>
@@ -90,6 +93,7 @@
     let audioChunks = [];
     let isRecording = false;
     let frameInFlight = false;
+    let reportPollTimer = null;
 
     async function initMedia() {
       const video = document.getElementById("webcam");
@@ -217,7 +221,47 @@
       document.getElementById("text-fallback").value = "";
     }
 
+    function startRefinementPolling() {
+      if (reportPollTimer) return;
+      reportPollTimer = setInterval(pollReportUpdates, 2000);
+    }
+
+    async function pollReportUpdates() {
+      if (!sessionId) return;
+      try {
+        const res = await fetch(`/session/${encodeURIComponent(sessionId)}/report`);
+        if (!res.ok) return;
+        const r = await res.json();
+        const banner = document.getElementById("refinement-banner");
+        const lastQ = (r.per_question || []).slice(-1)[0];
+        if (r.refinement_status === "pending") {
+          const marksText = lastQ ? `${Number(lastQ.marks).toFixed(2)}` : `${Number(r.subject_score_total).toFixed(2)}`;
+          banner.innerHTML = `<span class="refining-pill">refining...</span> Provisional marks: <strong>${marksText}</strong> (Total: ${Number(r.subject_score_total).toFixed(2)})`;
+        } else {
+          const badge = r.llm_refined ? `<span class="refined-pill">LLM-refined</span>` : `<span class="ok-pill">finalized</span>`;
+          const marksText = lastQ ? `${Number(lastQ.marks).toFixed(2)}` : `${Number(r.subject_score_total).toFixed(2)}`;
+          banner.innerHTML = `${badge} Updated marks: <strong>${marksText}</strong> (Total: ${Number(r.subject_score_total).toFixed(2)})`;
+          document.getElementById("score-output").textContent = JSON.stringify({
+            refinement_status: r.refinement_status,
+            llm_refined: r.llm_refined,
+            llm_refined_answers: r.llm_refined_answers,
+            subject_score_total: r.subject_score_total,
+            per_question: r.per_question,
+          }, null, 2);
+          clearInterval(reportPollTimer);
+          reportPollTimer = null;
+        }
+      } catch (_) {}
+    }
+
     function handleAnswerResponse(data) {
+      const banner = document.getElementById("refinement-banner");
+      if (data.refinement_status === "pending") {
+        banner.innerHTML = `<span class="refining-pill">refining...</span> Similarity marks: <strong>${Number(data.subject_score).toFixed(2)}/${Number(data.max_marks).toFixed(1)}</strong>`;
+        startRefinementPolling();
+      } else {
+        banner.innerHTML = `<span class="ok-pill">finalized</span> Marks: <strong>${Number(data.subject_score).toFixed(2)}/${Number(data.max_marks).toFixed(1)}</strong>`;
+      }
       document.getElementById("score-output").textContent = JSON.stringify(data, null, 2);
       if (data.finished) {
         if (frameTimer) clearInterval(frameTimer);

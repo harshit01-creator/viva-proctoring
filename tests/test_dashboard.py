@@ -73,6 +73,8 @@ def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) 
     assert "/router/status" in dash_html
     assert "/incidents/" in dash_html
     assert "3000" in dash_html
+    assert "2000" in dash_html
+    assert "refining..." in dash_html
 
     demo_resp = dashboard_client.get("/dashboard/session-demo")
     assert demo_resp.status_code == 200
@@ -83,3 +85,5 @@ def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) 
     assert "/frame" in demo_html
     assert "/answer" in demo_html
     assert "500" in demo_html
+    assert "2000" in demo_html
+    assert "refining..." in demo_html

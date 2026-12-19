@@ -16,6 +16,7 @@ from app.flow import advance_flow, init_session_flow
 from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
 from app.monitor import load_monitor_config, process_frame_with_details
+from app.refinement import enqueue_answer_refinement
 from app.report import build_session_report, render_report_html
 from app.schemas import (
     AnswerSubmitRequest,
@@ -27,7 +28,7 @@ from app.schemas import (
     SessionStartRequest,
     SessionStartResponse,
 )
-from app.scorer import communication_score, get_question_by_id, score_answer
+from app.scorer import communication_score, get_question_by_id, score_answer_initial
 from app.stt import SUPPORTED_AUDIO_FORMATS, transcribe
 
 router = APIRouter(prefix="/session", tags=["session"])
@@ -426,16 +427,21 @@ async def submit_session_answer(
             detail=f"Question '{question_id}' not found in question bank.",
         )
 
-    subject_result = score_answer(transcript, question)
+    subject_result, pending_items = score_answer_initial(transcript, question)
     comm_result = communication_score(transcript, duration_seconds)
+    has_pending = len(pending_items) > 0
+    refinement_status = "pending" if has_pending else "finalized"
 
     answer_row = Answer(
         session_id=session_id,
         question_id=question_id,
         transcript=transcript,
         subject_score=subject_result["subject_score"],
+        max_marks=subject_result["max_marks"],
         comm_score=comm_result["score_out_of_10"],
         concepts_json=json.dumps(subject_result["concepts"]),
+        refinement_status=refinement_status,
+        llm_refined=False,
     )
     db.add(answer_row)
 
@@ -449,14 +455,28 @@ async def submit_session_answer(
         session.status = "completed"
         session.ended_at = datetime.now(timezone.utc)
     db.commit()
+    db.refresh(answer_row)
+
+    if has_pending:
+        enqueue_answer_refinement(
+            db.get_bind(),
+            answer_row.id,
+            session_id,
+            question,
+            subject_result["concepts"],
+            pending_items,
+        )
 
     return AnswerSubmitResponse(
+        answer_id=answer_row.id,
         question_id=question_id,
         transcript=transcript,
         subject_score=subject_result["subject_score"],
         max_marks=subject_result["max_marks"],
         concepts=subject_result["concepts"],
         communication=comm_result,
+        refinement_status=refinement_status,
+        llm_refined=False,
         next_question=flow_res["next_question"],
         next_question_id=flow_res["next_question_id"],
         is_followup=flow_res["is_followup"],

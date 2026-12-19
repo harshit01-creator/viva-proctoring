@@ -19,7 +19,7 @@ from app.routers.dashboard import router as dashboard_router
 from app.routers.router_status import router as router_status_router
 from app.routers.session import router as session_router
 from app.schemas import HealthResponse
-from app.scorer import _get_minilm_model, load_scorer_config
+from app.scorer import _get_language_tool, _get_minilm_model, load_scorer_config
 from app.stt import _get_whisper_model
 
 logger = logging.getLogger("viva_proctoring.startup")
@@ -42,6 +42,7 @@ def warmup_models() -> float:
     _get_yolo_model(mon_cfg.yolo_model_path)
     _get_face_landmarker(mon_cfg.face_landmarker_path)
     _get_minilm_model(sco_cfg.minilm_model_name)
+    _get_language_tool()
     _get_whisper_model()
 
     try:

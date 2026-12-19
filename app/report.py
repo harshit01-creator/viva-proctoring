@@ -98,14 +98,19 @@ def build_session_report(
         question = get_question_by_id(ans.question_id)
         q_text = question["question"] if question is not None else ans.question_id
         covered, missed = _extract_concept_lists(ans, question)
+        ans_ref_status = getattr(ans, "refinement_status", "finalized") or "finalized"
+        ans_llm_refined = bool(getattr(ans, "llm_refined", False))
         per_question.append(
             {
+                "question_id": ans.question_id,
                 "question": q_text,
                 "transcript": ans.transcript or "",
                 "marks": float(ans.subject_score or 0.0),
                 "concepts_covered": covered,
                 "concepts_missed": missed,
                 "comm_score": float(ans.comm_score or 0.0),
+                "refinement_status": ans_ref_status,
+                "llm_refined": ans_llm_refined,
             }
         )
 
@@ -115,6 +120,8 @@ def build_session_report(
     )
     comm_scores = [float(a.comm_score) for a in answers if a.comm_score is not None]
     comm_avg = round(sum(comm_scores) / len(comm_scores), 2) if comm_scores else 0.0
+    any_pending = any(item["refinement_status"] == "pending" for item in per_question)
+    llm_refined_answers = [item["question_id"] for item in per_question if item["llm_refined"]]
 
     incident_list = [
         {
@@ -141,6 +148,9 @@ def build_session_report(
         "overall_risk": compute_overall_risk(len(incident_list), cfg),
         "duration": _compute_duration_seconds(session),
         "status": session.status,
+        "refinement_status": "pending" if any_pending else "finalized",
+        "llm_refined": len(llm_refined_answers) > 0,
+        "llm_refined_answers": llm_refined_answers,
     }
 
 
@@ -149,9 +159,18 @@ def render_report_html(report: dict[str, Any]) -> str:
     student = report["student"]
     risk = str(report["overall_risk"]).upper()
     risk_color = {"LOW": "#1b7f3b", "MEDIUM": "#b45309", "HIGH": "#b91c1c"}.get(risk, "#374151")
+    ref_status = str(report.get("refinement_status", "finalized"))
+    llm_refined_answers = [str(qid) for qid in (report.get("llm_refined_answers") or [])]
 
     question_rows = []
     for item in report["per_question"]:
+        item_status = str(item.get("refinement_status", "finalized"))
+        if item_status == "pending":
+            scoring_label = "refining..."
+        elif item.get("llm_refined"):
+            scoring_label = "LLM-refined"
+        else:
+            scoring_label = "similarity"
         question_rows.append(
             "<tr>"
             f"<td>{html.escape(str(item['question']))}</td>"
@@ -160,9 +179,10 @@ def render_report_html(report: dict[str, Any]) -> str:
             f"<td>{html.escape(', '.join(item['concepts_covered']) or '-')}</td>"
             f"<td>{html.escape(', '.join(item['concepts_missed']) or '-')}</td>"
             f"<td>{item['comm_score']:.2f}</td>"
+            f"<td>{html.escape(scoring_label)}</td>"
             "</tr>"
         )
-    q_table_body = "".join(question_rows) or "<tr><td colspan='6'>No answers recorded.</td></tr>"
+    q_table_body = "".join(question_rows) or "<tr><td colspan='7'>No answers recorded.</td></tr>"
 
     incident_rows = []
     for inc in report["incidents"]:
@@ -198,6 +218,8 @@ def render_report_html(report: dict[str, Any]) -> str:
     <div><strong>Student:</strong> {html.escape(str(student['name']))} ({html.escape(str(student['id']))})</div>
     <div><strong>Identity Verified:</strong> {html.escape(str(report['identity_verified']))}</div>
     <div><strong>Status:</strong> {html.escape(str(report['status']))}</div>
+    <div><strong>Refinement:</strong> {html.escape(ref_status)}</div>
+    <div><strong>LLM-Refined Answers:</strong> {html.escape(', '.join(llm_refined_answers) or 'None')}</div>
     <div><strong>Duration:</strong> {report['duration']:.2f}s</div>
     <div><strong>Subject Score Total:</strong> {report['subject_score_total']:.2f}</div>
     <div><strong>Communication Avg:</strong> {report['communication_score_avg']:.2f}/10</div>
@@ -206,7 +228,7 @@ def render_report_html(report: dict[str, Any]) -> str:
   <h2>Per-Question Evaluation</h2>
   <table>
     <thead>
-      <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered Concepts</th><th>Missed Concepts</th><th>Comm Score</th></tr>
+      <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered Concepts</th><th>Missed Concepts</th><th>Comm Score</th><th>Scoring</th></tr>
     </thead>
     <tbody>{q_table_body}</tbody>
   </table>

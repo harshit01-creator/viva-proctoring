@@ -12,7 +12,7 @@ DATABASE_URL = f"sqlite:///{DATABASE_PATH.as_posix()}"
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False},
+    connect_args={"check_same_thread": False, "timeout": 30},
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -30,12 +30,25 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     # Ensure existing SQLite DBs created before new columns receive migrations cleanly.
     with engine.begin() as conn:
+        sess_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(sessions)").fetchall()]
+        if sess_cols and "report_json" not in sess_cols:
+            conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN report_json TEXT")
         inc_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(incidents)").fetchall()]
         if inc_cols and "latency_ms" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN latency_ms FLOAT")
         ans_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(answers)").fetchall()]
         if ans_cols and "concepts_json" not in ans_cols:
             conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN concepts_json TEXT")
+        if ans_cols and "max_marks" not in ans_cols:
+            conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN max_marks FLOAT")
+        if ans_cols and "refinement_status" not in ans_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE answers ADD COLUMN refinement_status VARCHAR(32) NOT NULL DEFAULT 'finalized'"
+            )
+        if ans_cols and "llm_refined" not in ans_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE answers ADD COLUMN llm_refined BOOLEAN NOT NULL DEFAULT 0"
+            )
 
 
 def get_db() -> Generator[Session, None, None]:

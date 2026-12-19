@@ -35,9 +35,11 @@ flowchart LR
 - **Python:** `3.11.9` (not 3.14)
 - **Local LLM:** [Ollama](https://ollama.com) running locally with `qwen2.5:3b` pulled (`ollama pull qwen2.5:3b`)
 - **Java (optional, recommended):** Temurin JRE 17+ for full offline `language_tool_python` grammar checking (falls back to built-in rule-based checks if absent)
-- **Hardware:** CPU-only host (tested on 16.8 GB Windows host; ~1.03 GB process RSS with all models active)
+- **Hardware:** CPU-only host (tested on 16.79 GB Windows host; `3.77 GB` total RSS = `1.70 GB` API + `2.06 GB` CPU-only Ollama under active session, well within the `8 GB` limit)
 
 ## Quick Setup (5 Commands)
+
+Ensure the Ollama service is running (`ollama serve` or the Ollama desktop app), then run:
 
 ```powershell
 py -3.11 -m venv venv

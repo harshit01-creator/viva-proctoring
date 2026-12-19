@@ -237,6 +237,9 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
         "ctrl+u",
         "beforeunload",
         "1500",
+        "Camera active",
+        "Look at the screen",
+        "width: 1px; height: 1px",
     ):
         assert expected in html
 
@@ -249,6 +252,7 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
         "debug-overlay",
         "cfg-conf-phone",
         "VIVA_DEV_MODE",
+        '<video id="webcam" autoplay muted playsinline></video>',
     ):
         assert removed not in html
 

@@ -33,6 +33,23 @@ SCENARIOS: list[tuple[str, str | None, str]] = [
     ("look_sideways", "gaze_away", "Turn head sideways away from screen (>25 deg)"),
 ]
 
+OBJECT_SCENARIOS: list[tuple[str, str | None, str]] = [
+    ("phone_held", "cell_phone", "Hold phone in hand visibly in frame"),
+    ("phone_ear", "cell_phone", "Hold phone near ear"),
+    ("phone_desk", "cell_phone", "Place phone visible on desk in view"),
+    ("phone_lap", "cell_phone", "Hold phone low near lap/chest"),
+    ("notebook_closed", "book", "Show a closed notebook in frame"),
+    ("notebook_open", "book", "Show an open notebook in frame"),
+    ("book_open", "book", "Show an open printed book in frame"),
+    ("normal_1", None, "Sit normally facing camera with no objects (trial 1/2)"),
+    ("normal_2", None, "Sit normally facing camera with no objects (trial 2/2)"),
+]
+
+SCENARIO_SETS: dict[str, list[tuple[str, str | None, str]]] = {
+    "default": SCENARIOS,
+    "objects": OBJECT_SCENARIOS,
+}
+
 
 @dataclass
 class PresetResult:
@@ -83,8 +100,14 @@ def build_presets(base_cfg: MonitorConfig) -> list[tuple[str, str, MonitorConfig
     ]
 
 
-def record_scenarios(output_dir: Path, seconds: float = 10.0, fps: float = 2.5, camera_index: int = 0) -> None:
-    """Capture 10-second webcam clips for every calibration scenario."""
+def record_scenarios(
+    output_dir: Path,
+    seconds: float = 10.0,
+    fps: float = 2.5,
+    camera_index: int = 0,
+    scenarios: list[tuple[str, str | None, str]] = SCENARIOS,
+) -> None:
+    """Capture 10-second webcam clips for every scenario in the selected set."""
     cap = cv2.VideoCapture(camera_index)
     if not cap.isOpened():
         raise RuntimeError(f"Could not open webcam index {camera_index}.")
@@ -95,7 +118,7 @@ def record_scenarios(output_dir: Path, seconds: float = 10.0, fps: float = 2.5, 
     output_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        for name, expected_flag, instruction in SCENARIOS:
+        for name, expected_flag, instruction in scenarios:
             print(f"\n--- Scenario '{name}' (expect={expected_flag or 'NO_FLAG'}) ---")
             print(f"Instruction: {instruction}")
             input(f"Press ENTER to start {seconds:.0f}s recording for '{name}'...")
@@ -161,6 +184,7 @@ def evaluate_presets(
     scenarios_dir: Path,
     base_cfg: MonitorConfig | None = None,
     dump_frames: bool = False,
+    scenarios: list[tuple[str, str | None, str]] = SCENARIOS,
 ) -> tuple[list[PresetResult], PresetResult | None]:
     """Run all presets A/B/C/D across recorded scenarios and pick the best recommendation."""
     cfg0 = base_cfg or load_monitor_config()
@@ -176,7 +200,7 @@ def evaluate_presets(
 
         # Warm up YOLO model once per preset so cold load does not skew avg latency.
         first_frame_pair: tuple[Path, float] | None = None
-        for scen_name, _, _ in SCENARIOS:
+        for scen_name, _, _ in scenarios:
             pairs = _load_scenario_frames(scenarios_dir / scen_name)
             if pairs:
                 first_frame_pair = pairs[0]
@@ -185,7 +209,7 @@ def evaluate_presets(
             inspect_frame(f"cal-warm-{key}", first_frame_pair[0], timestamp_s=0.0, config=cfg)
             reset_session_state(f"cal-warm-{key}")
 
-        for scen_name, expected_flag, _ in SCENARIOS:
+        for scen_name, expected_flag, _ in scenarios:
             scen_dir = scenarios_dir / scen_name
             if not scen_dir.is_dir():
                 continue
@@ -290,13 +314,26 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=10.0, help="Seconds to record per scenario.")
     parser.add_argument("--fps", type=float, default=2.5, help="Recording FPS.")
     parser.add_argument("--camera", type=int, default=0, help="OpenCV camera index.")
+    parser.add_argument(
+        "--scenario-set",
+        choices=sorted(SCENARIO_SETS.keys()),
+        default="default",
+        help="Scenario set to record or replay (default or objects).",
+    )
     parser.add_argument("--apply", action="store_true", help="Save recommended preset to data/monitor_config.json.")
     args = parser.parse_args()
 
+    selected_scenarios = SCENARIO_SETS[args.scenario_set]
     if not args.replay:
-        record_scenarios(args.dir, seconds=args.seconds, fps=args.fps, camera_index=args.camera)
+        record_scenarios(
+            args.dir,
+            seconds=args.seconds,
+            fps=args.fps,
+            camera_index=args.camera,
+            scenarios=selected_scenarios,
+        )
 
-    results, recommended = evaluate_presets(args.dir, dump_frames=args.dump)
+    results, recommended = evaluate_presets(args.dir, dump_frames=args.dump, scenarios=selected_scenarios)
     print_results_table(results, recommended)
     if args.apply and recommended is not None:
         save_monitor_config(recommended.config)

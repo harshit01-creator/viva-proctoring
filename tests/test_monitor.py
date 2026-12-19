@@ -359,3 +359,22 @@ def test_distinct_face_boxes_remain_two() -> None:
     separate_boxes = [[120, 140, 260, 310], [520, 180, 680, 360]]
     deduped = _deduplicate_face_boxes(separate_boxes, iou_threshold=0.50, iomin_threshold=0.65)
     assert len(deduped) == 2
+
+
+def test_calibrate_objects_scenario_set() -> None:
+    """scripts/calibrate.py exposes the 9-scenario objects calibration set."""
+    from scripts.calibrate import OBJECT_SCENARIOS, SCENARIO_SETS
+
+    names = [name for name, _, _ in OBJECT_SCENARIOS]
+    assert names == [
+        "phone_held",
+        "phone_ear",
+        "phone_desk",
+        "phone_lap",
+        "notebook_closed",
+        "notebook_open",
+        "book_open",
+        "normal_1",
+        "normal_2",
+    ]
+    assert SCENARIO_SETS["objects"] == OBJECT_SCENARIOS

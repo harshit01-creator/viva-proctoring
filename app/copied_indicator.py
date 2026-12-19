@@ -14,7 +14,10 @@ import ollama
 
 from app.scorer import _get_minilm_model, _split_sentences, load_scorer_config
 
-INDICATOR_DISCLAIMER = "Indicator only, not proof. Students who memorised a source may match."
+INDICATOR_DISCLAIMER = (
+    "Experimental, not validated. Indicator only, not proof. "
+    "Students who memorised a source may match."
+)
 DEFAULT_MODEL_ANSWERS_CACHE_PATH = Path("data/model_answers_cache.json")
 
 _cache_lock = threading.Lock()

@@ -285,10 +285,10 @@
             ? ' <span class="badge refining">refining...</span>'
             : (q.llm_refined ? ' <span class="badge refined">LLM-refined</span>' : "");
           const ci = q.copied_indicator;
-          const ciHtml = ci
-            ? `<strong>${esc(String(ci.level || "low").toUpperCase())}</strong>` +
+            const ciHtml = ci
+            ? `<strong>${esc(String(ci.level || "low").toUpperCase())}</strong> <span class="badge risk-medium" style="font-size:0.68rem;">Experimental, not validated</span>` +
               `<div class="muted">${esc((ci.evidence || []).join("; ") || "No strong signals")}</div>` +
-              `<div class="muted" style="font-size:0.72rem;">${esc(ci.disclaimer || "Indicator only, not proof. Students who memorised a source may match.")}</div>`
+              `<div class="muted" style="font-size:0.72rem;">${esc(ci.disclaimer || "Experimental, not validated. Indicator only, not proof. Students who memorised a source may match.")}</div>`
             : "-";
           return `
           <tr>
@@ -347,7 +347,7 @@
           <h3>Per-Question Evaluation</h3>
           <table>
             <thead>
-              <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered</th><th>Missed</th><th>Comm</th><th>Possible Copied / AI-Read (Indicator Only)</th></tr>
+              <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered</th><th>Missed</th><th>Comm</th><th>Possible Copied / AI-Read (Experimental, not validated)</th></tr>
             </thead>
             <tbody>${qRows}</tbody>
           </table>

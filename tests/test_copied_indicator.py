@@ -162,7 +162,7 @@ def test_indicator_is_instructor_only_and_never_changes_marks_or_risk(
     assert INDICATOR_DISCLAIMER in html_report
 
     dash_html = indicator_client.get("/dashboard").text
-    assert "Possible Copied / AI-Read" in dash_html
+    assert "Experimental, not validated" in dash_html
     assert INDICATOR_DISCLAIMER in dash_html
 
     student_html = indicator_client.get("/dashboard/session-demo").text
@@ -171,7 +171,10 @@ def test_indicator_is_instructor_only_and_never_changes_marks_or_risk(
 
 
 def test_real_answer_recordings_when_available() -> None:
-    """Skip cleanly until tests/assets/answers/ contains the 6 user-recorded WAV clips."""
+    """Skip cleanly when private tests/assets/answers recordings are not present."""
     answers_dir = Path("tests/assets/answers")
     if not answers_dir.is_dir() or not list(answers_dir.glob("*")):
-        pytest.skip("Waiting for user-recorded clips in tests/assets/answers/ (3 natural + 3 AI-read).")
+        pytest.skip(
+            "Private recordings in tests/assets/answers/ not present; "
+            "copied/AI-read indicator remains Experimental, not validated."
+        )

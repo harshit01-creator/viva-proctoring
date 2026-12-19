@@ -11,6 +11,7 @@ This guide covers everything needed to run the **Offline Viva Proctoring System*
 - [ ] **Close heavy background apps** (IDE builds, extra browser tabs, cloud sync tools) so host RAM stays below the `70%` router threshold (`full_llm` path active).
 - [ ] **Speaker volume raised to 75–100% (CRITICAL):** Confirm laptop speakers are NOT muted and volume is high so the start-click **"Sound check"** (`1000 Hz` square-wave double pulse, gain `1.0`) and violation alerts are clearly audible to the jury.
 - [ ] **Rehearsal note:** Student options/toggles are hidden in production. If rehearsing without fullscreen lock/beeps, uncomment `# - VIVA_DEV_MODE=1` in `docker-compose.yml` and run `docker compose up -d --wait` (re-comment it before the jury arrives!). Use `/dashboard/tools` on a separate tab only if you need the instructor debug preview.
+- [ ] **Live demo violation limit:** For the live demo, set `"max_violations": 3` in `data/risk_config.json` (and restart with `docker compose up -d --wait`) so forced termination triggers quickly in 3 violations, and set it back to `5` afterwards.
 - [ ] **Wi-Fi / internet off (optional offline proof):** You may enable Airplane Mode or turn off Wi-Fi; `/docs`, `/dashboard`, `/dashboard/session-demo`, and all 6 AI models run 100% locally with zero CDN or runtime download calls.
 - [ ] **Edge browser permissions checked:** On `http://localhost:8000`, confirm **Camera** and **Microphone** permissions are set to **Allow**.
 

@@ -270,3 +270,18 @@ Evaluated offline (`imgsz=640`, prompts `["notebook", "book", "paper", "open boo
 | `v3/book_open` | `[]` (missed) | **`0` flags** (`[]`) | **`0` flags** (`[]`) | `286.0` / `288.0` |
 
 - **Decision (`NOT ADOPTED`):** Although false alarms stayed `0` and combined avg latency stayed under `400 ms` (`252.1–319.2 ms`), `YOLO-World small` did **not** improve `notebook_open` (`0` flags vs `YOLOv8s` already detecting `book`) or `book_open` (`0` flags at both `0.25` and `0.35`, and `0` flags on `v2/book`). Per the adoption rule, we keep `YOLOv8s` (`imgsz=640`) + conditional 2x lower-half pass without adding `338 MB` CLIP + `24.7 MB` `yolov8s-worldv2.pt` overhead, and retain `book_open` / `v2/book` misses as documented limits.
+
+## 13. Possible Copied / AI-Read Answer Indicator (`Experimental, not validated`)
+- **Status:** **Experimental, not validated.** Heuristic semantic alignment (`MiniLM`), verbatim `>= 5`-word overlap, and STT timing/filler signals (`low`/`medium`/`high`) are shown **only** on instructor reports and `/dashboard` with `"Experimental, not validated. Indicator only, not proof. Students who memorised a source may match."` They never affect subject marks, overall risk, or termination. Private spoken/AI-read recordings (`tests/assets/answers/`) are absent, so **no accuracy figure is claimed** (the optional recording check skips cleanly in `pytest`).
+
+## 14. Final Container Verification (`v1.8-final`)
+Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` **`4.84 GB`** disk usage / **`1.33 GB`** content size; startup warm-up **`11.67 s`**):
+- **Endpoints (`200 OK`):** `/health` (`7.75 ms`), `/docs` (`2.45 ms`), `/dashboard` (`2.18 ms`), `/dashboard/session-demo` (`1.90 ms`), `/dashboard/tools` (`1.61 ms`).
+- **Full Container Session (`bfccbf4a-5d3b-4f7b-a188-0e8313903b3d`, student `v18-stu-cef057`):**
+  - `POST /session/start`: **`253.43 ms`** (`identity_verified=true`, `distance=0.0`, `threshold=0.60`).
+  - `POST /answer #1` (`DBMS-01`): **`367.78 ms`** (`score=4.0`, `pending`), finalized via host `qwen2.5:3b` in **`1,308.65 ms`** (`total=6.0`, `llm_refined=['DBMS-01']`, `copied_indicator` disclaimer verified).
+  - `POST /answer #2` (`DBMS-02`): **`281.00 ms`** (`score=1.0`, `finalized`).
+  - `POST /frame` (`phone_1`, `phone_2`, `two_1`, `two_2`): `482.84 ms` (`474.61 ms` mon), `233.59 ms` (`201.43 ms` mon -> `cell_phone`, `1/5`), `248.72 ms` (`241.19 ms` mon), `127.51 ms` (`92.36 ms` mon -> `multiple_faces`, `2/5`).
+  - `curl.exe /event` -> `tab_switch` (`32.92 ms` -> `3/5` `warn`), `fullscreen_exit` (`23.53 ms` -> `4/5` `final`), `window_blur` (`26.01 ms` -> `5/5` `terminated_violations`), post-termination `copy_paste_attempt` (`34.36 ms` -> **`409 Conflict`**) and post-termination `/answer` (**`409 Conflict`**).
+  - Final `GET /session/{id}/report`: `status="terminated_violations"`, `violation_count=5/5`, `grouped_flags=["unauthorized_object", "multiple_faces", "browser_integrity"]`.
+- **Container RAM (`docker stats --no-stream`) & Total Memory vs `8 GB` Limit:** **`1.183 GiB / 7.574 GiB` (`15.62%`)** container RAM after the full session. Paired with our measured CPU-only host Ollama (`2,096.5 MB` RSS), combined memory is **`~3.23 GB`** (and full host CPU-only benchmark **`3,846.6 MB` = `3.76 GB`**, well under the **`8.00 GB`** limit).

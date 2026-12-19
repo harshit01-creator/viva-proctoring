@@ -43,11 +43,10 @@ Yes — measured with **CPU-only Ollama** (`CUDA_VISIBLE_DEVICES=-1`, `OLLAMA_NU
 
 ### 5. What are the proctoring accuracy numbers and per-frame latency?
 Across 17 recorded proctoring clips and 8 normal clips (`v1` tuning, `v2` held-out validation, `v3` objects):
-- **Combined detection (`d+f60` preset):** **`14/17`** cheating scenarios detected with **`0` false alarms** across all **8 normal clips**.
-- **Held-out validation (`v2`):** **`4/5`** detected (`phone`, `second_person`, `leave_frame`, `look_sideways`), **`0` false alarms**, **`211.31 ms` avg latency** (`387.04 ms` max).
-- **Combined latency (`v1+v2+v3`):** **`220.4 ms` avg** (`360.1 ms` max) — faster than the `500 ms` capture interval.
+- **Combined object + monitor (`v1.7-final`, parallel YOLO worker + 2-of-3 frames + 3s gaze baseline):** Average frame latency dropped to **`140.2–192.3 ms`** with **`0` false alarms** across all **8 normal clips** (`max |med5| yaw = 13.16°`, threshold `20°` with `5°` hysteresis), and `look_sideways` detected in both `v1` and `v2`.
+- **Held-out validation (`v2`, pre-worker-thread `d+f60`):** **`4/5`** detected (`phone`, `second_person`, `leave_frame`, `look_sideways`), **`0` false alarms**, **`211.31 ms` avg latency** (`387.04 ms` max).
+- **Load capacity (`scripts/load_test.py`):** Sustains **`N = 5` concurrent sessions** (`p95 = 1,447.15 ms < 2,000 ms`, `0` errors) on a single CPU host before single-node vision saturates at `N = 10` (`3,808.13 ms`).
 - **Router under real RAM load (PS1):** Transitioned automatically from `full_llm` (`20.1%` RAM) -> `similarity_fallback` (`71.3%`) -> `queue` (`88.7%`) -> `full_llm` (`19.7%`).
-- **Automated suite:** `68 passed, 0 failed` across 12 test files (and offline docs check added after `v1.5-final`).
 
 ---
 
@@ -56,6 +55,7 @@ Across 17 recorded proctoring clips and 8 normal clips (`v1` tuning, `v2` held-o
 2. **Earbuds / fully hidden devices:** Tiny in-ear audio devices or phones out of camera FOV cannot be reliably seen by a single webcam.
 3. **Browser lock scope:** Our page locks, detects, flags, and beeps on tab switches, window blur, fullscreen exit, devtools shortcuts, and copy/paste — **no standard web page can block OS-level shortcuts (`Alt+Tab`, `Win` key), a second device, or a VM**.
 4. **English-only & single-frame identity:** STT (`faster-whisper`) and grammar checks target English; enrollment matching checks a photo frame (does not include dedicated 3D liveness/anti-spoofing).
+5. **Copied / AI-read answer indicator (`Experimental, not validated`):** Instructor-only signals (model-answer similarity, verbatim overlap, and speech cadence) are **experimental, not validated** against recorded spoken vs AI-read audio clips; **no accuracy figure is claimed**, and it never alters marks, risk, or termination.
 
 ---
 

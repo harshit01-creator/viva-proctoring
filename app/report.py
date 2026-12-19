@@ -380,7 +380,7 @@ def render_report_html(report: dict[str, Any]) -> str:
   <h2>Per-Question Evaluation</h2>
   <table>
     <thead>
-      <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered Concepts</th><th>Missed Concepts</th><th>Comm Score</th><th>Scoring</th><th>Possible Copied / AI-Read (Indicator Only)</th></tr>
+      <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered Concepts</th><th>Missed Concepts</th><th>Comm Score</th><th>Scoring</th><th>Possible Copied / AI-Read (Experimental, not validated)</th></tr>
     </thead>
     <tbody>{q_table_body}</tbody>
   </table>

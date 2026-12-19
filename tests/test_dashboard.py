@@ -58,6 +58,7 @@ def test_get_sessions_list_with_risk_and_status(dashboard_client: TestClient) ->
     assert sessions[0]["student_id"] == "stu-dash-1"
     assert sessions[0]["status"] == "active"
     assert sessions[0]["incident_count"] == 1
+    assert sessions[0]["grouped_flags"] == ["gaze_away"]
     assert sessions[0]["overall_risk"] == "medium"
 
 

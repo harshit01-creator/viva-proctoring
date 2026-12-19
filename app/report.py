@@ -15,6 +15,14 @@ from app.models import Answer, Incident, Session, Student
 from app.scorer import get_question_by_id, score_answer
 
 DEFAULT_REPORT_CONFIG_PATH = Path("data/report_config.json")
+UNAUTHORIZED_OBJECT_TYPES = frozenset({"cell_phone", "laptop", "book"})
+
+
+def get_incident_category(incident_type: str) -> str:
+    """Group specific object detections (phone/laptop/book) under 'unauthorized_object'."""
+    if incident_type.lower() in UNAUTHORIZED_OBJECT_TYPES:
+        return "unauthorized_object"
+    return incident_type
 
 
 class ReportConfig(BaseModel):
@@ -126,6 +134,7 @@ def build_session_report(
     incident_list = [
         {
             "type": inc.type,
+            "category": get_incident_category(inc.type),
             "timestamp": inc.timestamp,
             "confidence": inc.confidence,
             "frame_path": inc.frame_path,
@@ -133,6 +142,7 @@ def build_session_report(
         }
         for inc in incidents
     ]
+    grouped_flags = list(dict.fromkeys(item["category"] for item in incident_list))
 
     return {
         "student": {
@@ -145,6 +155,7 @@ def build_session_report(
         "communication_score_avg": comm_avg,
         "per_question": per_question,
         "incidents": incident_list,
+        "grouped_flags": grouped_flags,
         "overall_risk": compute_overall_risk(len(incident_list), cfg),
         "duration": _compute_duration_seconds(session),
         "status": session.status,
@@ -187,9 +198,11 @@ def render_report_html(report: dict[str, Any]) -> str:
     incident_rows = []
     for inc in report["incidents"]:
         conf = f"{inc['confidence']:.2f}" if inc["confidence"] is not None else "-"
+        cat = str(inc.get("category") or get_incident_category(str(inc["type"])))
+        label = f"{cat} ({inc['type']})" if cat != inc["type"] else str(inc["type"])
         incident_rows.append(
             "<tr>"
-            f"<td>{html.escape(str(inc['type']))}</td>"
+            f"<td>{html.escape(label)}</td>"
             f"<td>{html.escape(str(inc['timestamp']))}</td>"
             f"<td>{conf}</td>"
             f"<td>{html.escape(str(inc.get('frame_path') or '-'))}</td>"

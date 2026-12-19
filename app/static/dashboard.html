@@ -168,6 +168,7 @@
           const refBadge = s.refinement_status === "pending"
             ? ' <span class="badge refining">refining...</span>'
             : (s.llm_refined_count > 0 ? ' <span class="badge refined">LLM-refined</span>' : "");
+          const flagTags = (s.grouped_flags || []).map(g => `<div class="muted">${esc(g)}</div>`).join("");
           return `
             <tr class="clickable ${selClass}" onclick="selectSession('${esc(s.session_id)}')">
               <td><strong>${esc(s.student_id)}</strong><div class="muted">${esc(s.session_id.slice(0, 8))}</div></td>
@@ -175,7 +176,7 @@
               <td><span class="badge status-${esc(s.status)}">${esc(s.status)}</span></td>
               <td><span class="badge risk-${esc(s.overall_risk)}">${esc(s.overall_risk)}</span></td>
               <td>${Number(s.subject_score_total).toFixed(1)}${refBadge}</td>
-              <td>${s.incident_count}</td>
+              <td>${s.incident_count}${flagTags}</td>
             </tr>`;
         }).join("");
       } catch (err) {
@@ -221,10 +222,12 @@
           const thumb = inc.frame_path
             ? `<img src="${frameUrl(inc.frame_path)}" alt="${esc(inc.type)}" />`
             : `<div class="muted" style="height:130px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border-radius:6px;">No image</div>`;
+          const cat = inc.category || inc.type;
+          const catLabel = cat !== inc.type ? `${esc(cat)} (${esc(inc.type)})` : esc(inc.type);
           return `
             <div class="incident-card">
               ${thumb}
-              <div><strong>${esc(inc.type)}</strong></div>
+              <div><strong>${catLabel}</strong></div>
               <div class="muted">${esc(inc.timestamp)}</div>
               <div class="muted">Confidence: ${inc.confidence != null ? Number(inc.confidence).toFixed(2) : "-"}</div>
             </div>`;

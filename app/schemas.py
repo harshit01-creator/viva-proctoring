@@ -49,6 +49,7 @@ class IncidentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     type: str
+    category: str | None = None
     timestamp: str
     confidence: float | None = None
     frame_path: str | None = None
@@ -130,6 +131,7 @@ class SessionReportResponse(BaseModel):
     communication_score_avg: float
     per_question: list[QuestionReportOut]
     incidents: list[IncidentOut]
+    grouped_flags: list[str] = Field(default_factory=list)
     overall_risk: str
     duration: float
     status: str
@@ -152,6 +154,7 @@ class SessionSummaryOut(BaseModel):
     subject_score_total: float
     communication_score_avg: float
     incident_count: int
+    grouped_flags: list[str] = Field(default_factory=list)
     overall_risk: str
     refinement_status: str = "finalized"
     llm_refined_count: int = 0

@@ -176,6 +176,8 @@ def test_end_to_end_viva_session_report_and_html(
     assert len(report["incidents"]) >= 1
     phone_incidents = [inc for inc in report["incidents"] if inc["type"] == "cell_phone"]
     assert len(phone_incidents) == 1
+    assert phone_incidents[0]["category"] == "unauthorized_object"
+    assert "unauthorized_object" in report["grouped_flags"]
     assert phone_incidents[0]["confidence"] >= 0.45
     assert isinstance(phone_incidents[0]["timestamp"], str)
     assert Path(phone_incidents[0]["frame_path"]).is_file()
@@ -188,7 +190,7 @@ def test_end_to_end_viva_session_report_and_html(
     html_body = html_resp.text
     assert "stu-e2e-1" in html_body
     assert "What is normalization?" in html_body
-    assert "cell_phone" in html_body
+    assert "unauthorized_object (cell_phone)" in html_body
     assert "MEDIUM" in html_body
 
 
@@ -218,3 +220,36 @@ def test_render_report_html_escapes_user_content() -> None:
     assert "<script>" not in rendered
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
     assert "&lt;b&gt;bold&lt;/b&gt;" in rendered
+
+
+def test_unauthorized_object_grouping_for_phone_laptop_and_book(
+    e2e_client: tuple[TestClient, IdentityConfig, MonitorConfig],
+) -> None:
+    """cell_phone, laptop, and book preserve raw type while grouping under unauthorized_object."""
+    client, _, _ = e2e_client
+    session_id = client.post(
+        "/session/start",
+        json={"student_id": "stu-grp-1", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+
+    for idx, flag_type in enumerate(("cell_phone", "laptop", "book", "gaze_away")):
+        ev_resp = client.post(
+            f"/session/{session_id}/event",
+            json={
+                "type": flag_type,
+                "timestamp": f"2026-12-19T15:50:0{idx}Z",
+                "data": {"confidence": 0.72},
+            },
+        )
+        assert ev_resp.status_code == 200
+
+    report = client.get(f"/session/{session_id}/report").json()
+    assert report["grouped_flags"] == ["unauthorized_object", "gaze_away"]
+    assert [(i["type"], i["category"]) for i in report["incidents"]] == [
+        ("cell_phone", "unauthorized_object"),
+        ("laptop", "unauthorized_object"),
+        ("book", "unauthorized_object"),
+        ("gaze_away", "gaze_away"),
+    ]
+    sessions = client.get("/sessions").json()
+    assert sessions[0]["grouped_flags"] == ["unauthorized_object", "gaze_away"]

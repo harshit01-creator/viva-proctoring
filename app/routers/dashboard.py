@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session as OrmSession
 
 from app.database import get_db
 from app.models import Answer, Incident, Session, Student
-from app.report import compute_overall_risk, load_report_config
+from app.report import compute_overall_risk, get_incident_category, load_report_config
 from app.schemas import SessionSummaryOut
 
 router = APIRouter(tags=["dashboard"])
@@ -26,7 +26,9 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
     for sess in sessions:
         student = db.get(Student, sess.student_id)
         answers = db.query(Answer).filter(Answer.session_id == sess.id).all()
-        incident_count = db.query(Incident).filter(Incident.session_id == sess.id).count()
+        incidents = db.query(Incident).filter(Incident.session_id == sess.id).order_by(Incident.id.asc()).all()
+        incident_count = len(incidents)
+        grouped_flags = list(dict.fromkeys(get_incident_category(inc.type) for inc in incidents))
 
         subject_total = round(
             sum(float(a.subject_score) for a in answers if a.subject_score is not None),
@@ -53,6 +55,7 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
                 subject_score_total=subject_total,
                 communication_score_avg=comm_avg,
                 incident_count=incident_count,
+                grouped_flags=grouped_flags,
                 overall_risk=compute_overall_risk(incident_count, cfg),
                 refinement_status="pending" if any_pending else "finalized",
                 llm_refined_count=llm_refined_count,

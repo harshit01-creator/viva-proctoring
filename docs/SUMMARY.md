@@ -1,12 +1,12 @@
 # Project Summary — Offline Viva Proctoring System
 
-**Team Mercu (KPRIET) — HackWithAMYPO 2026 (PS5 + PS1)**
+**Team Mercu (KPRIET) — HackWithAMYPO 2026 (PS5 + PS1)** — Designed and built by **G V Harshit Narayan** (Team Leader); registered teammate: **Shri Karthick A**.
 
 ## Problem
 Traditional online viva and oral exams either rely on expensive cloud AI APIs and human proctors or fail in low-connectivity environments. Existing automated graders often reward keyword-stuffing, and running multiple vision, speech, and language models on an 8 GB CPU-only machine can easily exhaust memory unless compute is actively managed.
 
 ## Solution
-We built an **end-to-end, 100% offline viva proctoring and automated evaluation platform** that runs on a standard CPU-only laptop (`Python 3.11.9`, FastAPI, SQLite, Docker):
+Designed and built by **G V Harshit Narayan** as an **end-to-end, 100% offline viva proctoring and automated evaluation platform** that runs on a standard CPU-only laptop (`Python 3.11.9`, FastAPI, SQLite, Docker):
 
 1. **Identity Gate:** Before an exam begins, the candidate's webcam snapshot is compared locally against their enrollment photo using InsightFace (`buffalo_s`). Mismatches, missing faces, or multi-face frames block the session immediately.
 2. **Real-Time Malpractice Monitor:** Every 500 ms, webcam frames are checked locally with `YOLOv8n` (flagging phones, laptops, or books only after 2 consecutive detections to avoid flicker) and `MediaPipe FaceLandmarker` (flagging multiple faces immediately, and absence or >25° gaze-away lasting over 3 seconds). Every flag saves the evidence frame and logs latency to SQLite.

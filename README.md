@@ -1,6 +1,6 @@
 # Offline Viva Proctoring System
 
-**Team Mercu — KPRIET** (HackWithAMYPO 2026, PS5 integrated with PS1)
+**Team Mercu — KPRIET** (HackWithAMYPO 2026, PS5 integrated with PS1) — Designed and built by **G V Harshit Narayan** (Team Leader); registered teammate: **Shri Karthick A**.
 
 An offline, CPU-only viva proctoring and automated concept-based evaluation system built with Python `3.11.9`, FastAPI, SQLite, local vision/speech/LLM models, and an adaptive resource router.
 

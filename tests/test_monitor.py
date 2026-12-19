@@ -515,3 +515,52 @@ def test_gaze_baseline_smoothing_hysteresis_and_pitch_guard(
                 assert process_frame("sess-hyst", normal_img, timestamp_s=7.6, db=db, config=cfg) == []
     finally:
         db.close()
+
+
+def test_two_of_three_object_window(
+    monitor_db: tuple[sessionmaker, MonitorConfig],
+) -> None:
+    """Object flag triggers on 2 detections within the last 3 frames (Hit -> Miss -> Hit)."""
+    SessionMaker, cfg = monitor_db
+    cfg = cfg.model_copy(update={"consecutive_object_detections": 2, "object_window_size": 3})
+    normal_img = cv2.imread(str(ASSETS_DIR / "normal_face.jpg"))
+    assert normal_img is not None
+    phone_det = [{"label": "cell phone", "confidence": 0.72, "bbox": [10, 10, 80, 120], "threshold": 0.30, "above_threshold": True}]
+    db = SessionMaker()
+    try:
+        with patch(
+            "app.monitor._detect_faces_and_yaw",
+            return_value={"face_count": 1, "face_boxes": [[200, 100, 350, 250]], "yaw_degrees": 0.0, "pitch_degrees": 0.0},
+        ), patch("app.monitor._detect_objects", side_effect=[phone_det, [], phone_det]):
+            assert process_frame("sess-2of3", normal_img, timestamp_s=0.0, db=db, config=cfg) == []
+            assert process_frame("sess-2of3", normal_img, timestamp_s=0.3, db=db, config=cfg) == []
+            third = process_frame("sess-2of3", normal_img, timestamp_s=0.6, db=db, config=cfg)
+            assert [f["type"] for f in third] == ["cell_phone"]
+    finally:
+        db.close()
+
+
+def test_lower_half_upscale_skipped_when_phone_like_found_on_first_pass() -> None:
+    """Skip expensive lower-half 2x pass when full-frame YOLO finds phone/remote >= 0.15."""
+    from unittest.mock import MagicMock
+    import numpy as np
+    from app.monitor import _detect_objects
+
+    cfg = MonitorConfig(lower_half_upscale_2x=True, target_objects=["cell phone"], yolo_class_conf={"cell phone": 0.30})
+    frame = np.zeros((480, 640, 3), dtype="uint8")
+
+    box_mock = MagicMock()
+    box_mock.cls = [67]
+    box_mock.conf = [0.22]
+    box_mock.xyxy = [MagicMock(tolist=lambda: [100.0, 100.0, 180.0, 220.0])]
+    res_first = [MagicMock(boxes=[box_mock])]
+    model_mock = MagicMock()
+    model_mock.names = {67: "cell phone"}
+    model_mock.predict.return_value = res_first
+
+    with patch("app.monitor._get_yolo_model", return_value=model_mock):
+        dets = _detect_objects(frame, cfg, include_below_threshold=True)
+
+    assert model_mock.predict.call_count == 1
+    assert len(dets) == 1
+    assert dets[0]["label"] == "cell phone"

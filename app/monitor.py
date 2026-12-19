@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.request
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,12 +50,13 @@ class MonitorConfig(BaseModel):
         default_factory=lambda: ["cell phone", "laptop", "book"]
     )
     consecutive_object_detections: int = Field(default=2, ge=1)
+    object_window_size: int = Field(default=3, ge=1, le=10)
     lower_half_upscale_2x: bool = Field(default=False)
     phone_face_overlap_conf: float = Field(default=0.60, ge=0.05, le=1.0)
     phone_face_min_height_ratio: float = Field(default=0.35, ge=0.0, le=5.0)
     phone_face_overlap_threshold: float = Field(default=0.30, ge=0.0, le=1.0)
     phone_face_expand_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
-    frame_interval_ms: int = Field(default=500, ge=100, le=5000)
+    frame_interval_ms: int = Field(default=300, ge=100, le=5000)
     face_landmarker_path: str = Field(default="data/models/face_landmarker.task")
     no_face_seconds: float = Field(default=3.0, gt=0.0)
     gaze_away_seconds: float = Field(default=3.0, gt=0.0)
@@ -74,6 +76,7 @@ class SessionMonitorState:
     """Per-session temporal tracking for consecutive object and gaze/absence timers."""
 
     consecutive_counts: dict[str, int] = field(default_factory=dict)
+    object_history: dict[str, deque[bool]] = field(default_factory=dict)
     multiple_faces_count: int = 0
     no_face_since: float | None = None
     gaze_away_since: float | None = None
@@ -89,10 +92,14 @@ class SessionMonitorState:
 
 _model_lock = threading.Lock()
 _yolo_cache: dict[str, Any] = {}
+_yolo_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="yolo-worker")
 _landmarker_lock = threading.Lock()
 _landmarker_cache: dict[str, vision.FaceLandmarker] = {}
 _state_lock = threading.Lock()
 _session_states: dict[str, SessionMonitorState] = {}
+
+PHONE_LIKE_CLASSES = frozenset({"cell phone", "remote"})
+PHONE_LIKE_MIN_CONF = 0.15
 
 
 def load_monitor_config(config_path: Path = DEFAULT_MONITOR_CONFIG_PATH) -> MonitorConfig:
@@ -237,17 +244,29 @@ def _merge_nms_detections(
     return kept
 
 
+def _has_phone_like_candidate(results: Any, model: Any, min_conf: float = PHONE_LIKE_MIN_CONF) -> bool:
+    """Return True if raw YOLO results include a phone-like class above min_conf."""
+    if not results:
+        return False
+    for box in results[0].boxes:
+        cls_idx = int(box.cls[0])
+        label = str(model.names[cls_idx]).lower()
+        if label in PHONE_LIKE_CLASSES and float(box.conf[0]) >= min_conf:
+            return True
+    return False
+
+
 def _detect_objects(
     frame_bgr: np.ndarray,
     config: MonitorConfig,
     include_below_threshold: bool = True,
 ) -> list[dict[str, Any]]:
-    """Run YOLO on full frame (and optional 2x upscaled lower half) and return merged detections."""
+    """Run YOLO on full frame and conditional 2x lower-half pass (only if no phone-like hit >=0.15)."""
     model = _get_yolo_model(config.yolo_model_path)
     target_set = {label.lower() for label in config.target_objects}
     active_thresholds = [_class_threshold(config, lbl) for lbl in target_set] or [config.yolo_conf]
     min_active = min(active_thresholds)
-    predict_conf = min(min_active, config.yolo_debug_min_conf) if include_below_threshold else min_active
+    predict_conf = min(min_active, config.yolo_debug_min_conf, PHONE_LIKE_MIN_CONF) if include_below_threshold else min(min_active, PHONE_LIKE_MIN_CONF)
 
     results = model.predict(
         frame_bgr,
@@ -257,8 +276,9 @@ def _detect_objects(
         verbose=False,
     )
     detections = _extract_yolo_boxes(results, model, target_set, config)
+    found_phone_like = _has_phone_like_candidate(results, model, PHONE_LIKE_MIN_CONF)
 
-    if config.lower_half_upscale_2x and frame_bgr.shape[0] >= 4:
+    if config.lower_half_upscale_2x and not found_phone_like and frame_bgr.shape[0] >= 4:
         h, w = frame_bgr.shape[:2]
         y_off = h // 2
         lower_crop = frame_bgr[y_off:, :]
@@ -486,12 +506,20 @@ def _evaluate_object_flags(
             best_conf[label] = det["confidence"]
 
     flags: list[dict[str, Any]] = []
+    win = max(int(config.object_window_size), int(config.consecutive_object_detections), 1)
     for label in config.target_objects:
         key = label.lower()
-        if key in best_conf:
+        present = key in best_conf
+        hist = state.object_history.get(key)
+        if hist is None or hist.maxlen != win:
+            hist = deque(hist or (), maxlen=win)
+            state.object_history[key] = hist
+        hist.append(present)
+
+        if present:
             count = state.consecutive_counts.get(key, 0) + 1
             state.consecutive_counts[key] = count
-            if count >= config.consecutive_object_detections:
+            if sum(1 for hit in hist if hit) >= config.consecutive_object_detections:
                 flags.append({"type": key.replace(" ", "_"), "confidence": best_conf[key]})
         else:
             state.consecutive_counts[key] = 0
@@ -655,8 +683,10 @@ def inspect_frame(
     t0 = time.perf_counter()
     now_s = timestamp_s if timestamp_s is not None else time.monotonic()
 
-    object_detections = _detect_objects(frame_bgr, cfg, include_below_threshold=True)
+    # Run YOLO object detector in worker thread so MediaPipe/SCRFD face monitors are not blocked.
+    obj_future = _yolo_executor.submit(_detect_objects, frame_bgr, cfg, True)
     face_info = _detect_faces_and_yaw(frame_bgr, cfg)
+    object_detections = obj_future.result()
     _apply_phone_face_overlap_guard(object_detections, face_info.get("face_boxes", []), cfg)
 
     state = _get_session_state(session_id)

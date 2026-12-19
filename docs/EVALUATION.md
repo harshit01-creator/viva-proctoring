@@ -4,7 +4,7 @@ All metrics below are taken directly from actual test and benchmark executions o
 
 ## 1. Automated Test Suite Summary
 - **Command:** `python -m pytest -v`
-- **Result:** **50 passed, 0 failed** in `55.08s` across 11 test files (`test_api.py`, `test_async_flow.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
+- **Result:** **55 passed, 0 failed** in `80.25s` across 11 test files (`test_api.py`, `test_async_flow.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
 - **Dependency consistency (`python -m pip check`):** `No broken requirements found.`
 
 ## 2. Concept-Based Scorer Results (`DBMS-01` & `DBMS-02`, 16 Cases)
@@ -57,12 +57,22 @@ Before the keyword-candidate fix, keyword-stuffed wrong answers scored `2.0–5.
 
 *(Note: When host RAM is `< 70%` and `qwen2.5:3b` runs directly, `DBMS-02 wrong_kw_1` and `wrong_kw_3` also drop to `0.0/5.0` via `llm_contradiction`.)*
 
-## 4. Live Monitor & STT Latency
-- **Monitor (`YOLOv8n` `imgsz=480` + `MediaPipe FaceLandmarker`):**
-  - Dedicated 12-frame benchmark (`tests/assets/`): **avg `54.34 ms` | max `71.54 ms` | p95 `71.25 ms`** (well below the 2,000 ms flagging budget and supports 2–3 FPS easily).
-  - Pytest 6-frame run: **avg `54.69 ms` | max `70.91 ms`**.
+## 4. Live Monitor, Calibration (Before & After) & STT Latency
+- **Production Monitor (`YOLOv8s` `imgsz=640` + `MediaPipe FaceLandmarker` + `InsightFace SCRFD` fallback):**
+  - **Calibration replay across 8 real webcam clips (`201` frames, `normal_1..3` + 5 malpractice scenarios):** **avg `110.92–117.56 ms` | max `131.76–154.88 ms`** (well below `300 ms`), `4/5` detected, `0` false alarms on all 3 normal clips.
+  - **Inside Docker container (`srce-api`, `tests/assets/`):** `150.48–293.26 ms` per frame (`cell_phone` flagged at `0.8563`, grouped under `unauthorized_object`).
+  - **Original `YOLOv8n` `imgsz=480` static-asset baseline (`tests/assets/`):** **avg `49.60–54.34 ms` | max `64.19–71.54 ms` | p95 `71.25 ms`**.
+- **Webcam Calibration Table (Before Fix vs. After SCRFD + `YOLOv8s` Tuning):**
+
+| Preset | Detected | Missed | Normal False Alarms (x3) | Avg Latency (ms) | Notes |
+|---|---|---|---:|---:|---|
+| **Before — `A` (`YOLOv8n`, `imgsz=480`, MP only)** | `1/5` | `phone`, `book`, `second_person`, `look_sideways` | `0` | `41.58` | MP missed dim 2nd face & profile frames |
+| **Before — `C` (`YOLOv8s`, `imgsz=640`, MP only)** | `2/5` | `book`, `second_person`, `look_sideways` | `0` | `90.68` | `YOLOv8s` fixed `phone` (`0.91`), MP still missed 2nd face & yaw |
+| **After Fix — Tuned Default (`YOLOv8s`, `imgsz=640`, `SCRFD`, `yaw=15°`, `multi_confirm=2`)** | **`4/5`** | `book` *(mislabeled as `cell_phone`)* | **`0`** | **`110.92–117.56`** | `phone`, `second_person`, `leave_frame`, `look_sideways` all pass; `normal_2[23]` 1-frame flicker filtered |
+
+- **Limitations note:** Closed notebooks and hidden or partly hidden devices may be mislabeled or missed (the plain brown spiral notebook clip outputs `0.00` COCO `book` confidence and triggers `cell_phone` instead, grouped as `unauthorized_object`); earbuds are not detected.
 - **Speech-to-Text (`faster-whisper base`, `int8`, CPU):**
-  - `5.6s` spoken sample (`tests/assets/sample_answer.wav`): **`1,018.59 ms`** in full test suite (`720.23 ms` standalone), producing exact transcript `"normalization reduces data redundancy and organizes data into related tables"`.
+  - `5.6s` spoken sample (`tests/assets/sample_answer.wav`): **`1,018.59 ms`** in full test suite (`720.23 ms` standalone), producing exact transcript `"normalization reduces data redundancy and organizes data into related tables"`. Also supports switching to `small (int8)`.
 
 ## 5. Router Under Load (Real Unmocked Transitions + Simulation)
 
@@ -88,9 +98,13 @@ Measured with `psutil` on Windows 11 (`16.79 GB` host RAM) across a live local `
 | Host Baseline RAM (default GPU session) | `14,040 MB` used | `14.04 / 16.79 GB` (83.6%) | Windows OS + desktop apps (`ollama.exe` + `ollama app.exe` = `59.2 MB` idle; `684.8 MB` after model load) |
 | **Default Session: API Process + Ollama (`100% GPU` offload)** | **`1,699.9 + 685.3 MB`** | **`1.66 + 0.67 = 2.33 GB`** | `llama-server.exe` `641.8 MB` + `ollama.exe` `34.9 MB` + `ollama app.exe` `8.6 MB` (`qwen2.5:3b` `2.2 GB` on GPU VRAM) |
 | Host Baseline RAM (CPU-only run, fresh restart) | `7,750 MB` used | `7.75 / 16.79 GB` (46.2%) | Measured before starting `ollama serve` (`CUDA_VISIBLE_DEVICES=-1`, `OLLAMA_NUM_GPU=0`, `OLLAMA_LLM_LIBRARY=cpu`) |
-| **CPU-Only Session (`100% CPU`, GPU disabled): API Process** | **`1,743.8 MB`** | **`1.70 GB`** | All 5 local models warmed up (`InsightFace`, `YOLOv8n`, `MediaPipe`, `MiniLM`, `faster-whisper base`) |
-| **CPU-Only Session (`100% CPU`, GPU disabled): Ollama Processes** | **`2,113.2 MB`** | **`2.06 GB`** | `llama-server.exe` `2,070.6 MB` + `ollama.exe` `42.6 MB` (`ollama ps`: `qwen2.5:3b`, `2.2 GB`, `100% CPU`) |
-| **CPU-Only Total Project Footprint (`API RSS + Ollama RSS`)** | **`3,857.0 MB`** | **`3.77 GB`** | **Under 8 GB: YES (`3.77 GB < 8.00 GB`)** — CPU-only `qwen2.5:3b` judge latency: `5,434.5 ms` direct / `9,082.2 ms` full `/answer` |
+| **CPU-Only Session (`100% CPU`, GPU disabled): API Process (`YOLOv8n` baseline)** | **`1,743.8 MB`** | **`1.70 GB`** | `InsightFace`, `YOLOv8n`, `MediaPipe`, `MiniLM`, `faster-whisper base` |
+| **CPU-Only Session (`100% CPU`, GPU disabled): Ollama (`YOLOv8n` baseline)** | **`2,113.2 MB`** | **`2.06 GB`** | `llama-server.exe` `2,070.6 MB` + `ollama.exe` `42.6 MB` (`qwen2.5:3b`, `100% CPU`) |
+| **CPU-Only Total Footprint (`YOLOv8n` baseline)** | **`3,857.0 MB`** | **`3.77 GB`** | **Under 8 GB: YES (`3.77 GB < 8.00 GB`)** — CPU-only `qwen2.5:3b` judge latency: `5,434.5 ms` |
+| Host Baseline RAM (`YOLOv8s` + CPU-only re-measurement) | `9,470 MB` used | `9.47 / 15.64 GB` (60.5%) | Measured before starting API (`YOLOv8s`) + CPU-only `ollama serve` |
+| **CPU-Only Session (`100% CPU`): API Process (`YOLOv8s` tuned default)** | **`1,823.7 MB`** | **`1.78 GB`** | All 5 models + `YOLOv8s` (`imgsz=640`) + `InsightFace SCRFD` active during session |
+| **CPU-Only Session (`100% CPU`): Ollama (`qwen2.5:3b` `100% CPU`)** | **`2,096.9 MB`** | **`2.05 GB`** | `llama-server.exe` `2,053.5 MB` + `ollama.exe` `43.4 MB` (`ollama ps`: `2.2 GB`, `100% CPU`) |
+| **CPU-Only Total Footprint (`YOLOv8s` API RSS + Ollama RSS)** | **`3,920.6 MB`** | **`3.83 GB`** | **Under 8 GB: YES (`3.83 GB < 8.00 GB`)** |
 | Host RAM During CPU-Only Active Session | `11,930 MB` used | `11.93 / 16.79 GB` (71.0%) | Headroom remaining on a 16.79 GB host: `4.86 GB` (and on an 8 GB host, `~4.23 GB` remains for OS) |
 
 ## 7. Docker Verification (`docker compose up --build`)
@@ -99,17 +113,14 @@ Measured with `psutil` on Windows 11 (`16.79 GB` host RAM) across a live local `
 - **Container `docker stats`:** `893.3 MiB / 7.574 GiB` (`11.52%`) after startup warm-up; `942.3 MiB / 7.574 GiB` (`12.15%`) after a full session (`/health`, `/docs`, `/dashboard`, `POST /session/start` with sample photos, 2 text answers, 3 webcam frames including `cell_phone` detection, and `GET /session/{id}/report`).
 - **Host Ollama connectivity from container:** Verified borderline concepts inside Docker routed to `full_llm` and executed against host `qwen2.5:3b` (`POST http://host.docker.internal:11434/api/chat "HTTP/1.1 200 OK"`, returning `via: ollama_llm` and `llm_contradiction`).
 
-### Two-Stage Async Scoring & DB Migration Verification in Docker
-Rebuilt with `docker compose up --build` preserving the existing `srce_viva_sqlite_db` volume (`2` pre-existing sessions preserved):
+### Two-Stage Async Scoring, `YOLOv8s` Container Verification & DB Migration in Docker
+Rebuilt with `docker compose up --build` preserving the existing `srce_viva_sqlite_db` volume (`2` pre-existing sessions preserved; `srce-api:latest` image size **`4.89 GB`** disk usage / **`1.36 GB`** content size):
 - **Automatic SQLite schema migration (`init_db`):** Added `sessions.report_json` and `answers.max_marks`, `answers.refinement_status`, `answers.llm_refined` onto the existing database cleanly with zero data loss.
-- **Health & UI endpoints (`GET`):** `/health`, `/docs`, `/dashboard`, and `/dashboard/session-demo` all returned HTTP `200`.
-- **Answer #1 (`DBMS-01`, exact):** `POST /answer` returned in **`217.38 ms`** (`5.0/5.0`, `refinement_status=finalized`).
-- **Answer #2 (`DBMS-02`, 3 borderline concepts `c1, c3, c4`):** `POST /answer` returned in **`134.82 ms`** with immediate similarity score `3.0/5.0`, `refinement_status=pending`, and `pending_llm=['c1', 'c3', 'c4']`.
-- **Early vs. Finalized Report (`GET /session/{id}/report`):**
-  - **Poll #1 (immediate):** `refinement_status="pending"`, `subject_score_total=8.0`.
-  - **Poll #6 (finalized in `1,430.74 ms` from `POST /answer`):** Batch judged 3 concepts against host `qwen2.5:3b`, updated `DBMS-02` marks (`3.0 -> 4.0`, `llm_refined=True`, `via="llm_refined"`), `subject_score_total=9.0`, `refinement_status="finalized"`, `llm_refined_answers=["DBMS-02"]`.
-- **Frames & Risk:** Clean frame (`193.59 ms`, `flags=[]`), 1st phone frame (`34.51 ms`, `flags=[]` per `consecutive_detections=2`), 2nd phone frame (`28.45 ms`, `cell_phone` `0.6017` + `no_face` `1.0`, `overall_risk="medium"`).
-- **Container RAM (`docker stats --no-stream`):** `873.7 MiB / 7.574 GiB` (`11.26%`).
+- **Health & UI endpoints (`GET`):** `/health`, `/docs`, `/dashboard`, `/dashboard/session-demo`, and `/monitor/config` all returned HTTP `200` (with active `data/models/yolov8s.pt`, `imgsz=640`, `yaw=15.0`).
+- **Answer #1 (`DBMS-01`, exact):** `POST /answer` returned in **`226.21 ms`** (`5.0/5.0`, `refinement_status=finalized`).
+- **Answer #2 (`DBMS-02`, 3 borderline concepts):** `POST /answer` returned in **`143.16 ms`** with immediate similarity score `3.0/5.0`, `refinement_status=pending` (`pending_llm`), then finalized via host `qwen2.5:3b` in **`1,692.53 ms`** (`total=9.0`, `llm_refined_answers=["DBMS-02"]`).
+- **Frames (`YOLOv8s`, `imgsz=640` + SCRFD):** `293.26 ms` (clean), `179.21 ms` (1st phone), `150.48 ms` (2nd phone → `cell_phone` `0.8563`, grouped under `unauthorized_object`, `overall_risk="medium"`).
+- **Container RAM (`docker stats --no-stream`):** `886.1 MiB / 7.574 GiB` (`11.42%`) after startup → **`953.1 MiB / 7.574 GiB` (`12.29%`)** after the full session.
 
 ## 8. Real-Photo Identity Verification Margins (`InsightFace buffalo_s`, Threshold `0.60`)
 Executed via `tests/test_identity.py::test_real_identity_photos_and_threshold_margin` using local privacy-excluded images (`me_1.jpg`, `me_2.jpg`, `other.jpg`, excluded via `.gitignore`):

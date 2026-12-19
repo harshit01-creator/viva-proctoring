@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import math
 from pathlib import Path
 
@@ -104,6 +105,15 @@ def _build_filtered_session_summaries(
             for a in answers
         )
         llm_refined_count = sum(1 for a in answers if bool(getattr(a, "llm_refined", False)))
+        copied_flags = 0
+        for a in answers:
+            raw_ci = getattr(a, "copied_indicator_json", None)
+            if raw_ci:
+                try:
+                    if json.loads(raw_ci).get("level") in ("medium", "high"):
+                        copied_flags += 1
+                except json.JSONDecodeError:
+                    pass
 
         summaries.append(
             SessionSummaryOut(
@@ -126,6 +136,7 @@ def _build_filtered_session_summaries(
                 overall_risk=overall_risk,
                 refinement_status="pending" if any_pending else "finalized",
                 llm_refined_count=llm_refined_count,
+                copied_indicator_flags=copied_flags,
             )
         )
 

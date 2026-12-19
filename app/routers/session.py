@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
+from app.copied_indicator import evaluate_copied_indicator, has_cached_model_answer
 from app.database import get_db
 from app.flow import advance_flow, init_session_flow
 from app.identity import decode_image, load_identity_config, verify_identity
@@ -44,7 +45,7 @@ from app.schemas import (
     SessionStartResponse,
 )
 from app.scorer import communication_score, get_question_by_id, score_answer_initial
-from app.stt import SUPPORTED_AUDIO_FORMATS, transcribe
+from app.stt import SUPPORTED_AUDIO_FORMATS, transcribe_with_timing
 
 router = APIRouter(prefix="/session", tags=["session"])
 logger = logging.getLogger(__name__)
@@ -576,6 +577,7 @@ async def submit_session_answer(
     session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
 
+    speech_timing: dict[str, Any] | None = None
     content_type = request.headers.get("content-type", "").lower()
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -600,13 +602,14 @@ async def submit_session_answer(
                 default_suffix=".wav",
             )
             try:
-                stt_res = transcribe(audio_path)
+                stt_res = transcribe_with_timing(audio_path)
             except ValueError as exc:
                 raise HTTPException(
-                    status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                    status_code=status.HTTP_415_UNPROCESSABLE_TYPE if hasattr(status, "HTTP_415_UNPROCESSABLE_TYPE") else status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                     detail=str(exc),
                 ) from exc
             transcript = stt_res["text"]
+            speech_timing = stt_res.get("speech_timing")
             raw_dur = form.get("duration_seconds")
             duration_seconds = (
                 float(stt_res["duration_seconds"])
@@ -637,7 +640,15 @@ async def submit_session_answer(
 
     subject_result, pending_items = score_answer_initial(transcript, question)
     comm_result = communication_score(transcript, duration_seconds)
+    copied_indicator = evaluate_copied_indicator(
+        transcript,
+        question,
+        comm_result=comm_result,
+        speech_timing=speech_timing,
+        allow_live_ollama=False,
+    )
     has_pending = len(pending_items) > 0
+    needs_bg_model_cache = bool(transcript.strip()) and not has_cached_model_answer(question_id)
     refinement_status = "pending" if has_pending else "finalized"
 
     answer_row = Answer(
@@ -648,6 +659,7 @@ async def submit_session_answer(
         max_marks=subject_result["max_marks"],
         comm_score=comm_result["score_out_of_10"],
         concepts_json=json.dumps(subject_result["concepts"]),
+        copied_indicator_json=json.dumps(copied_indicator),
         refinement_status=refinement_status,
         llm_refined=False,
     )
@@ -665,7 +677,7 @@ async def submit_session_answer(
     db.commit()
     db.refresh(answer_row)
 
-    if has_pending:
+    if has_pending or needs_bg_model_cache:
         enqueue_answer_refinement(
             db.get_bind(),
             answer_row.id,
@@ -673,6 +685,9 @@ async def submit_session_answer(
             question,
             subject_result["concepts"],
             pending_items,
+            transcript=transcript,
+            comm_result=comm_result,
+            speech_timing=speech_timing,
         )
 
     return AnswerSubmitResponse(

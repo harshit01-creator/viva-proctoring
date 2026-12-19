@@ -52,6 +52,8 @@ def init_db() -> None:
         ans_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(answers)").fetchall()]
         if ans_cols and "concepts_json" not in ans_cols:
             conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN concepts_json TEXT")
+        if ans_cols and "copied_indicator_json" not in ans_cols:
+            conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN copied_indicator_json TEXT")
         if ans_cols and "max_marks" not in ans_cols:
             conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN max_marks FLOAT")
         if ans_cols and "refinement_status" not in ans_cols:

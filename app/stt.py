@@ -110,3 +110,65 @@ def transcribe(audio_path: str | Path, model_size: str | None = None) -> dict[st
         "duration_seconds": duration_seconds,
         "words_per_minute": wpm,
     }
+
+
+def transcribe_with_timing(audio_path: str | Path, model_size: str | None = None) -> dict[str, Any]:
+    """Transcribe audio and include leading-pause and segment-pace timing metadata."""
+    path = Path(audio_path)
+    _validate_audio_path(path)
+
+    empty_timing = {"leading_pause_seconds": 0.0, "segment_count": 0, "wpm_cv": None}
+    if path.stat().st_size == 0:
+        return {"text": "", "duration_seconds": 0.0, "words_per_minute": 0.0, "speech_timing": empty_timing}
+
+    from faster_whisper.audio import decode_audio
+
+    try:
+        waveform = decode_audio(str(path), sampling_rate=SAMPLE_RATE_HZ)
+    except Exception:
+        return {"text": "", "duration_seconds": 0.0, "words_per_minute": 0.0, "speech_timing": empty_timing}
+
+    if waveform is None or len(waveform) == 0:
+        return {"text": "", "duration_seconds": 0.0, "words_per_minute": 0.0, "speech_timing": empty_timing}
+
+    duration_seconds = round(float(len(waveform)) / SAMPLE_RATE_HZ, 2)
+    peak = float(np.max(np.abs(waveform)))
+    if peak < SILENCE_PEAK_THRESHOLD:
+        return {
+            "text": "",
+            "duration_seconds": duration_seconds,
+            "words_per_minute": 0.0,
+            "speech_timing": empty_timing,
+        }
+
+    model = _get_whisper_model(model_size=model_size)
+    segments_iter, _ = model.transcribe(waveform, language="en", vad_filter=True)
+    seg_list = [seg for seg in segments_iter if seg.text and seg.text.strip()]
+    text = " ".join(seg.text.strip() for seg in seg_list).strip()
+    word_count = len(re.findall(r"[A-Za-z0-9']+", text))
+    wpm = round((word_count / duration_seconds) * 60.0, 2) if (word_count > 0 and duration_seconds > 0.0) else 0.0
+
+    leading_pause = round(float(seg_list[0].start), 2) if seg_list else 0.0
+    seg_wpms: list[float] = []
+    for seg in seg_list:
+        seg_words = len(re.findall(r"[A-Za-z0-9']+", seg.text))
+        seg_dur = max(float(seg.end) - float(seg.start), 0.25)
+        if seg_words >= 3:
+            seg_wpms.append((seg_words / seg_dur) * 60.0)
+
+    wpm_cv: float | None = None
+    if len(seg_wpms) >= 2:
+        mean_seg_wpm = float(np.mean(seg_wpms))
+        if mean_seg_wpm > 0.0:
+            wpm_cv = round(float(np.std(seg_wpms) / mean_seg_wpm), 4)
+
+    return {
+        "text": text,
+        "duration_seconds": duration_seconds,
+        "words_per_minute": wpm,
+        "speech_timing": {
+            "leading_pause_seconds": leading_pause,
+            "segment_count": len(seg_list),
+            "wpm_cv": wpm_cv,
+        },
+    }

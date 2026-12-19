@@ -156,6 +156,15 @@ class StudentReportOut(BaseModel):
     enrollment_photo_path: str | None = None
 
 
+class CopiedIndicatorOut(BaseModel):
+    """Instructor-only heuristic indicator for possible copied or AI-read answers."""
+
+    level: str
+    evidence: list[str] = Field(default_factory=list)
+    disclaimer: str
+    signals: dict[str, Any] = Field(default_factory=dict)
+
+
 class QuestionReportOut(BaseModel):
     """Per-question evaluation entry in consolidated session reports."""
 
@@ -168,6 +177,7 @@ class QuestionReportOut(BaseModel):
     comm_score: float
     refinement_status: str = "finalized"
     llm_refined: bool = False
+    copied_indicator: CopiedIndicatorOut | None = None
 
 
 class SessionReportResponse(BaseModel):
@@ -216,6 +226,7 @@ class SessionSummaryOut(BaseModel):
     overall_risk: str
     refinement_status: str = "finalized"
     llm_refined_count: int = 0
+    copied_indicator_flags: int = 0
 
 
 class SessionPageResponse(BaseModel):

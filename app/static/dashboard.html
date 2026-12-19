@@ -284,6 +284,12 @@
           const qBadge = q.refinement_status === "pending"
             ? ' <span class="badge refining">refining...</span>'
             : (q.llm_refined ? ' <span class="badge refined">LLM-refined</span>' : "");
+          const ci = q.copied_indicator;
+          const ciHtml = ci
+            ? `<strong>${esc(String(ci.level || "low").toUpperCase())}</strong>` +
+              `<div class="muted">${esc((ci.evidence || []).join("; ") || "No strong signals")}</div>` +
+              `<div class="muted" style="font-size:0.72rem;">${esc(ci.disclaimer || "Indicator only, not proof. Students who memorised a source may match.")}</div>`
+            : "-";
           return `
           <tr>
             <td>${esc(q.question)}</td>
@@ -292,8 +298,9 @@
             <td>${esc((q.concepts_covered || []).join(", ") || "-")}</td>
             <td>${esc((q.concepts_missed || []).join(", ") || "-")}</td>
             <td>${Number(q.comm_score).toFixed(2)}/10</td>
+            <td>${ciHtml}</td>
           </tr>`;
-        }).join("") || '<tr><td colspan="6" class="muted">No answers recorded yet.</td></tr>';
+        }).join("") || '<tr><td colspan="7" class="muted">No answers recorded yet.</td></tr>';
 
         const incCards = (r.incidents || []).map(inc => {
           const thumb = inc.frame_path
@@ -340,7 +347,7 @@
           <h3>Per-Question Evaluation</h3>
           <table>
             <thead>
-              <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered</th><th>Missed</th><th>Comm</th></tr>
+              <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered</th><th>Missed</th><th>Comm</th><th>Possible Copied / AI-Read (Indicator Only)</th></tr>
             </thead>
             <tbody>${qRows}</tbody>
           </table>

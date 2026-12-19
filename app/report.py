@@ -189,6 +189,15 @@ def build_session_report(
         covered, missed = _extract_concept_lists(ans, question)
         ans_ref_status = getattr(ans, "refinement_status", "finalized") or "finalized"
         ans_llm_refined = bool(getattr(ans, "llm_refined", False))
+        copied_ind = None
+        raw_copied_json = getattr(ans, "copied_indicator_json", None)
+        if raw_copied_json:
+            try:
+                loaded_ind = json.loads(raw_copied_json)
+                if isinstance(loaded_ind, dict):
+                    copied_ind = loaded_ind
+            except json.JSONDecodeError:
+                copied_ind = None
         per_question.append(
             {
                 "question_id": ans.question_id,
@@ -200,6 +209,7 @@ def build_session_report(
                 "comm_score": float(ans.comm_score or 0.0),
                 "refinement_status": ans_ref_status,
                 "llm_refined": ans_llm_refined,
+                "copied_indicator": copied_ind,
             }
         )
 
@@ -292,6 +302,16 @@ def render_report_html(report: dict[str, Any]) -> str:
             scoring_label = "LLM-refined"
         else:
             scoring_label = "similarity"
+        ci = item.get("copied_indicator")
+        if isinstance(ci, dict):
+            ev_txt = "; ".join(str(e) for e in (ci.get("evidence") or [])) or "No strong signals"
+            ci_cell = (
+                f"<strong>{html.escape(str(ci.get('level', 'low')).upper())}</strong>"
+                f"<div style='font-size:0.78rem;color:#4b5563;'>{html.escape(ev_txt)}</div>"
+                f"<div style='font-size:0.72rem;color:#6b7280;'>{html.escape(str(ci.get('disclaimer', '')))}</div>"
+            )
+        else:
+            ci_cell = "-"
         question_rows.append(
             "<tr>"
             f"<td>{html.escape(str(item['question']))}</td>"
@@ -301,9 +321,10 @@ def render_report_html(report: dict[str, Any]) -> str:
             f"<td>{html.escape(', '.join(item['concepts_missed']) or '-')}</td>"
             f"<td>{item['comm_score']:.2f}</td>"
             f"<td>{html.escape(scoring_label)}</td>"
+            f"<td>{ci_cell}</td>"
             "</tr>"
         )
-    q_table_body = "".join(question_rows) or "<tr><td colspan='7'>No answers recorded.</td></tr>"
+    q_table_body = "".join(question_rows) or "<tr><td colspan='8'>No answers recorded.</td></tr>"
 
     incident_rows = []
     for inc in report["incidents"]:
@@ -359,7 +380,7 @@ def render_report_html(report: dict[str, Any]) -> str:
   <h2>Per-Question Evaluation</h2>
   <table>
     <thead>
-      <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered Concepts</th><th>Missed Concepts</th><th>Comm Score</th><th>Scoring</th></tr>
+      <tr><th>Question</th><th>Transcript</th><th>Marks</th><th>Covered Concepts</th><th>Missed Concepts</th><th>Comm Score</th><th>Scoring</th><th>Possible Copied / AI-Read (Indicator Only)</th></tr>
     </thead>
     <tbody>{q_table_body}</tbody>
   </table>

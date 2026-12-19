@@ -90,3 +90,36 @@ def test_transcribe_supports_mp3_and_webm(tmp_path: Path) -> None:
     webm_res = transcribe(webm_path)
     assert "normalization" in mp3_res["text"].lower()
     assert "normalization" in webm_res["text"].lower()
+
+
+def test_stt_small_model_option_and_word_accuracy() -> None:
+    """SttConfig supports 'small' int8 and benchmark computes exact word accuracy."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from app.stt import SttConfig, _whisper_cache, transcribe
+    from scripts.benchmark_stt import compute_word_accuracy
+
+    acc_exact, wer_exact = compute_word_accuracy(
+        "Normalization reduces redundancy.",
+        "normalization reduces redundancy",
+    )
+    assert acc_exact == 100.0 and wer_exact == 0.0
+
+    acc_part, wer_part = compute_word_accuracy("one two three four", "one two five four")
+    assert acc_part == 75.0 and wer_part == 25.0
+
+    cfg = SttConfig(model_size="small")
+    assert cfg.model_size == "small" and cfg.compute_type == "int8"
+
+    fake_model = SimpleNamespace(
+        transcribe=lambda wav, language="en", vad_filter=True: (
+            [SimpleNamespace(text="Normalization reduces redundancy.")],
+            None,
+        )
+    )
+    _whisper_cache.pop(("small", "cpu", "int8"), None)
+    with patch("faster_whisper.WhisperModel", return_value=fake_model) as mock_cls:
+        res = transcribe(SAMPLE_WAV, model_size="small")
+        mock_cls.assert_called_once_with("small", device="cpu", compute_type="int8")
+    _whisper_cache.pop(("small", "cpu", "int8"), None)
+    assert "normalization" in res["text"].lower()

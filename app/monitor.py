@@ -38,14 +38,20 @@ class MonitorConfig(BaseModel):
     yolo_model_path: str = Field(default="data/models/yolov8n.pt")
     yolo_imgsz: int = Field(default=480, ge=160)
     yolo_conf: float = Field(default=0.45, ge=0.05, le=1.0)
+    yolo_class_conf: dict[str, float] = Field(
+        default_factory=lambda: {"cell phone": 0.45, "laptop": 0.45, "book": 0.45}
+    )
+    yolo_debug_min_conf: float = Field(default=0.15, ge=0.05, le=0.95)
     target_objects: list[str] = Field(
         default_factory=lambda: ["cell phone", "laptop", "book"]
     )
     consecutive_object_detections: int = Field(default=2, ge=1)
+    frame_interval_ms: int = Field(default=500, ge=100, le=5000)
     face_landmarker_path: str = Field(default="data/models/face_landmarker.task")
     no_face_seconds: float = Field(default=3.0, gt=0.0)
     gaze_away_seconds: float = Field(default=3.0, gt=0.0)
     gaze_yaw_threshold_degrees: float = Field(default=25.0, gt=0.0, le=90.0)
+    multiple_faces_confirm_frames: int = Field(default=1, ge=1)
     incidents_dir: str = Field(default="data/incidents")
 
 
@@ -54,8 +60,10 @@ class SessionMonitorState:
     """Per-session temporal tracking for consecutive object and gaze/absence timers."""
 
     consecutive_counts: dict[str, int] = field(default_factory=dict)
+    multiple_faces_count: int = 0
     no_face_since: float | None = None
     gaze_away_since: float | None = None
+    last_face_seen_at: float | None = None
 
 
 _model_lock = threading.Lock()
@@ -72,6 +80,16 @@ def load_monitor_config(config_path: Path = DEFAULT_MONITOR_CONFIG_PATH) -> Moni
         return MonitorConfig()
     raw = json.loads(config_path.read_text(encoding="utf-8"))
     return MonitorConfig.model_validate(raw)
+
+
+def save_monitor_config(
+    config: MonitorConfig,
+    config_path: Path = DEFAULT_MONITOR_CONFIG_PATH,
+) -> MonitorConfig:
+    """Persist validated monitor configuration to JSON."""
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps(config.model_dump(), indent=2) + "\n", encoding="utf-8")
+    return config
 
 
 def reset_session_state(session_id: str | None = None) -> None:
@@ -114,26 +132,39 @@ def _get_face_landmarker(task_path: str) -> vision.FaceLandmarker:
             opts = vision.FaceLandmarkerOptions(
                 base_options=mp_tasks.BaseOptions(model_asset_path=str(path)),
                 num_faces=4,
+                min_face_detection_confidence=0.30,
+                min_face_presence_confidence=0.30,
                 output_facial_transformation_matrixes=True,
             )
             _landmarker_cache[task_path] = vision.FaceLandmarker.create_from_options(opts)
         return _landmarker_cache[task_path]
 
 
+def _class_threshold(config: MonitorConfig, label: str) -> float:
+    """Return the configured YOLO confidence threshold for a target class."""
+    lower_map = {k.lower(): float(v) for k, v in config.yolo_class_conf.items()}
+    return lower_map.get(label.lower(), float(config.yolo_conf))
+
+
 def _detect_objects(
     frame_bgr: np.ndarray,
     config: MonitorConfig,
+    include_below_threshold: bool = True,
 ) -> list[dict[str, Any]]:
-    """Run YOLOv8n on a BGR frame and return matching target object detections."""
+    """Run YOLO on a BGR frame and return target detections (tagging above/below threshold)."""
     model = _get_yolo_model(config.yolo_model_path)
+    target_set = {label.lower() for label in config.target_objects}
+    active_thresholds = [_class_threshold(config, lbl) for lbl in target_set] or [config.yolo_conf]
+    min_active = min(active_thresholds)
+    predict_conf = min(min_active, config.yolo_debug_min_conf) if include_below_threshold else min_active
+
     results = model.predict(
         frame_bgr,
         imgsz=config.yolo_imgsz,
-        conf=config.yolo_conf,
+        conf=predict_conf,
         device="cpu",
         verbose=False,
     )
-    target_set = {label.lower() for label in config.target_objects}
     detections: list[dict[str, Any]] = []
     if not results:
         return detections
@@ -143,12 +174,16 @@ def _detect_objects(
         label = str(model.names[cls_idx]).lower()
         if label not in target_set:
             continue
+        conf = round(float(box.conf[0]), 4)
+        threshold = _class_threshold(config, label)
         x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
         detections.append(
             {
                 "label": label,
-                "confidence": round(float(box.conf[0]), 4),
+                "confidence": conf,
                 "bbox": [x1, y1, x2, y2],
+                "threshold": threshold,
+                "above_threshold": conf >= threshold,
             }
         )
     return detections
@@ -171,11 +206,46 @@ def _estimate_yaw_degrees(mp_result: Any, face_idx: int = 0) -> float:
     return float(((nose_x - midpoint) / eye_span) * 90.0)
 
 
+def _estimate_scrfd_yaw_degrees(kps: np.ndarray) -> float:
+    """Estimate yaw in [-90, 90] degrees from 5 SCRFD facial keypoints (eyes + nose)."""
+    lx, rx, nx = float(kps[0][0]), float(kps[1][0]), float(kps[2][0])
+    eye_span = max(abs(rx - lx), 1e-4)
+    midpoint = 0.5 * (lx + rx)
+    raw = ((nx - midpoint) / eye_span) * 90.0
+    return max(-90.0, min(90.0, float(raw)))
+
+
+def _detect_faces_via_scrfd(frame_bgr: np.ndarray) -> dict[str, Any] | None:
+    """Run lightweight InsightFace SCRFD face detector (~3-5 ms) as secondary/profile backup."""
+    try:
+        from app.identity import _get_face_analyzer
+
+        analyzer = _get_face_analyzer("buffalo_s", (320, 320))
+        bboxes, kpss = analyzer.det_model.detect(frame_bgr, max_num=0, metric="default")
+    except Exception:
+        return None
+
+    if bboxes is None or len(bboxes) == 0:
+        return {"face_count": 0, "face_boxes": [], "yaw_degrees": None}
+
+    face_boxes = [[int(b[0]), int(b[1]), int(b[2]), int(b[3])] for b in bboxes]
+    yaw_degrees = (
+        _estimate_scrfd_yaw_degrees(kpss[0])
+        if len(face_boxes) == 1 and kpss is not None and len(kpss) > 0
+        else None
+    )
+    return {
+        "face_count": len(face_boxes),
+        "face_boxes": face_boxes,
+        "yaw_degrees": round(yaw_degrees, 2) if yaw_degrees is not None else None,
+    }
+
+
 def _detect_faces_and_yaw(
     frame_bgr: np.ndarray,
     config: MonitorConfig,
 ) -> dict[str, Any]:
-    """Run MediaPipe FaceLandmarker to count faces, extract boxes, and measure head yaw."""
+    """Run MediaPipe FaceLandmarker with SCRFD multi-face & profile-yaw fallback."""
     landmarker = _get_face_landmarker(config.face_landmarker_path)
     rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -192,6 +262,18 @@ def _detect_faces_and_yaw(
 
     face_count = len(result.face_landmarks)
     yaw_degrees = _estimate_yaw_degrees(result, 0) if face_count == 1 else None
+
+    # Augment with SCRFD (~3.5 ms) when MediaPipe misses a secondary face or loses a turned profile.
+    if face_count <= 1:
+        scrfd = _detect_faces_via_scrfd(frame_bgr)
+        if scrfd is not None:
+            if scrfd["face_count"] > face_count:
+                face_count = scrfd["face_count"]
+                face_boxes = scrfd["face_boxes"]
+                yaw_degrees = scrfd["yaw_degrees"]
+            elif face_count == 1 and yaw_degrees is None:
+                yaw_degrees = scrfd["yaw_degrees"]
+
     return {
         "face_count": face_count,
         "face_boxes": face_boxes,
@@ -204,9 +286,11 @@ def _evaluate_object_flags(
     detections: list[dict[str, Any]],
     config: MonitorConfig,
 ) -> list[dict[str, Any]]:
-    """Update consecutive-detection counters and emit flags when threshold is reached."""
+    """Update consecutive-detection counters for above-threshold detections and emit flags."""
     best_conf: dict[str, float] = {}
     for det in detections:
+        if not det.get("above_threshold", True):
+            continue
         label = det["label"]
         if det["confidence"] > best_conf.get(label, 0.0):
             best_conf[label] = det["confidence"]
@@ -229,8 +313,8 @@ def _evaluate_face_flags(
     face_info: dict[str, Any],
     now_s: float,
     config: MonitorConfig,
-) -> list[dict[str, Any]]:
-    """Evaluate multiple_faces, no_face (>3s), and gaze_away (>3s) temporal rules."""
+) -> tuple[list[dict[str, Any]], float]:
+    """Evaluate multiple_faces, no_face, and gaze_away temporal rules + seconds_since_last_face."""
     face_count = face_info["face_count"]
     yaw = face_info["yaw_degrees"]
     flags: list[dict[str, Any]] = []
@@ -238,8 +322,13 @@ def _evaluate_face_flags(
     if face_count > 1:
         state.no_face_since = None
         state.gaze_away_since = None
-        flags.append({"type": "multiple_faces", "confidence": 1.0})
-        return flags
+        state.last_face_seen_at = now_s
+        state.multiple_faces_count += 1
+        if state.multiple_faces_count >= config.multiple_faces_confirm_frames:
+            flags.append({"type": "multiple_faces", "confidence": 1.0})
+        return flags, 0.0
+
+    state.multiple_faces_count = 0
 
     if face_count == 0:
         state.gaze_away_since = None
@@ -247,9 +336,11 @@ def _evaluate_face_flags(
             state.no_face_since = now_s
         elif (now_s - state.no_face_since) > config.no_face_seconds:
             flags.append({"type": "no_face", "confidence": 1.0})
-        return flags
+        anchor = state.last_face_seen_at if state.last_face_seen_at is not None else state.no_face_since
+        return flags, round(max(0.0, now_s - anchor), 2)
 
     # Single face present: reset absence timer and check yaw threshold.
+    state.last_face_seen_at = now_s
     state.no_face_since = None
     if yaw is not None and abs(yaw) > config.gaze_yaw_threshold_degrees:
         if state.gaze_away_since is None:
@@ -259,7 +350,7 @@ def _evaluate_face_flags(
             flags.append({"type": "gaze_away", "confidence": conf})
     else:
         state.gaze_away_since = None
-    return flags
+    return flags, 0.0
 
 
 def inspect_frame(
@@ -277,20 +368,25 @@ def inspect_frame(
     t0 = time.perf_counter()
     now_s = timestamp_s if timestamp_s is not None else time.monotonic()
 
-    object_detections = _detect_objects(frame_bgr, cfg)
+    object_detections = _detect_objects(frame_bgr, cfg, include_below_threshold=True)
     face_info = _detect_faces_and_yaw(frame_bgr, cfg)
 
     state = _get_session_state(session_id)
     with _state_lock:
         raw_flags = _evaluate_object_flags(state, object_detections, cfg)
-        raw_flags.extend(_evaluate_face_flags(state, face_info, now_s, cfg))
+        face_flags, seconds_since_last_face = _evaluate_face_flags(state, face_info, now_s, cfg)
+        raw_flags.extend(face_flags)
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    h, w = frame_bgr.shape[:2]
     return {
         "frame_bgr": frame_bgr,
+        "frame_width": int(w),
+        "frame_height": int(h),
         "flags": raw_flags,
         "object_detections": object_detections,
         "face_info": face_info,
+        "seconds_since_last_face": seconds_since_last_face,
         "latency_ms": latency_ms,
     }
 

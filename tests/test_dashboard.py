@@ -87,3 +87,8 @@ def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) 
     assert "500" in demo_html
     assert "2000" in demo_html
     assert "refining..." in demo_html
+    assert "debug-toggle" in demo_html
+    assert "debug-overlay" in demo_html
+    assert "/monitor/config" in demo_html
+    assert "/stt/config" in demo_html
+    assert "cfg-conf-phone" in demo_html

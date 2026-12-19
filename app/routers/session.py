@@ -1,12 +1,13 @@
 """Session endpoints for starting sessions, logging incidents, scoring answers, and reports."""
 
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -32,6 +33,7 @@ from app.scorer import communication_score, get_question_by_id, score_answer_ini
 from app.stt import SUPPORTED_AUDIO_FORMATS, transcribe
 
 router = APIRouter(prefix="/session", tags=["session"])
+logger = logging.getLogger(__name__)
 
 STUB_FIRST_QUESTION = "Explain the difference between a process and a thread."
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -340,21 +342,59 @@ def log_session_event(
 async def process_session_frame(
     session_id: str,
     frame: UploadFile = File(...),
+    jpeg_quality: float | None = Form(default=None),
     db: OrmSession = Depends(get_db),
 ) -> FrameProcessResponse:
-    """Inspect an uploaded webcam frame for malpractice and log any triggered incidents."""
+    """Inspect an uploaded webcam frame for malpractice, log frame quality, and return debug telemetry."""
     session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
 
     frame_bytes = await _read_bounded_upload(frame)
     frame_bgr = _validate_image_upload(frame, frame_bytes)
+    h, w = frame_bgr.shape[:2]
+
+    logger.info(
+        "Frame received session=%s size=%dx%d bytes=%d jpeg_quality=%s",
+        session_id,
+        w,
+        h,
+        len(frame_bytes),
+        f"{jpeg_quality:.2f}" if jpeg_quality is not None else "unspecified",
+    )
+    if w < 640 or h < 480:
+        logger.warning("Low-resolution frame (%dx%d < 640x480) received for session=%s", w, h, session_id)
+    if jpeg_quality is not None and jpeg_quality < 0.85:
+        logger.warning("Low JPEG quality (%.2f < 0.85) received for session=%s", jpeg_quality, session_id)
 
     cfg = load_monitor_config()
     flags, inspection = process_frame_with_details(session_id, frame_bgr, db=db, config=cfg)
+    face_info = inspection["face_info"]
+    debug_payload = {
+        "frame_width": inspection["frame_width"],
+        "frame_height": inspection["frame_height"],
+        "frame_bytes": len(frame_bytes),
+        "jpeg_quality": round(float(jpeg_quality), 3) if jpeg_quality is not None else None,
+        "face_count": face_info["face_count"],
+        "face_boxes": face_info["face_boxes"],
+        "yaw_degrees": face_info["yaw_degrees"],
+        "seconds_since_last_face": inspection["seconds_since_last_face"],
+        "yolo_detections": inspection["object_detections"],
+        "thresholds": {
+            "yolo_imgsz": cfg.yolo_imgsz,
+            "yolo_class_conf": cfg.yolo_class_conf,
+            "consecutive_object_detections": cfg.consecutive_object_detections,
+            "frame_interval_ms": cfg.frame_interval_ms,
+            "no_face_seconds": cfg.no_face_seconds,
+            "gaze_yaw_threshold_degrees": cfg.gaze_yaw_threshold_degrees,
+            "gaze_away_seconds": cfg.gaze_away_seconds,
+            "multiple_faces_confirm_frames": cfg.multiple_faces_confirm_frames,
+        },
+    }
     return FrameProcessResponse(
         session_id=session_id,
         flags=flags,
         latency_ms=inspection["latency_ms"],
+        debug=debug_payload,
     )
 
 

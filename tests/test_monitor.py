@@ -205,3 +205,128 @@ def test_post_session_frame_endpoint_logs_incident(
     assert len(report["incidents"]) == 1
     assert report["incidents"][0]["type"] == "multiple_faces"
     assert report["incidents"][0]["latency_ms"] == body["latency_ms"]
+
+
+def test_debug_telemetry_per_class_and_multi_confirm(
+    monitor_client: tuple[TestClient, MonitorConfig],
+) -> None:
+    """POST /frame returns debug telemetry, tags below-threshold boxes grey, and honors confirm frames."""
+    client, base_cfg = monitor_client
+    cfg = base_cfg.model_copy(
+        update={
+            "yolo_class_conf": {"cell phone": 0.99, "laptop": 0.45, "book": 0.45},
+            "yolo_debug_min_conf": 0.15,
+            "multiple_faces_confirm_frames": 2,
+        }
+    )
+    session_id = client.post(
+        "/session/start",
+        json={"student_id": "stu-dbg-1", "question_set_id": "dbms"},
+    ).json()["session_id"]
+
+    phone_bytes = (ASSETS_DIR / "phone.jpg").read_bytes()
+    two_faces_bytes = (ASSETS_DIR / "two_faces.jpg").read_bytes()
+
+    with patch("app.routers.session.load_monitor_config", return_value=cfg):
+        p_resp = client.post(
+            f"/session/{session_id}/frame",
+            data={"jpeg_quality": "0.88"},
+            files={"frame": ("phone.jpg", phone_bytes, "image/jpeg")},
+        )
+        assert p_resp.status_code == 200
+        p_body = p_resp.json()
+        assert p_body["flags"] == []
+        dbg = p_body["debug"]
+        assert dbg is not None
+        assert dbg["jpeg_quality"] == 0.88
+        assert dbg["frame_width"] > 0 and dbg["frame_height"] > 0
+        # Phone confidence is < 0.99 so it appears as below-threshold debug box (above_threshold=False).
+        phone_boxes = [d for d in dbg["yolo_detections"] if d["label"] == "cell phone"]
+        assert len(phone_boxes) >= 1
+        assert all(d["above_threshold"] is False for d in phone_boxes)
+
+        # multiple_faces_confirm_frames=2: 1st frame does not flag, 2nd frame flags.
+        mf1 = client.post(
+            f"/session/{session_id}/frame",
+            files={"frame": ("mf1.jpg", two_faces_bytes, "image/jpeg")},
+        ).json()
+        assert "multiple_faces" not in [f["type"] for f in mf1["flags"]]
+
+        mf2 = client.post(
+            f"/session/{session_id}/frame",
+            files={"frame": ("mf2.jpg", two_faces_bytes, "image/jpeg")},
+        ).json()
+        assert "multiple_faces" in [f["type"] for f in mf2["flags"]]
+
+
+def test_live_monitor_and_stt_config_endpoints(
+    monitor_client: tuple[TestClient, MonitorConfig],
+    tmp_path: Path,
+) -> None:
+    """GET/PUT /monitor/config and /stt/config validate and persist settings."""
+    client, _ = monitor_client
+    mon_file = tmp_path / "monitor_config.json"
+    stt_file = tmp_path / "stt_config.json"
+
+    from app.monitor import load_monitor_config as real_load_mon, save_monitor_config as real_save_mon
+    from app.stt import load_stt_config as real_load_stt, save_stt_config as real_save_stt
+
+    with (
+        patch("app.routers.config_routes.load_monitor_config", side_effect=lambda: real_load_mon(mon_file)),
+        patch("app.routers.config_routes.save_monitor_config", side_effect=lambda c: real_save_mon(c, mon_file)),
+        patch("app.routers.config_routes.load_stt_config", side_effect=lambda: real_load_stt(stt_file)),
+        patch("app.routers.config_routes.save_stt_config", side_effect=lambda c: real_save_stt(c, stt_file)),
+    ):
+        g_mon = client.get("/monitor/config")
+        assert g_mon.status_code == 200
+        payload = g_mon.json()
+        payload["yolo_imgsz"] = 640
+        payload["yolo_class_conf"]["cell phone"] = 0.30
+        payload["multiple_faces_confirm_frames"] = 2
+
+        p_mon = client.put("/monitor/config", json=payload)
+        assert p_mon.status_code == 200
+        assert p_mon.json()["yolo_imgsz"] == 640
+        assert p_mon.json()["yolo_class_conf"]["cell phone"] == 0.30
+        assert real_load_mon(mon_file).yolo_imgsz == 640
+
+        p_stt = client.put("/stt/config", json={"model_size": "small", "compute_type": "int8", "device": "cpu"})
+        assert p_stt.status_code == 200
+        assert p_stt.json()["model_size"] == "small"
+        assert real_load_stt(stt_file).model_size == "small"
+
+
+def test_calibrate_presets_and_evaluation_smoke(tmp_path: Path) -> None:
+    """scripts/calibrate.py builds A/B/C/D presets and evaluates scenarios cleanly."""
+    import json as json_lib
+    import shutil
+    from scripts.calibrate import build_presets, evaluate_presets
+
+    base = MonitorConfig(yolo_imgsz=480)
+    presets = dict((k, cfg) for k, _, cfg in build_presets(base))
+    assert presets["B"].yolo_imgsz == 640
+    assert presets["B"].yolo_class_conf["cell phone"] == 0.30
+    assert presets["C"].yolo_model_path.endswith("yolov8s.pt")
+    assert presets["D"].gaze_yaw_threshold_degrees == 20.0
+
+    # Minimal replay set using normal + phone + second_person assets (testing A vs B without yolov8s download).
+    cal_dir = tmp_path / "cal"
+    for scen, src, count in [
+        ("normal_1", "normal_face.jpg", 2),
+        ("phone", "phone.jpg", 2),
+        ("second_person", "two_faces.jpg", 2),
+    ]:
+        sdir = cal_dir / scen
+        sdir.mkdir(parents=True)
+        frames = []
+        for idx in range(count):
+            fname = f"frame_{idx:04d}.jpg"
+            shutil.copyfile(ASSETS_DIR / src, sdir / fname)
+            frames.append({"file": fname, "timestamp_s": idx * 0.5})
+        (sdir / "meta.json").write_text(json_lib.dumps({"frames": frames}), encoding="utf-8")
+
+    with patch("scripts.calibrate.build_presets", return_value=[("A", "test A", base), ("B", "test B", presets["B"])]):
+        res_list, rec = evaluate_presets(cal_dir, base)
+    assert len(res_list) == 2
+    assert all(r.false_alarms == 0 for r in res_list)
+    assert rec is not None

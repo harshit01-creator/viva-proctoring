@@ -1,0 +1,5 @@
+{
+  "model_size": "base",
+  "compute_type": "int8",
+  "device": "cpu"
+}

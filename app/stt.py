@@ -1,31 +1,63 @@
-"""Offline speech-to-text transcription using faster-whisper (base, int8, CPU)."""
+"""Offline speech-to-text transcription using faster-whisper (base or small, int8, CPU)."""
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
+from pydantic import BaseModel, Field
 
 SUPPORTED_AUDIO_FORMATS = frozenset({".webm", ".wav", ".mp3"})
+SUPPORTED_STT_MODELS = ("base", "small")
+DEFAULT_STT_CONFIG_PATH = Path("data/stt_config.json")
 SAMPLE_RATE_HZ = 16000
 SILENCE_PEAK_THRESHOLD = 1e-4
 
+
+class SttConfig(BaseModel):
+    """Configurable local faster-whisper model selection."""
+
+    model_size: Literal["base", "small"] = Field(default="base")
+    compute_type: str = Field(default="int8")
+    device: str = Field(default="cpu")
+
+
 _model_lock = threading.Lock()
-_whisper_model: Any = None
+_whisper_cache: dict[tuple[str, str, str], Any] = {}
 
 
-def _get_whisper_model() -> Any:
-    """Lazily load and cache faster-whisper base int8 model on CPU."""
-    global _whisper_model
+def load_stt_config(config_path: Path = DEFAULT_STT_CONFIG_PATH) -> SttConfig:
+    """Load STT configuration from JSON or fall back to base int8."""
+    if not config_path.exists():
+        return SttConfig()
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    return SttConfig.model_validate(raw)
+
+
+def save_stt_config(config: SttConfig, config_path: Path = DEFAULT_STT_CONFIG_PATH) -> SttConfig:
+    """Persist validated STT model selection to JSON."""
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps(config.model_dump(), indent=2) + "\n", encoding="utf-8")
+    return config
+
+
+def _get_whisper_model(model_size: str | None = None, config: SttConfig | None = None) -> Any:
+    """Lazily load and cache faster-whisper int8 model on CPU."""
+    cfg = config or load_stt_config()
+    selected = (model_size or cfg.model_size).strip().lower()
+    if selected not in SUPPORTED_STT_MODELS:
+        raise ValueError(f"Unsupported STT model '{selected}'. Choose one of: {SUPPORTED_STT_MODELS}")
+    key = (selected, cfg.device, cfg.compute_type)
     with _model_lock:
-        if _whisper_model is None:
+        if key not in _whisper_cache:
             from faster_whisper import WhisperModel
 
-            _whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
-        return _whisper_model
+            _whisper_cache[key] = WhisperModel(selected, device=cfg.device, compute_type=cfg.compute_type)
+        return _whisper_cache[key]
 
 
 def _validate_audio_path(path: Path) -> None:
@@ -38,7 +70,7 @@ def _validate_audio_path(path: Path) -> None:
         raise ValueError(f"Unsupported audio format '{suffix}'. Supported formats: {supported}")
 
 
-def transcribe(audio_path: str | Path) -> dict[str, Any]:
+def transcribe(audio_path: str | Path, model_size: str | None = None) -> dict[str, Any]:
     """Transcribe an audio file (.webm, .wav, .mp3) offline on CPU.
 
     Returns {"text": str, "duration_seconds": float, "words_per_minute": float}.
@@ -64,7 +96,7 @@ def transcribe(audio_path: str | Path) -> dict[str, Any]:
     if peak < SILENCE_PEAK_THRESHOLD:
         return {"text": "", "duration_seconds": duration_seconds, "words_per_minute": 0.0}
 
-    model = _get_whisper_model()
+    model = _get_whisper_model(model_size=model_size)
     segments, _ = model.transcribe(waveform, language="en", vad_filter=True)
     text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
     word_count = len(re.findall(r"[A-Za-z0-9']+", text))

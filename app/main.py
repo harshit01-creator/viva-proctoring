@@ -15,6 +15,7 @@ import ollama
 from app.database import init_db
 from app.identity import _get_face_analyzer, load_identity_config
 from app.monitor import _get_face_landmarker, _get_yolo_model, load_monitor_config
+from app.routers.config_routes import router as config_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.router_status import router as router_status_router
 from app.routers.session import router as session_router
@@ -93,6 +94,7 @@ def create_app() -> FastAPI:
     application.include_router(session_router)
     application.include_router(router_status_router)
     application.include_router(dashboard_router)
+    application.include_router(config_router)
 
     incidents_dir = Path("data/incidents")
     incidents_dir.mkdir(parents=True, exist_ok=True)

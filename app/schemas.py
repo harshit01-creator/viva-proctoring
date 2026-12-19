@@ -65,12 +65,38 @@ class MonitorFlagOut(BaseModel):
     latency_ms: float
 
 
+class YoloDebugDetectionOut(BaseModel):
+    """Single YOLO bounding box detection (above or below threshold) for debug overlay."""
+
+    label: str
+    confidence: float
+    bbox: list[int]
+    threshold: float
+    above_threshold: bool
+
+
+class FrameDebugOut(BaseModel):
+    """Per-frame live calibration telemetry returned by POST /session/{id}/frame."""
+
+    frame_width: int
+    frame_height: int
+    frame_bytes: int
+    jpeg_quality: float | None = None
+    face_count: int
+    face_boxes: list[list[int]]
+    yaw_degrees: float | None = None
+    seconds_since_last_face: float
+    yolo_detections: list[YoloDebugDetectionOut]
+    thresholds: dict[str, Any]
+
+
 class FrameProcessResponse(BaseModel):
     """Response payload returned by POST /session/{id}/frame."""
 
     session_id: str
     flags: list[MonitorFlagOut]
     latency_ms: float
+    debug: FrameDebugOut | None = None
 
 
 class StudentReportOut(BaseModel):

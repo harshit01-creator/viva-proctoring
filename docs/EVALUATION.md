@@ -4,7 +4,7 @@ All metrics below are taken directly from actual test and benchmark executions o
 
 ## 1. Automated Test Suite Summary
 - **Command:** `python -m pytest -v`
-- **Result:** **64 passed, 0 failed** across 12 test files (`test_api.py`, `test_async_flow.py`, `test_browser_integrity.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
+- **Result:** **68 passed, 0 failed** across 12 test files (`test_api.py`, `test_async_flow.py`, `test_browser_integrity.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
 - **Dependency consistency (`python -m pip check`):** `No broken requirements found.`
 
 ## 2. Concept-Based Scorer Results (`DBMS-01` & `DBMS-02`, 16 Cases)
@@ -78,7 +78,32 @@ Before the keyword-candidate fix, keyword-stuffed wrong answers scored `2.0–5.
 - **SCRFD `(640, 640), det_thresh=0.35` & Duplicate-Box Fix Details:**
   - Upgrading the secondary SCRFD pass (called only when MediaPipe finds `<= 1` face) from `(320, 320), det_thresh=0.50` to `(640, 640), det_thresh=0.35` increased `v1/second_person` multi-face consecutive detections from **`3` (`4/25` frames)** to **`22` (`23/25` frames)** at `~25–35 ms` SCRFD cost while keeping total monitor latency at `128.55–134.41 ms` avg (`< 300 ms`).
   - MediaPipe `FaceLandmarker` (`min_face_detection_confidence=0.30`) emitted overlapping duplicate landmark boxes on a single face in `v2/normal_2` frames `04` (`IoU=0.652`, `IoMin=0.923`), `07` (`IoU=0.434`, `IoMin=0.705`), `09` (`IoU=0.539`, `IoMin=0.812`), and `10` (`IoU=0.662`, `IoMin=0.878`). Suppressing boxes with `IoU > 0.50` or `IoMin > 0.65` eliminates all duplicate-head false alarms (`v2/normal_2`: `2` → `0`) without affecting separate faces (`two_faces.jpg`, `v1/second_person`, `v2/second_person`: `IoU=0.000`).
-- **Limitations note:** Book detection with COCO (`yolov8s.pt`) is unreliable: closed or edge-clipped spiral notebooks yield `0` `book` detections (or occasional `cell_phone`/`laptop` mislabels, grouped under `unauthorized_object`). Hidden devices and earbuds are not detected.
+- **Limitations note:** Book detection with COCO (`yolov8s.pt`) is unreliable: `v1/book` (`cell_phone`), `v2/book` (`laptop:0.80` once, 0 `book` boxes), and `v3/book_open` (0 detections across all 25 frames) are missed, though `v3/notebook_closed` and `v3/notebook_open` (via lower-half 2x upscale) pass cleanly. Hidden devices and earbuds are not detected.
+
+### Object-Detection Variant Evaluation (`v1` Tuning, `v2` Validation, `v3` Objects Exploration)
+Evaluated variants `a–h` cleanly on `data/calibration` (`v1`, tuning set), `data/calibration_v2` (`v2`, validation set), and `data/calibration_v3` (`v3`, objects exploration/suppression set) without altering face/gaze/absence monitors or fine-tuning models (`HandLandmarker` averaged `21.09 ms`/frame, `< 40 ms`, so `h` was included):
+
+| Variant | `v1` Det / Miss / FA | `v2` Det / Miss / FA | `v3` Det / Miss / FA | Combined | Total Normal FA (`v1+v2+v3`) | Avg / Max Lat (ms) |
+|---|---|---|---|---|---:|---:|
+| **`a`: Current (`yolov8s@640`)** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `5/7` (`notebook_open`, `book_open`) / `1` (`normal_1`) | `13/17` | `1` | `142.3` / `282.7` |
+| **`b1`: `yolov8m@640`** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `5/7` (`notebook_open`, `book_open`) / `0` | `13/17` | `0` | `267.4` / `489.7` |
+| **`b2`: `yolov8m@960` (every frame)** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `4/7` (`notebook_closed`, `notebook_open`, `book_open`) / `0` | `12/17` | `0` | `369.0` / `533.2` |
+| **`b2_c2`: `yolov8m@960` (cadence=2)** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `3/7` (`phone_ear`, `notebook_closed`, `notebook_open`, `book_open`) / `0` | `11/17` | `0` | `202.7` / `523.3` |
+| **`c`: Grouped `>= 0.25` (3/5) `s@640`** | `5/5` (`-`) / `0` | `4/5` (`book`) / `0` | `4/7` (`phone_ear`, `notebook_open`, `book_open`) / `1` (`normal_1`) | `13/17` | `1` | `142.3` / `282.7` |
+| **`d`: `s@640` + lower-half 2x** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `6/7` (`book_open`) / `2` (`normal_1`, `normal_2`) | `14/17` | `2` | `220.4` / `360.1` |
+| **`e1`: `yolov8m@640` + grouped (`c`)** | `5/5` (`-`) / `0` | `4/5` (`book`) / `0` | `4/7` (`phone_ear`, `notebook_open`, `book_open`) / `0` | `13/17` | `0` | `267.4` / `489.7` |
+| **`e2`: `s@640` + grouped (`c`) + lower-2x (`d`)** | `5/5` (`-`) / `0` | `4/5` (`book`) / `0` | `5/7` (`phone_ear`, `book_open`) / `1` (`normal_1`) | `14/17` | `1` | `220.4` / `360.1` |
+| **`f60`: `s@640` + face-overlap (`0.60`, `hRatio>=0.35`)** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `5/7` (`notebook_open`, `book_open`) / `0` | `13/17` | `0` | `142.3` / `282.7` |
+| **`f70`: `s@640` + face-overlap (`0.70`, `hRatio>=0.35`)** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `3/7` (`phone_held`, `phone_lap`, `notebook_open`, `book_open`) / `0` | `11/17` | `0` | `142.3` / `282.7` |
+| **`g`: `s@640` + temporal (3/5, `IoU>=0.30`)** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `4/7` (`phone_ear`, `notebook_open`, `book_open`) / `0` | `12/17` | `0` | `142.3` / `282.7` |
+| **`h`: `s@640` + MediaPipe Hands aspect rule** | `4/5` (`book`) / `0` | `4/5` (`book`) / `0` | `5/7` (`notebook_open`, `book_open`) / `1` (`normal_1`) | `13/17` | `1` | `165.2` / `314.7` |
+| **`d+f60` (Selected): `s@640` + lower-2x + face-overlap (`0.60`)** | **`4/5`** (`book`) / **`0`** | **`4/5`** (`book`) / **`0`** | **`6/7`** (`book_open`) / **`0`** | **`14/17`** | **`0`** | **`220.4`** / **`360.1`** |
+
+- **Production verification of selected `d+f60` config (`inspect_frame` across `v1`/`v2`/`v3`):**
+  - `v1` (`calibration`, tuning): `4/5` (`book` missed; `phone`, `second_person`, `leave_frame`, `look_sideways` pass), **`0` false alarms**, avg **`225.83 ms`**
+  - `v2` (`calibration_v2`, validation): `4/5` (`book` missed; all other scenarios pass), **`0` false alarms**, avg **`211.31 ms`** (`max 387.04 ms`)
+  - `v3` (`calibration_v3`, objects): **`6/7`** (`phone_held`, `phone_ear`, `phone_desk`, `phone_lap`, `notebook_closed`, **`notebook_open`** all pass; **`book_open` missed**), **`0` false alarms** (`0` kept detections on all normal clips), avg **`219.97 ms`** (`max 396.91 ms`)
+- **Still missed & limits:** `v1/book`, `v2/book`, and `v3/book_open` remain missed by COCO pretrained weights (zero `book` proposals above threshold across `v2/book` and `v3/book_open`), and bare hands held against the cheek rely on `phone_face_overlap_conf=0.60` + `phone_face_min_height_ratio=0.35` (`v3/normal_1` `0.335–0.5664` and `v3/normal_2` `0.3172` suppressed cleanly).
 - **Speech-to-Text (`faster-whisper base`, `int8`, CPU):**
   - `5.6s` spoken sample (`tests/assets/sample_answer.wav`): **`1,018.59 ms`** in full test suite (`720.23 ms` standalone), producing exact transcript `"normalization reduces data redundancy and organizes data into related tables"`. Also supports switching to `small (int8)`.
 
@@ -114,6 +139,9 @@ Measured with `psutil` on Windows 11 (`16.79 GB` host RAM) across a live local `
 | **CPU-Only Session (`100% CPU`): Ollama (`qwen2.5:3b` `100% CPU`)** | **`2,096.9 MB`** | **`2.05 GB`** | `llama-server.exe` `2,053.5 MB` + `ollama.exe` `43.4 MB` (`ollama ps`: `2.2 GB`, `100% CPU`) |
 | **CPU-Only Total Footprint (`YOLOv8s` API RSS + Ollama RSS)** | **`3,920.6 MB`** | **`3.83 GB`** | **Under 8 GB: YES (`3.83 GB < 8.00 GB`)** |
 | Host RAM During CPU-Only Active Session | `11,930 MB` used | `11.93 / 16.79 GB` (71.0%) | Headroom remaining on a 16.79 GB host: `4.86 GB` (and on an 8 GB host, `~4.23 GB` remains for OS) |
+| **CPU-Only Final Model (`d+f60` `YOLOv8s` + `lower_half_upscale_2x`): API Process** | **`1,750.1 MB`** | **`1.71 GB`** | Measured via `psutil` during active session (host baseline `11.69 / 15.64 GB` = `74.7%`) |
+| **CPU-Only Final Model (`d+f60`): Ollama (`qwen2.5:3b` `100% CPU`)** | **`2,096.5 MB`** | **`2.05 GB`** | `llama-server.exe` `2,054.1 MB` + `ollama.exe` `42.4 MB` (`ollama ps`: `2.2 GB`, `100% CPU`, `5,100.2 ms` direct call) |
+| **CPU-Only Final Model Total Footprint (`API + Ollama CPU-only`)** | **`3,846.6 MB`** | **`3.76 GB`** | **Under 8 GB: YES (`3.76 GB < 8.00 GB`)** |
 
 ## 7. Docker Verification (`docker compose up --build`)
 - **Image (`srce-api:latest`):** `4.8 GB` disk usage (`1.31 GB` content size), `FROM python:3.11.9-slim` with all 5 local models pre-downloaded at build time.
@@ -142,6 +170,18 @@ Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` image size
   - Two-face frames (`two_faces_1`, `two_faces_2`): `360.06 ms` / `161.84 ms` monitor (`369.44 ms` / `209.34 ms` roundtrip) → `multiple_faces` `1.0`.
   - Final report: `grouped_flags=["unauthorized_object", "multiple_faces"]`, `overall_risk="medium"`.
 - **Container RAM (`docker stats --no-stream`):** `876.1 MiB / 7.574 GiB` (`11.30%`) after startup → **`1.002 GiB / 7.574 GiB` (`13.23%`)** after the full session.
+
+### Final Container Rebuild (`v1.5-final`, Exam Lock + Violation Beeps + `d+f60` Monitor)
+Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` **`4.84 GB`** disk usage / **`1.33 GB`** content size; startup warm-up **`27.12 s`**):
+- **Health & UI endpoints (`GET`):** `/health`, `/docs`, `/dashboard`, and `/dashboard/session-demo` all returned HTTP `200`.
+- **Full container session (`8bdda8ea-740e-42b5-9abc-d173630d8a34`):**
+  - `POST /session/start`: **`319.03 ms`** (`identity_verified=true`, `distance=0.0`, `threshold=0.60`).
+  - Answer #1 (`DBMS-01`, exact): **`333.08 ms`** (`5.0/5.0`, `refinement_status="finalized"`).
+  - Answer #2 (`DBMS-02`, 3 borderline concepts): **`164.85 ms`** immediate (`3.0/5.0`, `pending`), finalized via host `qwen2.5:3b` in **`1,808.78 ms`** elapsed from `POST /answer #2` (`total=9.0`, `comm_avg=9.02`, `llm_refined_answers=["DBMS-02"]`).
+  - Frames (`YOLOv8s` `imgsz=640` + `lower_half_upscale_2x=true` + face-overlap guard): `phone_1` `628.68 ms` (`641.85 ms` roundtrip), `phone_2` `297.27 ms` (`323.99 ms` → `cell_phone` `0.8563`), `two_1` `235.20 ms` (`241.35 ms`), `two_2` `214.21 ms` (`243.53 ms` → `multiple_faces` `1.0`).
+  - `curl.exe` events + `POST /end`: `tab_switch` (`8.4s` away, `35.48 ms`), `fullscreen_exit` (`22.07 ms`), `POST /session/{id}/end` (`5.13 ms` → `status="completed"`).
+  - Final report: `grouped_flags=["unauthorized_object", "multiple_faces", "browser_integrity"]`, `browser_integrity={"total_count": 2, "total_seconds_away": 8.4, "counts_by_type": {"tab_switch": 1, "fullscreen_exit": 1}}`, `overall_risk="high"`.
+- **Container RAM (`docker stats --no-stream`):** `1010 MiB / 7.574 GiB` (`13.02%`) after startup → **`1.119 GiB / 7.574 GiB` (`14.77%`)** after the full session.
 
 ## 8. Real-Photo Identity Verification Margins (`InsightFace buffalo_s`, Threshold `0.60`)
 Executed via `tests/test_identity.py::test_real_identity_photos_and_threshold_margin` using local privacy-excluded images (`me_1.jpg`, `me_2.jpg`, `other.jpg`, excluded via `.gitignore`):

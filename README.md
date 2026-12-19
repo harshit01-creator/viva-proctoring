@@ -6,7 +6,7 @@ An offline, CPU-only viva proctoring and automated concept-based evaluation syst
 
 ## What It Does
 - **Face Identity Verification (`app/identity.py`):** Matches the candidate's live webcam frame against their enrollment photo using InsightFace (`buffalo_s`, ONNXRuntime CPU) before allowing a session to start.
-- **Live Malpractice Monitoring (`app/monitor.py`):** Inspects frames on CPU using `YOLOv8s` (`imgsz=640`, per-class confidences `cell phone=0.30`, `laptop=0.35`, `book=0.25`, 2 consecutive detections, grouped in reports/dashboard under `unauthorized_object` while retaining specific YOLO class details), `MediaPipe FaceLandmarker` (`num_faces=4`, `min_conf=0.30`, with `IoU > 0.50` / `IoMin > 0.65` duplicate-box deduplication), and `InsightFace SCRFD` secondary fallback (`det_size=(640, 640)`, `det_thresh=0.35` when MediaPipe finds `<= 1` face, catching distant/dim secondary faces for `multiple_faces` with `confirm=2` and 5-keypoint profile yaw for `gaze_away > 15°`), saving flagged frames to `data/incidents/` and logging `Incident` rows.
+- **Live Malpractice Monitoring (`app/monitor.py`):** Inspects frames on CPU using `YOLOv8s` (`imgsz=640` + `lower_half_upscale_2x=true`, per-class confidences `cell phone=0.30`, `laptop=0.35`, `book=0.25`, `consec=2`, grouped in reports/dashboard under `unauthorized_object` while retaining specific YOLO class details, plus a face-overlap guard requiring `conf >= 0.60` and `height >= 0.35x` face height when overlapping the face region to eliminate hand-on-cheek false alarms), `MediaPipe FaceLandmarker` (`num_faces=4`, `min_conf=0.30`, with `IoU > 0.50` / `IoMin > 0.65` duplicate-box deduplication), and `InsightFace SCRFD` secondary fallback (`det_size=(640, 640)`, `det_thresh=0.35` when MediaPipe finds `<= 1` face, catching distant/dim secondary faces for `multiple_faces` with `confirm=2` and 5-keypoint profile yaw for `gaze_away > 15°`), saving flagged frames to `data/incidents/` and logging `Incident` rows.
 - **Offline Speech-to-Text (`app/stt.py`):** Transcribes `.webm`, `.wav`, and `.mp3` audio answers locally using `faster-whisper` (`base` or switchable `small`, `int8`, CPU).
 - **Two-Stage Concept & Communication Scoring (`app/scorer.py`, `app/refinement.py`):** Evaluates answers in two stages so `POST /session/{id}/answer` stays under `< 500 ms` during live interviews:
   1. **Immediate stage (`score_answer_initial`):** Runs keyword-candidate matching (with MiniLM clause similarity and 6-word negation check) plus `all-MiniLM-L6-v2` semantic similarity against concept text + `alt_phrases`. Returns provisional similarity marks and next question immediately, marking unresolved borderline/candidate concepts as `via="pending_llm"`.
@@ -69,7 +69,7 @@ docker compose up --build
 
 - Exposes the API on port `8000` with persistent volumes for `data/incidents` and the SQLite database (`/app/data/db/viva_proctoring.db`).
 - Passes `OLLAMA_HOST=http://host.docker.internal:11434` so the container calls your host Ollama instance without cloud APIs.
-- Pre-caches `yolov8n.pt`, `face_landmarker.task`, `buffalo_s`, `all-MiniLM-L6-v2`, and `faster-whisper` (`base`) into the image at build time for 100% offline runtime.
+- Pre-caches `yolov8n.pt`, `yolov8s.pt`, `face_landmarker.task`, `buffalo_s`, `all-MiniLM-L6-v2`, and `faster-whisper` (`base`) into the image at build time for 100% offline runtime.
 
 ## API Endpoints
 
@@ -77,7 +77,7 @@ docker compose up --build
 |---|---|---|
 | `GET` | `/health` | Service health check (`{"status": "ok"}`) |
 | `POST` | `/session/start` | Verify identity from enrollment photo + webcam frame (`multipart/form-data`) or start JSON stub session |
-| `POST` | `/session/{session_id}/frame` | Inspect webcam frame with YOLOv8n + MediaPipe and log malpractice incidents |
+| `POST` | `/session/{session_id}/frame` | Inspect webcam frame with `YOLOv8s` + MediaPipe + SCRFD and log malpractice incidents |
 | `POST` | `/session/{session_id}/event` | Log a custom proctoring event into `incidents` |
 | `POST` | `/session/{session_id}/answer` | Accept audio (`.webm`/`.wav`/`.mp3`) or text transcript, return immediate similarity score (`pending_llm`) + next question, and trigger background LLM refinement |
 | `GET` | `/session/{session_id}/report` | Consolidated JSON report (`student`, scores, `per_question`, `incidents`, `overall_risk`, `duration`) |
@@ -93,7 +93,7 @@ docker compose up --build
 |---|---|
 | [data/question_bank.json](data/question_bank.json) | 10 DBMS viva questions with 3–5 concepts, keywords, 3 `alt_phrases`, and 1 `followup` each |
 | [data/identity_config.json](data/identity_config.json) | InsightFace model (`buffalo_s`), `det_size`, cosine distance threshold (`0.60`), upload dir |
-| [data/monitor_config.json](data/monitor_config.json) | `YOLOv8s` `imgsz=640`, per-class conf (`phone=0.30`, `laptop=0.35`, `book=0.25`), consecutive (`2`), `multiple_faces` confirm (`2`), `no_face`/`gaze_away` `3.0s` & `15°` yaw thresholds |
+| [data/monitor_config.json](data/monitor_config.json) | `YOLOv8s` `imgsz=640` + `lower_half_upscale_2x=true`, per-class conf (`phone=0.30`, `laptop=0.35`, `book=0.25`), phone face-overlap guard (`conf=0.60`, `hRatio=0.35`), `consec=2`, `multiple_faces` confirm (`2`), `no_face`/`gaze_away` `3.0s` & `15°` yaw |
 | [data/stt_config.json](data/stt_config.json) | `faster-whisper` model size (`base` or `small`, `int8`, CPU) |
 | [data/scorer_config.json](data/scorer_config.json) | MiniLM thresholds (`0.45`/`0.60`/`0.40`/`0.50`), negation patterns (`6`-word window), `qwen2.5:3b` (`temp=0.0`), filler list |
 | [data/router_config.json](data/router_config.json) | `70%`/`85%` RAM/CPU routing bands, LRU cache size (`128`), queue wait (`2.0s`), history limit (`20`) |

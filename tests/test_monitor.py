@@ -378,3 +378,57 @@ def test_calibrate_objects_scenario_set() -> None:
         "normal_2",
     ]
     assert SCENARIO_SETS["objects"] == OBJECT_SCENARIOS
+
+
+def test_phone_face_overlap_guard_suppresses_hand_on_cheek() -> None:
+    """Face-overlapping cell_phone boxes need conf>=0.60 and hRatio>=0.35 while side/high-conf pass."""
+    from app.monitor import _apply_phone_face_overlap_guard
+
+    cfg = MonitorConfig(
+        phone_face_overlap_conf=0.60,
+        phone_face_min_height_ratio=0.35,
+        phone_face_overlap_threshold=0.30,
+        phone_face_expand_ratio=0.15,
+    )
+    face_boxes = [[473, 272, 625, 464]]  # height = 192
+    dets = [
+        # v3/normal_1 frame 16 hand-on-cheek (conf=0.51 < 0.60) -> suppressed
+        {"label": "cell phone", "confidence": 0.5068, "bbox": [562, 370, 624, 464], "threshold": 0.30, "above_threshold": True},
+        # small thumb fragment inside face (hRatio = 50/192 = 0.26 < 0.35, even if conf >= 0.60) -> suppressed
+        {"label": "cell phone", "confidence": 0.64, "bbox": [480, 410, 530, 460], "threshold": 0.30, "above_threshold": True},
+        # genuine held phone near lower face (conf=0.70 >= 0.60, h=117/192=0.61 >= 0.35) -> kept
+        {"label": "cell phone", "confidence": 0.6994, "bbox": [472, 386, 620, 503], "threshold": 0.30, "above_threshold": True},
+        # side-of-ear phone outside face region -> keeps 0.30 threshold
+        {"label": "cell phone", "confidence": 0.55, "bbox": [350, 240, 460, 400], "threshold": 0.30, "above_threshold": True},
+    ]
+    _apply_phone_face_overlap_guard(dets, face_boxes, cfg)
+    assert [d["above_threshold"] for d in dets] == [False, False, True, True]
+
+
+def test_lower_half_upscale_merges_detections() -> None:
+    """lower_half_upscale_2x runs a second YOLO pass on bottom half and merges boxes cleanly."""
+    from unittest.mock import MagicMock
+    import numpy as np
+
+    cfg = MonitorConfig(lower_half_upscale_2x=True, target_objects=["book"], yolo_class_conf={"book": 0.25})
+    frame = np.zeros((480, 640, 3), dtype="uint8")
+
+    # Full-frame returns nothing; lower-half 2x crop finds book at [200, 100, 400, 300] -> [100, 290, 200, 390]
+    box_mock = MagicMock()
+    box_mock.cls = [73]
+    box_mock.conf = [0.40]
+    box_mock.xyxy = [MagicMock(tolist=lambda: [200.0, 100.0, 400.0, 300.0])]
+    res_empty = []
+    res_low = [MagicMock(boxes=[box_mock])]
+    model_mock = MagicMock()
+    model_mock.names = {73: "book"}
+    model_mock.predict.side_effect = [res_empty, res_low]
+
+    from app.monitor import _detect_objects
+
+    with patch("app.monitor._get_yolo_model", return_value=model_mock):
+        dets = _detect_objects(frame, cfg, include_below_threshold=False)
+    assert len(dets) == 1
+    assert dets[0]["label"] == "book"
+    assert dets[0]["bbox"] == [100, 290, 200, 390]
+    assert dets[0]["above_threshold"] is True

@@ -46,6 +46,11 @@ class MonitorConfig(BaseModel):
         default_factory=lambda: ["cell phone", "laptop", "book"]
     )
     consecutive_object_detections: int = Field(default=2, ge=1)
+    lower_half_upscale_2x: bool = Field(default=False)
+    phone_face_overlap_conf: float = Field(default=0.60, ge=0.05, le=1.0)
+    phone_face_min_height_ratio: float = Field(default=0.35, ge=0.0, le=5.0)
+    phone_face_overlap_threshold: float = Field(default=0.30, ge=0.0, le=1.0)
+    phone_face_expand_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
     frame_interval_ms: int = Field(default=500, ge=100, le=5000)
     face_landmarker_path: str = Field(default="data/models/face_landmarker.task")
     no_face_seconds: float = Field(default=3.0, gt=0.0)
@@ -146,12 +151,73 @@ def _class_threshold(config: MonitorConfig, label: str) -> float:
     return lower_map.get(label.lower(), float(config.yolo_conf))
 
 
+def _extract_yolo_boxes(
+    results: Any,
+    model: Any,
+    target_set: set[str],
+    config: MonitorConfig,
+    scale_inv: float = 1.0,
+    y_offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Extract target detections from Ultralytics results, rescaling cropped coords if needed."""
+    detections: list[dict[str, Any]] = []
+    if not results:
+        return detections
+    for box in results[0].boxes:
+        cls_idx = int(box.cls[0])
+        label = str(model.names[cls_idx]).lower()
+        if label not in target_set:
+            continue
+        conf = round(float(box.conf[0]), 4)
+        threshold = _class_threshold(config, label)
+        rx1, ry1, rx2, ry2 = [float(v) for v in box.xyxy[0].tolist()]
+        bbox = [
+            int(rx1 * scale_inv),
+            int(ry1 * scale_inv) + y_offset,
+            int(rx2 * scale_inv),
+            int(ry2 * scale_inv) + y_offset,
+        ]
+        detections.append(
+            {
+                "label": label,
+                "confidence": conf,
+                "bbox": bbox,
+                "threshold": threshold,
+                "above_threshold": conf >= threshold,
+            }
+        )
+    return detections
+
+
+def _merge_nms_detections(
+    primary: list[dict[str, Any]],
+    secondary: list[dict[str, Any]],
+    iou_threshold: float = 0.50,
+) -> list[dict[str, Any]]:
+    """Merge primary and secondary YOLO detections, suppressing duplicate boxes per class."""
+    combined = sorted(
+        primary + secondary,
+        key=lambda d: (str(d["label"]), float(d["confidence"])),
+        reverse=True,
+    )
+    kept: list[dict[str, Any]] = []
+    for det in combined:
+        if any(
+            det["label"] == prev["label"]
+            and _box_overlap_metrics(det["bbox"], prev["bbox"])[0] >= iou_threshold
+            for prev in kept
+        ):
+            continue
+        kept.append(det)
+    return kept
+
+
 def _detect_objects(
     frame_bgr: np.ndarray,
     config: MonitorConfig,
     include_below_threshold: bool = True,
 ) -> list[dict[str, Any]]:
-    """Run YOLO on a BGR frame and return target detections (tagging above/below threshold)."""
+    """Run YOLO on full frame (and optional 2x upscaled lower half) and return merged detections."""
     model = _get_yolo_model(config.yolo_model_path)
     target_set = {label.lower() for label in config.target_objects}
     active_thresholds = [_class_threshold(config, lbl) for lbl in target_set] or [config.yolo_conf]
@@ -165,28 +231,71 @@ def _detect_objects(
         device="cpu",
         verbose=False,
     )
-    detections: list[dict[str, Any]] = []
-    if not results:
-        return detections
+    detections = _extract_yolo_boxes(results, model, target_set, config)
 
-    for box in results[0].boxes:
-        cls_idx = int(box.cls[0])
-        label = str(model.names[cls_idx]).lower()
-        if label not in target_set:
-            continue
-        conf = round(float(box.conf[0]), 4)
-        threshold = _class_threshold(config, label)
-        x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
-        detections.append(
-            {
-                "label": label,
-                "confidence": conf,
-                "bbox": [x1, y1, x2, y2],
-                "threshold": threshold,
-                "above_threshold": conf >= threshold,
-            }
+    if config.lower_half_upscale_2x and frame_bgr.shape[0] >= 4:
+        h, w = frame_bgr.shape[:2]
+        y_off = h // 2
+        lower_crop = frame_bgr[y_off:, :]
+        upscaled = cv2.resize(lower_crop, (w * 2, (h - y_off) * 2), interpolation=cv2.INTER_LINEAR)
+        low_results = model.predict(
+            upscaled,
+            imgsz=config.yolo_imgsz,
+            conf=predict_conf,
+            device="cpu",
+            verbose=False,
         )
+        low_dets = _extract_yolo_boxes(
+            low_results,
+            model,
+            target_set,
+            config,
+            scale_inv=0.5,
+            y_offset=y_off,
+        )
+        detections = _merge_nms_detections(detections, low_dets)
+
     return detections
+
+
+def _apply_phone_face_overlap_guard(
+    detections: list[dict[str, Any]],
+    face_boxes: list[list[int]],
+    config: MonitorConfig,
+) -> None:
+    """Require higher confidence and min height ratio when a phone box overlaps the face region."""
+    if not face_boxes:
+        return
+    for det in detections:
+        if det.get("label") != "cell phone":
+            continue
+        pb = det["bbox"]
+        pw = max(0, pb[2] - pb[0])
+        ph = max(0, pb[3] - pb[1])
+        p_area = float(pw * ph)
+        if p_area <= 0.0:
+            continue
+
+        overlaps_face = False
+        height_ok = True
+        for fb in face_boxes:
+            fw = max(1, fb[2] - fb[0])
+            fh = max(1, fb[3] - fb[1])
+            dx = int(fw * config.phone_face_expand_ratio)
+            dy = int(fh * config.phone_face_expand_ratio)
+            exp_fb = [max(0, fb[0] - dx), max(0, fb[1] - dy), fb[2] + dx, fb[3] + dy]
+            ix1, iy1 = max(pb[0], exp_fb[0]), max(pb[1], exp_fb[1])
+            ix2, iy2 = min(pb[2], exp_fb[2]), min(pb[3], exp_fb[3])
+            inter = float(max(0, ix2 - ix1) * max(0, iy2 - iy1))
+            if inter / p_area >= config.phone_face_overlap_threshold:
+                overlaps_face = True
+                if (ph / fh) < config.phone_face_min_height_ratio:
+                    height_ok = False
+
+        if overlaps_face:
+            eff_thresh = max(float(det["threshold"]), config.phone_face_overlap_conf)
+            det["threshold"] = eff_thresh
+            det["above_threshold"] = bool(float(det["confidence"]) >= eff_thresh and height_ok)
 
 
 def _estimate_yaw_degrees(mp_result: Any, face_idx: int = 0) -> float:
@@ -413,6 +522,7 @@ def inspect_frame(
 
     object_detections = _detect_objects(frame_bgr, cfg, include_below_threshold=True)
     face_info = _detect_faces_and_yaw(frame_bgr, cfg)
+    _apply_phone_face_overlap_guard(object_detections, face_info.get("face_boxes", []), cfg)
 
     state = _get_session_state(session_id)
     with _state_lock:

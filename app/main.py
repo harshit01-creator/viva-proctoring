@@ -9,8 +9,14 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 import ollama
+
+os.environ.setdefault("YOLO_OFFLINE", "true")
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
 from app.database import init_db
 from app.identity import _get_face_analyzer, load_identity_config
@@ -81,6 +87,8 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description="CPU-only offline viva proctoring and automated evaluation API.",
         lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
     )
 
     application.add_middleware(
@@ -96,9 +104,29 @@ def create_app() -> FastAPI:
     application.include_router(dashboard_router)
     application.include_router(config_router)
 
+    static_dir = Path("app/static")
+    static_dir.mkdir(parents=True, exist_ok=True)
+    application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
     incidents_dir = Path("data/incidents")
     incidents_dir.mkdir(parents=True, exist_ok=True)
     application.mount("/incidents", StaticFiles(directory=str(incidents_dir)), name="incidents")
+
+    @application.get("/docs", include_in_schema=False)
+    def offline_swagger_ui() -> HTMLResponse:
+        """Serve Swagger UI from local bundled static assets with zero external CDN requests."""
+        return get_swagger_ui_html(
+            openapi_url=application.openapi_url or "/openapi.json",
+            title=f"{application.title} - Swagger UI",
+            swagger_js_url="/static/swagger/swagger-ui-bundle.js",
+            swagger_css_url="/static/swagger/swagger-ui.css",
+            swagger_favicon_url="",
+        )
+
+    @application.get("/redoc", include_in_schema=False)
+    def offline_redoc_redirect() -> RedirectResponse:
+        """Redirect ReDoc to offline Swagger UI to avoid external Google Fonts/CDN links."""
+        return RedirectResponse(url="/docs")
 
     @application.get("/health", response_model=HealthResponse, tags=["health"])
     def health_check() -> HealthResponse:

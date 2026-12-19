@@ -115,3 +115,23 @@ def test_get_session_report_stub(client: TestClient) -> None:
     assert body["incidents"][0]["type"] == "gaze_away"
     assert body["incidents"][0]["confidence"] == 0.85
     assert body["overall_risk"] == "medium"
+
+
+def test_offline_docs_and_static_assets(client: TestClient) -> None:
+    """Swagger UI and dashboard pages must load locally with zero external CDN URLs."""
+    for path in ("/docs", "/dashboard", "/dashboard/session-demo"):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        assert "cdn.jsdelivr.net" not in resp.text
+        assert "fonts.googleapis.com" not in resp.text
+        assert "fastapi.tiangolo.com" not in resp.text
+
+    css_resp = client.get("/static/swagger/swagger-ui.css")
+    js_resp = client.get("/static/swagger/swagger-ui-bundle.js")
+    assert css_resp.status_code == 200
+    assert js_resp.status_code == 200
+    assert len(js_resp.content) > 100000
+
+    redoc_resp = client.get("/redoc", follow_redirects=False)
+    assert redoc_resp.status_code in (302, 307)
+    assert redoc_resp.headers["location"] == "/docs"

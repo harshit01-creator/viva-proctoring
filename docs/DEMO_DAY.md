@@ -1,0 +1,58 @@
+# Live Demo Day Guide (Offline Venue)
+
+This guide covers everything needed to run the **Offline Viva Proctoring System** live for the jury with **zero internet access**.
+
+---
+
+## 1. Pre-Flight Checklist (10 Minutes Before Demo)
+
+### Hardware & OS Setup
+- [ ] **Laptop charger plugged in** (do not run CPU-only YOLO + MiniLM + Whisper + Ollama on battery power-saver mode).
+- [ ] **Close heavy background apps** (IDE builds, extra browser tabs, cloud sync tools) so host RAM stays below the `70%` router threshold (`full_llm` path active).
+- [ ] **Speaker volume unmuted (~60–70%)** so the `880 Hz` Web Audio violation beep is clearly audible to the jury.
+- [ ] **Wi-Fi / internet off (optional offline proof):** You may enable Airplane Mode or turn off Wi-Fi; `/docs`, `/dashboard`, `/dashboard/session-demo`, and all 6 AI models run 100% locally with zero CDN or runtime download calls.
+- [ ] **Edge browser permissions checked:** On `http://localhost:8000`, confirm **Camera** and **Microphone** permissions are set to **Allow**.
+
+### Software Artifacts Ready
+- [ ] **Docker Desktop running:** Engine status shows **Running**.
+- [ ] **Docker image pre-built:** `srce-api:latest` is present (`docker images srce-api:latest`).
+- [ ] **Local Ollama model present:** `ollama list` shows `qwen2.5:3b` (`~1.9 GB` / `Q4_K_M`).
+- [ ] **Fresh demo workspace (optional):** Ensure old test incidents aren't cluttering the screen if desired.
+
+### Physical Demo Props
+- [ ] **Smartphone** (for live phone-detection flag demo).
+- [ ] **Second person / teammate** ready just off-camera to step into frame for the `multiple_faces` test.
+- [ ] **Notebook** (for closed/open notebook detection — note known limitation on open textbooks).
+
+### One-Click Launch
+1. Double-click **`scripts\start_demo.bat`**.
+2. Wait for steps `[1/6]` through `[6/6]` (checks Docker Desktop, starts `ollama serve` if needed, runs `docker compose up -d --wait`, polls `/health`, warms up router + `qwen2.5:3b`, and opens Microsoft Edge at `http://localhost:8000/dashboard/session-demo`).
+3. Confirm the terminal prints green:
+   `READY - Offline Viva Proctoring System is running at http://localhost:8000/dashboard/session-demo`
+4. Keep a second browser tab ready on `http://localhost:8000/dashboard` (or use **Back to Instructor Dashboard** after ending the session).
+
+---
+
+## 2. Five-Minute Live Demo Script (With Exact Clicks)
+
+| Time | Segment | Exact Actions / Clicks | Expected Output to Point Out to Jury |
+|---|---|---|---|
+| **0:00 – 0:30** | **Offline Proof & Architecture** | Show Wi-Fi off / `start_demo.bat` green `READY` window; briefly show Edge loaded `http://localhost:8000/dashboard/session-demo` with zero internet. | Emphasize **zero cloud APIs, zero external CDNs** (`/docs` and dashboards use local assets only) and CPU-only footprint under 4 GB total RAM. |
+| **0:30 – 1:30** | **Identity Verification & Session Start** | Keep `Student ID = demo-student-1`, select `Question Set = dbms-quick (2 questions)`, leave **Enrollment Photo** empty (uses live webcam frame, or pick enrollment photo), check **Debug Overlay**, then click **Start Session & Verify Identity**. | Edge enters **fullscreen**, state changes `idle` -> `active`, InsightFace (`buffalo_s`) displays `identity_verified: true` with cosine distance (`< 0.60`), and `DBMS-01` appears. |
+| **1:30 – 2:30** | **Voice Viva & Two-Stage Async Scoring** | Click **Start Recording Audio Answer**, speak a partial or paraphrased answer (e.g., *"Normalization removes duplicate data and puts it into linked tables"*), click **Stop & Submit Audio Answer** (or use **Submit Text Answer**). Wait 2–4 seconds. | Point out `faster-whisper` (`base`, `int8`) transcript + **instant** similarity marks (`< 350 ms`), `"refining..."` badge for borderline concepts, and automatic update once CPU `qwen2.5:3b` finalizes (`via: llm_refined`) alongside **Communication Score** (`0–10`). |
+| **2:30 – 3:30** | **Live AI Proctoring Flags + Beeps** | 1) Hold up the **smartphone** (`~1–2 s`).<br>2) Look sharply **sideways** for `> 3 s`.<br>3) Have the **second person** lean into camera view (`~1 s`). | **Debug Overlay** draws `YOLOv8s` boxes (`conf` + `imgsz 640`), head yaw degrees (`15°` threshold), and face count. Each newly raised flag (`unauthorized_object`, `gaze_away`, `multiple_faces`) triggers **one `880 Hz` alert beep**, red screen flash, and saves an annotated frame. |
+| **3:30 – 4:15** | **Browser Integrity Lock & Safe Unlock** | 1) Right-click or press `Ctrl+C` (`copy_paste_attempt`).<br>2) Press `Esc` (`fullscreen_exit`) -> show full-screen `"Return to fullscreen to continue"` blocker -> click **Re-enter Fullscreen**.<br>3) Click **End Session**. | Violation counter increments with beep per event; fullscreen lock blocks exam UI until re-entered. Clicking **End Session** unlocks keyboard, exits fullscreen, stops beeps/listeners, and displays `"Session ended - you may now leave this page"`. |
+| **4:15 – 5:00** | **Instructor Report & PS1 Adaptive Router** | Click **View Session Report** (opens `/session/{id}/report.html`) and then switch to `/dashboard` (click the session row + point to **Adaptive Resource Router** panel refreshing every `3 s`). | Show per-question concept breakdown, communication score, **Browser Integrity** counts, saved incident frame thumbnails, `overall_risk` badge, and live **PS1 Router** telemetry (`RAM %`, `CPU %`, `full_llm` / `similarity_fallback` / `queue`). |
+
+After the demo concludes, double-click **`scripts\stop_demo.bat`** to cleanly stop the container while preserving the SQLite volume.
+
+---
+
+## 3. Live Recovery Table (What If Something Goes Wrong?)
+
+| Failure Scenario | Symptoms | Immediate Recovery Action |
+|---|---|---|
+| **Camera fails / shows black feed** | Edge blocks camera or webcam busy in another app (Teams/Zoom/Camera app). | 1. Close any other app using the webcam.<br>2. Click the camera icon in Edge's address bar -> set **Allow** -> refresh (`Ctrl+R`).<br>3. If hardware webcam fails completely, run `docker compose logs api` / use pre-saved test frames or type answers in **Submit Text Answer** while explaining the webcam check. |
+| **Ollama is down / unreachable** | Borderline concepts stay on similarity fallback (`ollama_unreachable` / `similarity_only`), no crash. | 1. **System keeps working automatically** (fails safe to MiniLM cosine thresholds without crashing).<br>2. To restore LLM judging: open a terminal and run `ollama serve`, verify `http://127.0.0.1:11434/api/tags` returns 200. No container restart needed! |
+| **A model is slow (> 30s or RAM spike)** | CPU spikes near `70–85%`, `/answer` stays `"refining..."` longer than `6 s`. | 1. Point directly to the **PS1 Adaptive Router** panel — this proves the system *intentionally* degrades to `similarity_fallback` above `70%` RAM/CPU and `queue` above `85%` rather than freezing!<br>2. Close background apps or refresh `/dashboard` if host RAM was saturated. |
+| **Browser page freezes / stuck in fullscreen overlay** | UI unresponsive or fullscreen blocker stuck during rehearsal. | 1. Press `Alt+Tab` (OS shortcut) to switch out, or click **Re-enter Fullscreen** then **End Session**.<br>2. Uncheck **Browser lock** before starting a relaxed Q&A walkthrough.<br>3. Hard-refresh (`Ctrl+Shift+R`) `http://localhost:8000/dashboard/session-demo` — container state and past reports remain safely stored in SQLite. |

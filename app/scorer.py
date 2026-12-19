@@ -102,6 +102,8 @@ def _get_minilm_model(model_name: str) -> Any:
     """Lazily load and cache the local SentenceTransformer model on CPU."""
     with _model_lock:
         if model_name not in _minilm_cache:
+            os.environ.setdefault("HF_HUB_OFFLINE", "1")
+            os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
             from sentence_transformers import SentenceTransformer
 
             _minilm_cache[model_name] = SentenceTransformer(model_name, device="cpu")

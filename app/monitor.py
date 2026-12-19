@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import threading
 import time
 import urllib.request
@@ -115,12 +116,17 @@ def _get_session_state(session_id: str) -> SessionMonitorState:
 
 
 def _get_yolo_model(model_path: str) -> Any:
-    """Lazily load and cache YOLOv8n on CPU."""
+    """Lazily load and cache YOLO detector offline on CPU."""
     with _model_lock:
         if model_path not in _yolo_cache:
+            os.environ.setdefault("YOLO_OFFLINE", "true")
+            path = Path(model_path)
+            if not path.exists() and os.environ.get("VIVA_ALLOW_RUNTIME_DOWNLOAD") != "1":
+                raise FileNotFoundError(
+                    f"Offline mode: YOLO weights not found at '{path}'. Pre-download during setup."
+                )
             from ultralytics import YOLO
 
-            path = Path(model_path)
             path.parent.mkdir(parents=True, exist_ok=True)
             _yolo_cache[model_path] = YOLO(str(path))
         return _yolo_cache[model_path]
@@ -132,6 +138,10 @@ def _get_face_landmarker(task_path: str) -> vision.FaceLandmarker:
         if task_path not in _landmarker_cache:
             path = Path(task_path)
             if not path.exists():
+                if os.environ.get("VIVA_ALLOW_RUNTIME_DOWNLOAD") != "1":
+                    raise FileNotFoundError(
+                        f"Offline mode: FaceLandmarker model not found at '{path}'. Pre-download during setup."
+                    )
                 path.parent.mkdir(parents=True, exist_ok=True)
                 urllib.request.urlretrieve(FACE_LANDMARKER_URL, path)
             opts = vision.FaceLandmarkerOptions(

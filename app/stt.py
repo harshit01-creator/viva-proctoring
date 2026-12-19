@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -54,6 +55,8 @@ def _get_whisper_model(model_size: str | None = None, config: SttConfig | None =
     key = (selected, cfg.device, cfg.compute_type)
     with _model_lock:
         if key not in _whisper_cache:
+            os.environ.setdefault("HF_HUB_OFFLINE", "1")
+            os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
             from faster_whisper import WhisperModel
 
             _whisper_cache[key] = WhisperModel(selected, device=cfg.device, compute_type=cfg.compute_type)

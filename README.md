@@ -119,3 +119,8 @@ Additional docs: [docs/MODEL_CARD.md](docs/MODEL_CARD.md), [docs/EVALUATION.md](
 - **Photo-level spoofing:** Single-frame 2D face verification (`InsightFace buffalo_s`) compares facial embeddings without active 3D depth or blink liveness anti-spoofing, so holding a high-resolution printed/screen photo could spoof identity check.
 - **English only:** `faster-whisper` (`language="en"`), `all-MiniLM-L6-v2`, `language_tool_python` (`en-US`), and the DBMS question bank only support English responses.
 - **Keyword-trap nuance under fallback:** When local RAM/CPU exceeds thresholds and Ollama `qwen2.5:3b` is bypassed, borderline cases rely conservatively on MiniLM similarity thresholds (`>= 0.75` for keyword candidates without negation).
+
+## Scaling to 500 Students
+- **Measured single-node concurrency:** In 2-minute load tests (`scripts/load_test.py`), a single CPU host sustains **`N = 5` concurrent active sessions** (`p95` frame latency `1,447.15 ms < 2,000 ms`, `0` errors), while `N = 10` (`3,808.13 ms`) and `N = 20` (`6,506.24 ms`, `2` read errors) saturate CPU vision inference.
+- **Scheduled batches:** At `N = 5` concurrent vivas per machine (3–5 minutes per student), one node handles ~60–100 students per hour in scheduled exam slots without dropping frames or overloading `psutil` thresholds.
+- **Multi-node lab deployment (next step):** To examine **500 students** in a single lab period without queuing, deploy `10–20` identical offline lab PCs (`5` concurrent students per PC -> `50–100` concurrent seats, completing 500 students in `5–10` short waves) writing reports to a **shared database (e.g., PostgreSQL)** behind an instructor dashboard aggregator, paired with the CSV roster importer (`scripts/import_roster.py`).

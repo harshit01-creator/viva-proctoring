@@ -242,3 +242,15 @@ Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` **`4.84 GB
   - Post-termination `POST /session/{id}/event`: rejected with **`409 Conflict`** (`detail.code="terminated_violations"`).
   - Final `GET /session/{id}/report`: `status="terminated_violations"`, `violation_count=5`, `max_violations=5`, `termination_reason="Exam ended automatically after reaching violation limit (5/5)."`, `violations` length `5`.
 - **Container RAM (`docker stats --no-stream`):** **`996.7 MiB / 7.574 GiB` (`12.85%`)** after the full forced-termination session (paired with our measured CPU-only host Ollama `2,096.5 MB` RSS, total `~3.02 GB` — and full host CPU-only benchmark `3,846.6 MB` = **`3.76 GB < 8.00 GB`** limit).
+
+## 11. Concurrent Load Test (`N = 1, 5, 10, 20`, 2 Minutes Each)
+Measured via `scripts/load_test.py` against a local single-node `uvicorn` instance (`127.0.0.1:8001`, SQLite WAL mode, startup warm-up completed in `12.78 s`, host `qwen2.5:3b` available). Each concurrent student sent `tests/assets/normal_face.jpg` every `300 ms` and a viva answer (`DBMS-01`..`DBMS-05`, including borderline `DBMS-02`) every `20 s` for `120 s` per concurrency tier:
+
+| Concurrency `N` | Frames OK | Avg Frame Latency (`ms`) | P95 Frame Latency (`ms`) | Max Frame Latency (`ms`) | Router Decisions Observed | Avg / Max CPU % | Avg / Max RAM % | Errors |
+|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| **`1`** | `371` | `246.91` | **`270.70`** | `1,214.74` | `similarity_fallback: 1, queue: 1` | `86.0% / 95.8%` | `80.5% / 82.6%` | `0` |
+| **`5`** | `458` | `1,240.07` | **`1,447.15`** | `3,696.44` | `similarity_fallback: 1, queue: 11` | `90.4% / 98.2%` | `80.9% / 82.1%` | `0` |
+| **`10`** | `372` | `2,876.56` | `3,808.13` | `6,271.03` | `similarity_fallback: 14, queue: 18` | `87.3% / 98.3%` | `78.2% / 83.1%` | `0` |
+| **`20`** | `419` | `4,803.87` | `6,506.24` | `16,071.92` | `similarity_fallback: 38, queue: 22` | `82.6% / 97.3%` | `72.6% / 73.6%` | `2` (`frame_ReadError`) |
+
+- **Measured safe ceiling:** **`N = 5` concurrent sessions** is the highest concurrency tier on this single CPU host keeping `p95` frame latency under `2,000 ms` (`1,447.15 ms`) with `0` errors. Above `N = 5`, single-node vision inference saturates CPU, and the PS1 Adaptive Router automatically protects the server by routing LLM checks to `similarity_fallback` and `queue`.

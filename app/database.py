@@ -30,6 +30,7 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     # Ensure existing SQLite DBs created before new columns receive migrations cleanly.
     with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA journal_mode=WAL")
         sess_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(sessions)").fetchall()]
         if sess_cols and "report_json" not in sess_cols:
             conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN report_json TEXT")

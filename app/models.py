@@ -37,6 +37,8 @@ class Session(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     identity_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    violation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    termination_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
     report_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     student: Mapped[Student] = relationship(back_populates="sessions")

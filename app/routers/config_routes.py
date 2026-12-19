@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter
 
 from app.monitor import MonitorConfig, load_monitor_config, save_monitor_config
+from app.report import effective_warn_at, load_report_config
+from app.schemas import RiskConfigOut
 from app.stt import SttConfig, load_stt_config, save_stt_config
 
 router = APIRouter(tags=["config"])
+
+
+@router.get("/risk/config", response_model=RiskConfigOut)
+def get_risk_config() -> RiskConfigOut:
+    """Return max_violations, warn_at, and server-side strict_mode state."""
+    cfg = load_report_config()
+    dev_mode = os.environ.get("VIVA_DEV_MODE", "").strip() == "1"
+    return RiskConfigOut(
+        max_violations=int(cfg.max_violations),
+        warn_at=effective_warn_at(cfg),
+        strict_mode=not dev_mode,
+    )
 
 
 @router.get("/monitor/config", response_model=MonitorConfig)

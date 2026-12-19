@@ -49,7 +49,7 @@
     .risk-low, .status-completed, .status-active { background: var(--low); }
     .status-active { background: #0284c7; }
     .risk-medium { background: var(--medium); }
-    .risk-high, .status-blocked { background: var(--high); }
+    .risk-high, .status-blocked, .status-terminated_violations { background: var(--high); }
     .refining { background: #7c3aed; }
     .refined { background: #0f766e; }
     .metrics-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; margin-bottom: 0.9rem; }
@@ -261,7 +261,10 @@
             <div class="metric-box"><div class="label">Duration</div><div class="val">${Number(r.duration).toFixed(1)}s</div></div>
             <div class="metric-box"><div class="label">Browser Integrity</div><div class="val" style="font-size:0.85rem;">${esc(biText)}</div></div>
             <div class="metric-box"><div class="label">Overall Risk</div><div class="val"><span class="badge risk-${esc(r.overall_risk)}">${esc(r.overall_risk)}</span></div></div>
+            <div class="metric-box"><div class="label">Violations</div><div class="val">${Number(r.violation_count || 0)} / ${Number(r.max_violations || 5)}</div></div>
+            <div class="metric-box"><div class="label">Status</div><div class="val"><span class="badge status-${esc(r.status)}">${esc(r.status)}</span></div></div>
           </div>
+          ${r.termination_reason ? `<p style="color:#b91c1c;font-weight:700;">Termination reason: ${esc(r.termination_reason)}</p>` : ""}
           <h3>Per-Question Evaluation</h3>
           <table>
             <thead>

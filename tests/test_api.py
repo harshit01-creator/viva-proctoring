@@ -76,7 +76,9 @@ def test_log_session_event_stub(client: TestClient) -> None:
         },
     )
     assert event_resp.status_code == 200
-    assert event_resp.json() == {"status": "logged"}
+    ev_body = event_resp.json()
+    assert ev_body["status"] == "logged"
+    assert ev_body["violation_count"] == 1
 
 
 def test_get_session_report_stub(client: TestClient) -> None:

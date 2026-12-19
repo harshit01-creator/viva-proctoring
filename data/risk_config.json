@@ -3,5 +3,7 @@
   "high_risk_min_incidents": 3,
   "browser_medium_min_violations": 1,
   "browser_high_min_violations": 3,
-  "browser_high_seconds_away": 30.0
+  "browser_high_seconds_away": 30.0,
+  "max_violations": 5,
+  "warn_at": 3
 }

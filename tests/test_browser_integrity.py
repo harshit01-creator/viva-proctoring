@@ -67,7 +67,9 @@ def test_browser_event_types_grouping_and_totals(integrity_client: TestClient) -
             },
         )
         assert resp.status_code == 200
-        assert resp.json() == {"status": "logged"}
+        body = resp.json()
+        assert body["status"] == "logged"
+        assert body["violation_count"] == idx + 1
 
     report = integrity_client.get(f"/session/{session_id}/report").json()
     assert report["grouped_flags"] == ["browser_integrity"]

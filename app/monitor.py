@@ -77,6 +77,8 @@ class SessionMonitorState:
 
     consecutive_counts: dict[str, int] = field(default_factory=dict)
     object_history: dict[str, deque[bool]] = field(default_factory=dict)
+    active_flag_episodes: dict[str, float] = field(default_factory=dict)
+    last_browser_event_ts: dict[str, float] = field(default_factory=dict)
     multiple_faces_count: int = 0
     no_face_since: float | None = None
     gaze_away_since: float | None = None
@@ -668,6 +670,57 @@ def _evaluate_face_flags(
     return flags, 0.0
 
 
+def _normalize_monitor_episode_key(flag_type: str) -> str:
+    """Group object flags into one episode key so fluctuating labels count once."""
+    key = str(flag_type or "").lower()
+    if key in ("cell_phone", "laptop", "book"):
+        return "unauthorized_object"
+    return key
+
+
+def _record_monitor_episodes(
+    state: SessionMonitorState,
+    flags: list[dict[str, Any]],
+    now_s: float,
+    cooldown_seconds: float = 5.0,
+) -> list[dict[str, Any]]:
+    """Return only newly raised episode flags (clears when absent or after cooldown)."""
+    current_keys = {_normalize_monitor_episode_key(item["type"]) for item in flags}
+    for active_key in list(state.active_flag_episodes.keys()):
+        if active_key not in current_keys:
+            state.active_flag_episodes.pop(active_key, None)
+
+    new_episodes: list[dict[str, Any]] = []
+    seen_in_frame: set[str] = set()
+    for item in flags:
+        ep_key = _normalize_monitor_episode_key(item["type"])
+        if ep_key in seen_in_frame:
+            continue
+        seen_in_frame.add(ep_key)
+        last_counted = state.active_flag_episodes.get(ep_key)
+        if last_counted is None or (now_s - last_counted) >= cooldown_seconds:
+            state.active_flag_episodes[ep_key] = now_s
+            new_episodes.append(item)
+    return new_episodes
+
+
+def should_debounce_browser_event(
+    session_id: str,
+    event_type: str,
+    event_ts_s: float,
+    debounce_seconds: float = 1.5,
+) -> bool:
+    """Return True when the same browser event type repeats within debounce_seconds."""
+    state = _get_session_state(session_id)
+    key = event_type.strip().lower()
+    with _state_lock:
+        prev = state.last_browser_event_ts.get(key)
+        if prev is not None and 0.0 <= (event_ts_s - prev) < debounce_seconds:
+            return True
+        state.last_browser_event_ts[key] = event_ts_s
+        return False
+
+
 def inspect_frame(
     session_id: str,
     frame: np.ndarray | bytes | str | Path,
@@ -694,6 +747,7 @@ def inspect_frame(
         raw_flags = _evaluate_object_flags(state, object_detections, cfg)
         face_flags, seconds_since_last_face = _evaluate_face_flags(state, face_info, now_s, cfg)
         raw_flags.extend(face_flags)
+        new_episode_flags = _record_monitor_episodes(state, raw_flags, now_s, cooldown_seconds=5.0)
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     h, w = frame_bgr.shape[:2]
@@ -702,6 +756,8 @@ def inspect_frame(
         "frame_width": int(w),
         "frame_height": int(h),
         "flags": raw_flags,
+        "new_episode_flags": new_episode_flags,
+        "episode_increment": len(new_episode_flags),
         "object_detections": object_detections,
         "face_info": face_info,
         "seconds_since_last_face": seconds_since_last_face,
@@ -762,8 +818,13 @@ def process_frame_with_details(
     if not raw_flags:
         return [], inspection
 
+    new_episode_flags = inspection.get("new_episode_flags") or []
     iso_ts = datetime.now(timezone.utc).isoformat()
-    frame_path = _save_incident_frame(inspection["frame_bgr"], session_id, cfg.incidents_dir)
+    frame_path = (
+        _save_incident_frame(inspection["frame_bgr"], session_id, cfg.incidents_dir)
+        if new_episode_flags
+        else ""
+    )
     latency_ms = inspection["latency_ms"]
 
     emitted_flags = [
@@ -776,7 +837,15 @@ def process_frame_with_details(
         }
         for item in raw_flags
     ]
-    _persist_incidents(db, session_id, emitted_flags)
+    new_keys = {_normalize_monitor_episode_key(item["type"]) for item in new_episode_flags}
+    episode_rows: list[dict[str, Any]] = []
+    seen_row_keys: set[str] = set()
+    for flag in emitted_flags:
+        ep_key = _normalize_monitor_episode_key(flag["type"])
+        if ep_key in new_keys and ep_key not in seen_row_keys:
+            seen_row_keys.add(ep_key)
+            episode_rows.append(flag)
+    _persist_incidents(db, session_id, episode_rows)
     return emitted_flags, inspection
 
 

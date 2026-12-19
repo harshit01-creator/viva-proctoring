@@ -33,6 +33,8 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
         answers = db.query(Answer).filter(Answer.session_id == sess.id).all()
         incidents = db.query(Incident).filter(Incident.session_id == sess.id).order_by(Incident.id.asc()).all()
         incident_count = len(incidents)
+        raw_vcount = getattr(sess, "violation_count", None)
+        violation_count = int(raw_vcount) if raw_vcount is not None and raw_vcount > 0 else incident_count
         grouped_flags = list(dict.fromkeys(get_incident_category(inc.type) for inc in incidents))
         browser_summary = summarize_browser_integrity(incidents)
 
@@ -61,10 +63,13 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
                 subject_score_total=subject_total,
                 communication_score_avg=comm_avg,
                 incident_count=incident_count,
+                violation_count=violation_count,
+                max_violations=int(cfg.max_violations),
+                termination_reason=getattr(sess, "termination_reason", None),
                 grouped_flags=grouped_flags,
                 browser_integrity=browser_summary,
                 overall_risk=compute_overall_risk(
-                    incident_count,
+                    max(incident_count, violation_count),
                     cfg,
                     browser_violation_count=browser_summary["total_count"],
                     browser_seconds_away=browser_summary["total_seconds_away"],

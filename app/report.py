@@ -45,6 +45,26 @@ class ReportConfig(BaseModel):
     browser_medium_min_violations: int = Field(default=1, ge=1)
     browser_high_min_violations: int = Field(default=3, ge=1)
     browser_high_seconds_away: float = Field(default=30.0, gt=0.0)
+    max_violations: int = Field(default=5, ge=1)
+    warn_at: int | None = Field(default=None, ge=0)
+
+
+def effective_warn_at(config: ReportConfig) -> int:
+    """Return configured warn_at threshold or default max_violations - 2."""
+    if config.warn_at is not None:
+        return int(config.warn_at)
+    return max(1, int(config.max_violations) - 2)
+
+
+def compute_warning_level(violation_count: int, warn_at: int, max_violations: int) -> str:
+    """Classify current violation severity for student warnings and auto-termination."""
+    if violation_count >= max_violations:
+        return "terminated"
+    if max_violations >= 2 and violation_count == max_violations - 1:
+        return "final"
+    if violation_count >= warn_at:
+        return "warn"
+    return "none"
 
 
 def load_report_config(config_path: Path | None = None) -> ReportConfig:
@@ -217,6 +237,11 @@ def build_session_report(
         )
     grouped_flags = list(dict.fromkeys(item["category"] for item in incident_list))
     browser_summary = summarize_browser_integrity(incident_list)
+    max_violations = int(cfg.max_violations)
+    warn_at = effective_warn_at(cfg)
+    raw_vcount = getattr(session, "violation_count", None)
+    violation_count = int(raw_vcount) if raw_vcount is not None and raw_vcount > 0 else len(incident_list)
+    termination_reason = getattr(session, "termination_reason", None)
 
     return {
         "student": {
@@ -229,10 +254,15 @@ def build_session_report(
         "communication_score_avg": comm_avg,
         "per_question": per_question,
         "incidents": incident_list,
+        "violations": incident_list,
+        "violation_count": violation_count,
+        "max_violations": max_violations,
+        "warn_at": warn_at,
+        "termination_reason": termination_reason,
         "grouped_flags": grouped_flags,
         "browser_integrity": browser_summary,
         "overall_risk": compute_overall_risk(
-            len(incident_list),
+            max(len(incident_list), violation_count),
             cfg,
             browser_violation_count=browser_summary["total_count"],
             browser_seconds_away=browser_summary["total_seconds_away"],
@@ -316,6 +346,8 @@ def render_report_html(report: dict[str, Any]) -> str:
     <div><strong>Student:</strong> {html.escape(str(student['name']))} ({html.escape(str(student['id']))})</div>
     <div><strong>Identity Verified:</strong> {html.escape(str(report['identity_verified']))}</div>
     <div><strong>Status:</strong> {html.escape(str(report['status']))}</div>
+    <div><strong>Violations:</strong> {int(report.get('violation_count', len(report['incidents'])))} / {int(report.get('max_violations', 5))}</div>
+    {f"<div><strong>Termination Reason:</strong> {html.escape(str(report['termination_reason']))}</div>" if report.get('termination_reason') else ""}
     <div><strong>Refinement:</strong> {html.escape(ref_status)}</div>
     <div><strong>LLM-Refined Answers:</strong> {html.escape(', '.join(llm_refined_answers) or 'None')}</div>
     <div><strong>Duration:</strong> {report['duration']:.2f}s</div>

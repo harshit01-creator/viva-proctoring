@@ -38,9 +38,29 @@ class SessionEventRequest(BaseModel):
 
 
 class SessionEventResponse(BaseModel):
-    """Response payload confirming an event was logged."""
+    """Response payload confirming an event was logged or debounced."""
 
     status: str
+    violation_count: int = 0
+    max_violations: int = 5
+    warn_at: int = 3
+    warning_level: str = "none"
+    terminated: bool = False
+    termination_reason: str | None = None
+
+
+class SessionEndResponse(BaseModel):
+    """Response payload confirming a session has ended."""
+
+    status: str
+
+
+class RiskConfigOut(BaseModel):
+    """Public violation limit settings returned to student/instructor UIs."""
+
+    max_violations: int
+    warn_at: int
+    strict_mode: bool = True
 
 
 class BrowserIntegritySummaryOut(BaseModel):
@@ -96,6 +116,9 @@ class FrameDebugOut(BaseModel):
     face_count: int
     face_boxes: list[list[int]]
     yaw_degrees: float | None = None
+    pitch_degrees: float | None = None
+    baseline_yaw_degrees: float | None = None
+    gaze_calibrating: bool = False
     seconds_since_last_face: float
     yolo_detections: list[YoloDebugDetectionOut]
     thresholds: dict[str, Any]
@@ -107,6 +130,12 @@ class FrameProcessResponse(BaseModel):
     session_id: str
     flags: list[MonitorFlagOut]
     latency_ms: float
+    violation_count: int = 0
+    max_violations: int = 5
+    warn_at: int = 3
+    warning_level: str = "none"
+    terminated: bool = False
+    termination_reason: str | None = None
     debug: FrameDebugOut | None = None
 
 
@@ -141,6 +170,11 @@ class SessionReportResponse(BaseModel):
     communication_score_avg: float
     per_question: list[QuestionReportOut]
     incidents: list[IncidentOut]
+    violations: list[IncidentOut] = Field(default_factory=list)
+    violation_count: int = 0
+    max_violations: int = 5
+    warn_at: int = 3
+    termination_reason: str | None = None
     grouped_flags: list[str] = Field(default_factory=list)
     browser_integrity: BrowserIntegritySummaryOut = Field(default_factory=BrowserIntegritySummaryOut)
     overall_risk: str
@@ -165,6 +199,9 @@ class SessionSummaryOut(BaseModel):
     subject_score_total: float
     communication_score_avg: float
     incident_count: int
+    violation_count: int = 0
+    max_violations: int = 5
+    termination_reason: str | None = None
     grouped_flags: list[str] = Field(default_factory=list)
     browser_integrity: BrowserIntegritySummaryOut = Field(default_factory=BrowserIntegritySummaryOut)
     overall_risk: str

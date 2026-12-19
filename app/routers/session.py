@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -16,13 +17,25 @@ from app.database import get_db
 from app.flow import advance_flow, init_session_flow
 from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
-from app.monitor import load_monitor_config, process_frame_with_details
+from app.monitor import (
+    load_monitor_config,
+    process_frame_with_details,
+    should_debounce_browser_event,
+)
 from app.refinement import enqueue_answer_refinement
-from app.report import ALLOWED_EVENT_TYPES, build_session_report, render_report_html
+from app.report import (
+    ALLOWED_EVENT_TYPES,
+    build_session_report,
+    compute_warning_level,
+    effective_warn_at,
+    load_report_config,
+    render_report_html,
+)
 from app.schemas import (
     AnswerSubmitRequest,
     AnswerSubmitResponse,
     FrameProcessResponse,
+    SessionEndResponse,
     SessionEventRequest,
     SessionEventResponse,
     SessionReportResponse,
@@ -89,12 +102,62 @@ def _get_session_or_404(db: OrmSession, session_id: str) -> Session:
 
 
 def _ensure_session_not_blocked(session: Session) -> None:
-    """Reject operations on sessions blocked due to failed identity verification."""
+    """Reject operations on sessions blocked due to failed identity or terminated by violations."""
     if session.status == "blocked" or not session.identity_verified:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Session '{session.id}' is blocked due to failed identity verification.",
         )
+    if session.status == "terminated_violations":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "terminated_violations",
+                "message": session.termination_reason or "Exam terminated due to repeated violations.",
+                "status": session.status,
+                "violation_count": int(session.violation_count or 0),
+            },
+        )
+
+
+def _parse_event_timestamp_seconds(timestamp_str: str) -> float:
+    """Parse ISO-8601 timestamp to seconds for deterministic server-side debounce."""
+    try:
+        normalized = timestamp_str.strip().replace("Z", "+00:00")
+        return datetime.fromisoformat(normalized).timestamp()
+    except ValueError:
+        return time.monotonic()
+
+
+def _apply_violation_increment(
+    db: OrmSession,
+    session: Session,
+    increment: int,
+) -> tuple[int, int, int, str, bool, str | None]:
+    """Increment Session.violation_count, auto-terminate at max_violations, and finalize report."""
+    risk_cfg = load_report_config()
+    max_violations = int(risk_cfg.max_violations)
+    warn_at = effective_warn_at(risk_cfg)
+
+    if increment > 0:
+        session.violation_count = int(session.violation_count or 0) + int(increment)
+
+    count = int(session.violation_count or 0)
+    terminated = False
+    if count >= max_violations and session.status != "terminated_violations":
+        session.status = "terminated_violations"
+        session.ended_at = datetime.now(timezone.utc)
+        session.termination_reason = (
+            f"Exam ended automatically after reaching violation limit ({count}/{max_violations})."
+        )
+        terminated = True
+        db.flush()
+        session.report_json = json.dumps(build_session_report(db, session.id, config=risk_cfg))
+    elif session.status == "terminated_violations":
+        terminated = True
+
+    warning_level = compute_warning_level(count, warn_at, max_violations)
+    return count, max_violations, warn_at, warning_level, terminated, session.termination_reason
 
 
 async def _read_bounded_upload(
@@ -348,6 +411,19 @@ def log_session_event(
                 detail="seconds_away must be >= 0.",
             )
 
+    event_ts_s = _parse_event_timestamp_seconds(request.timestamp)
+    if should_debounce_browser_event(session_id, normalized_type, event_ts_s, debounce_seconds=1.5):
+        vcount, max_v, warn_at, warn_lvl, terminated, reason = _apply_violation_increment(db, session, 0)
+        return SessionEventResponse(
+            status="debounced",
+            violation_count=vcount,
+            max_violations=max_v,
+            warn_at=warn_at,
+            warning_level=warn_lvl,
+            terminated=terminated,
+            termination_reason=reason,
+        )
+
     data_json = json.dumps(request.data) if request.data else None
     incident = Incident(
         session_id=session_id,
@@ -359,8 +435,18 @@ def log_session_event(
         data_json=data_json,
     )
     db.add(incident)
+    db.flush()
+    vcount, max_v, warn_at, warn_lvl, terminated, reason = _apply_violation_increment(db, session, 1)
     db.commit()
-    return SessionEventResponse(status="logged")
+    return SessionEventResponse(
+        status="logged",
+        violation_count=vcount,
+        max_violations=max_v,
+        warn_at=warn_at,
+        warning_level=warn_lvl,
+        terminated=terminated,
+        termination_reason=reason,
+    )
 
 
 @router.post("/{session_id}/frame", response_model=FrameProcessResponse)
@@ -393,6 +479,12 @@ async def process_session_frame(
 
     cfg = load_monitor_config()
     flags, inspection = process_frame_with_details(session_id, frame_bgr, db=db, config=cfg)
+    episode_inc = int(inspection.get("episode_increment", 0))
+    vcount, max_v, warn_at, warn_lvl, terminated, reason = _apply_violation_increment(
+        db, session, episode_inc
+    )
+    db.commit()
+
     face_info = inspection["face_info"]
     debug_payload = {
         "frame_width": inspection["frame_width"],
@@ -402,6 +494,9 @@ async def process_session_frame(
         "face_count": face_info["face_count"],
         "face_boxes": face_info["face_boxes"],
         "yaw_degrees": face_info["yaw_degrees"],
+        "pitch_degrees": face_info.get("pitch_degrees"),
+        "baseline_yaw_degrees": face_info.get("baseline_yaw_degrees"),
+        "gaze_calibrating": bool(face_info.get("gaze_calibrating", False)),
         "seconds_since_last_face": inspection["seconds_since_last_face"],
         "yolo_detections": inspection["object_detections"],
         "thresholds": {
@@ -419,6 +514,12 @@ async def process_session_frame(
         session_id=session_id,
         flags=flags,
         latency_ms=inspection["latency_ms"],
+        violation_count=vcount,
+        max_violations=max_v,
+        warn_at=warn_at,
+        warning_level=warn_lvl,
+        terminated=terminated,
+        termination_reason=reason,
         debug=debug_payload,
     )
 
@@ -549,19 +650,23 @@ async def submit_session_answer(
     )
 
 
-@router.post("/{session_id}/end", response_model=SessionEventResponse)
+@router.post("/{session_id}/end", response_model=SessionEndResponse)
 def end_session(
     session_id: str,
     db: OrmSession = Depends(get_db),
-) -> SessionEventResponse:
+) -> SessionEndResponse:
     """Mark an active viva session as completed and record its end timestamp."""
     session = _get_session_or_404(db, session_id)
-    _ensure_session_not_blocked(session)
-    if session.status != "completed":
+    if session.status == "blocked" or not session.identity_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Session '{session.id}' is blocked due to failed identity verification.",
+        )
+    if session.status not in ("completed", "terminated_violations"):
         session.status = "completed"
         session.ended_at = datetime.now(timezone.utc)
         db.commit()
-    return SessionEventResponse(status="ended")
+    return SessionEndResponse(status="ended")
 
 
 @router.get("/{session_id}/report", response_model=SessionReportResponse)

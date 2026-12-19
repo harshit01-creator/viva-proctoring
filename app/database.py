@@ -33,6 +33,14 @@ def init_db() -> None:
         sess_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(sessions)").fetchall()]
         if sess_cols and "report_json" not in sess_cols:
             conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN report_json TEXT")
+        if sess_cols and "violation_count" not in sess_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE sessions ADD COLUMN violation_count INTEGER NOT NULL DEFAULT 0"
+            )
+        if sess_cols and "termination_reason" not in sess_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE sessions ADD COLUMN termination_reason VARCHAR(256)"
+            )
         inc_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(incidents)").fetchall()]
         if inc_cols and "latency_ms" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN latency_ms FLOAT")

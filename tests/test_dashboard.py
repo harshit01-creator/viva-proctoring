@@ -85,11 +85,19 @@ def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) 
     assert "getUserMedia" in demo_html
     assert "/frame" in demo_html
     assert "/answer" in demo_html
-    assert "500" in demo_html
+    assert "/risk/config" in demo_html
     assert "2000" in demo_html
     assert "refining..." in demo_html
-    assert "debug-toggle" in demo_html
-    assert "debug-overlay" in demo_html
-    assert "/monitor/config" in demo_html
-    assert "/stt/config" in demo_html
-    assert "cfg-conf-phone" in demo_html
+    assert "debug-toggle" not in demo_html
+    assert "cfg-conf-phone" not in demo_html
+
+    tools_resp = dashboard_client.get("/dashboard/tools")
+    assert tools_resp.status_code == 200
+    tools_html = tools_resp.text
+    assert "https://cdn" not in tools_html.lower()
+    assert "debug-toggle" in tools_html
+    assert "debug-overlay" in tools_html
+    assert "/monitor/config" in tools_html
+    assert "/stt/config" in tools_html
+    assert "cfg-conf-phone" in tools_html
+    assert "/dashboard/tools" in dash_html

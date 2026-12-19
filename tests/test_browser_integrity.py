@@ -204,14 +204,11 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
     """Live session demo page embeds strict exam lock states, beep alert, overlay, and unlock hooks."""
     html = integrity_client.get("/dashboard/session-demo").text
     for expected in (
-        "browser-lock-toggle",
-        "Browser lock",
-        "beep-toggle",
-        "Beep alerts",
         "sessionState",
         "End Session",
         "Return to fullscreen to continue",
         "Session ended - you may now leave this page",
+        "Your exam was ended because of repeated violations",
         "Re-enter Fullscreen",
         "Leaving the exam window was recorded",
         "requestFullscreen",
@@ -242,3 +239,26 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
         "1500",
     ):
         assert expected in html
+
+    for removed in (
+        "browser-lock-toggle",
+        "Browser lock",
+        "beep-toggle",
+        "Beep alerts",
+        "debug-toggle",
+        "debug-overlay",
+        "cfg-conf-phone",
+        "VIVA_DEV_MODE",
+    ):
+        assert removed not in html
+
+
+def test_server_dev_mode_disables_strict_mode_without_exposing_to_student_ui(
+    integrity_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """VIVA_DEV_MODE=1 flips strict_mode server-side for rehearsal while absent from student HTML."""
+    assert integrity_client.get("/risk/config").json()["strict_mode"] is True
+    monkeypatch.setenv("VIVA_DEV_MODE", "1")
+    assert integrity_client.get("/risk/config").json()["strict_mode"] is False
+    assert "VIVA_DEV_MODE" not in integrity_client.get("/dashboard/session-demo").text

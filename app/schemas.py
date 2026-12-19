@@ -60,6 +60,7 @@ class RiskConfigOut(BaseModel):
 
     max_violations: int
     warn_at: int
+    frame_interval_ms: int = 300
     strict_mode: bool = True
 
 

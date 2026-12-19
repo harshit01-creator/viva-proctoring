@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Instructor Debug &amp; Config Tools - Offline Viva Proctoring</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; }
+    header {
+      background: #0f172a; color: #fff; padding: 1rem 1.5rem;
+      display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+    }
+    header nav a { color: #93c5fd; text-decoration: none; margin-left: 1rem; }
+    main { max-width: 1180px; margin: 1.25rem auto; padding: 0 1rem 2rem; display: grid; grid-template-columns: 1.1fr 1fr; gap: 1.25rem; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1rem 1.2rem; }
+    .video-wrap { position: relative; width: 100%; background: #0f172a; border-radius: 8px; overflow: hidden; }
+    video { width: 100%; border-radius: 8px; background: #0f172a; max-height: 360px; object-fit: contain; display: block; }
+    #debug-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+    .debug-box { background: #0f172a; color: #e2e8f0; font-family: ui-monospace, monospace; font-size: 0.78rem; padding: 0.65rem 0.8rem; border-radius: 6px; margin-top: 0.6rem; line-height: 1.5; }
+    .cfg-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.6rem; margin-top: 0.5rem; }
+    label { display: block; font-size: 0.8rem; font-weight: 600; margin-top: 0.45rem; }
+    input, select { width: 100%; padding: 0.42rem; margin-top: 0.2rem; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    button { margin-top: 0.75rem; background: #1d4ed8; color: #fff; border: none; padding: 0.5rem 0.9rem; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    button.danger { background: #dc2626; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .flag-pill { display: inline-block; background: #fee2e2; color: #991b1b; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; margin: 0.2rem; }
+    .ok-pill { display: inline-block; background: #dcfce7; color: #166534; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Instructor Debug &amp; Calibration Tools</strong>
+    <nav>
+      <a href="/dashboard">Instructor Dashboard</a>
+      <a href="/dashboard/session-demo">Student Demo Page</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Live Monitor Debug Preview</h2>
+      <div class="video-wrap">
+        <video id="webcam" autoplay muted playsinline></video>
+        <canvas id="debug-overlay"></canvas>
+      </div>
+      <canvas id="snap-canvas" style="display:none;"></canvas>
+
+      <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
+        <button id="btn-start-dbg" type="button" onclick="startDebugRun()">Start Debug Preview</button>
+        <button id="btn-stop-dbg" type="button" class="danger" onclick="stopDebugRun()" disabled>Stop Preview</button>
+        <label for="debug-toggle" style="display:inline-flex;align-items:center;gap:0.4rem;margin:0.75rem 0 0;cursor:pointer;">
+          <input id="debug-toggle" type="checkbox" checked style="width:auto;margin:0;" onchange="onDebugToggle()" />
+          <span>Draw Debug Overlay</span>
+        </label>
+      </div>
+      <div id="live-flags" style="margin-top:0.6rem;"><span class="ok-pill">Preview idle</span></div>
+      <div id="debug-metrics" class="debug-box">Click Start Debug Preview to inspect YOLO boxes, head yaw/pitch, baseline, and frame latency.</div>
+    </section>
+
+    <section class="card">
+      <h2>Live Monitor &amp; STT Configuration</h2>
+      <div class="cfg-grid">
+        <div><label for="cfg-conf-phone">YOLO Phone Conf</label><input id="cfg-conf-phone" type="number" step="0.05" min="0.05" max="1" /></div>
+        <div><label for="cfg-conf-laptop">YOLO Laptop Conf</label><input id="cfg-conf-laptop" type="number" step="0.05" min="0.05" max="1" /></div>
+        <div><label for="cfg-conf-book">YOLO Book Conf</label><input id="cfg-conf-book" type="number" step="0.05" min="0.05" max="1" /></div>
+        <div><label for="cfg-imgsz">YOLO imgsz</label><input id="cfg-imgsz" type="number" step="32" min="160" max="1280" /></div>
+        <div><label for="cfg-consec">Consecutive / 2-of-3 Hits</label><input id="cfg-consec" type="number" step="1" min="1" max="10" /></div>
+        <div><label for="cfg-interval">Frame Interval (ms)</label><input id="cfg-interval" type="number" step="50" min="100" max="5000" /></div>
+        <div><label for="cfg-noface">No Face Seconds</label><input id="cfg-noface" type="number" step="0.5" min="0.5" max="30" /></div>
+        <div><label for="cfg-yaw">Gaze Yaw (deg)</label><input id="cfg-yaw" type="number" step="1" min="5" max="90" /></div>
+        <div><label for="cfg-gazesec">Gaze Away Seconds</label><input id="cfg-gazesec" type="number" step="0.5" min="0.5" max="30" /></div>
+        <div><label for="cfg-multiconfirm">Multiple Faces Confirm Frames</label><input id="cfg-multiconfirm" type="number" step="1" min="1" max="10" /></div>
+        <div>
+          <label for="cfg-stt-model">Whisper Model (int8)</label>
+          <select id="cfg-stt-model">
+            <option value="base">base (int8)</option>
+            <option value="small">small (int8)</option>
+          </select>
+        </div>
+        <div><label for="cfg-yolo-model">YOLO Weights Path</label><input id="cfg-yolo-model" type="text" /></div>
+      </div>
+      <button id="btn-save-cfg" type="button" onclick="saveLiveConfig()">Save Config to disk</button>
+      <span id="cfg-save-status" style="margin-left:0.5rem;font-size:0.85rem;color:#0f766e;"></span>
+    </section>
+  </main>
+
+  <script>
+    let mediaStream = null;
+    let debugSessionId = null;
+    let frameTimer = null;
+    let frameInFlight = false;
+    let currentMonitorCfg = null;
+    const CAPTURE_JPEG_QUALITY = 0.88;
+
+    async function initMedia() {
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280, min: 640 }, height: { ideal: 720, min: 480 } },
+          audio: false,
+        });
+        document.getElementById("webcam").srcObject = mediaStream;
+      } catch (err) {
+        document.getElementById("debug-metrics").textContent = "Camera unavailable: " + err.message;
+      }
+    }
+
+    async function loadLiveConfig() {
+      try {
+        const [monRes, sttRes] = await Promise.all([fetch("/monitor/config"), fetch("/stt/config")]);
+        if (monRes.ok) {
+          const cfg = await monRes.json();
+          currentMonitorCfg = cfg;
+          const cls = cfg.yolo_class_conf || {};
+          document.getElementById("cfg-conf-phone").value = cls["cell phone"] ?? cfg.yolo_conf;
+          document.getElementById("cfg-conf-laptop").value = cls["laptop"] ?? cfg.yolo_conf;
+          document.getElementById("cfg-conf-book").value = cls["book"] ?? cfg.yolo_conf;
+          document.getElementById("cfg-imgsz").value = cfg.yolo_imgsz;
+          document.getElementById("cfg-consec").value = cfg.consecutive_object_detections;
+          document.getElementById("cfg-interval").value = cfg.frame_interval_ms;
+          document.getElementById("cfg-noface").value = cfg.no_face_seconds;
+          document.getElementById("cfg-yaw").value = cfg.gaze_yaw_threshold_degrees;
+          document.getElementById("cfg-gazesec").value = cfg.gaze_away_seconds;
+          document.getElementById("cfg-multiconfirm").value = cfg.multiple_faces_confirm_frames;
+          document.getElementById("cfg-yolo-model").value = cfg.yolo_model_path;
+        }
+        if (sttRes.ok) {
+          const sttCfg = await sttRes.json();
+          document.getElementById("cfg-stt-model").value = sttCfg.model_size || "base";
+        }
+      } catch (_) {}
+    }
+
+    async function saveLiveConfig() {
+      const base = currentMonitorCfg || {};
+      const payload = {
+        ...base,
+        yolo_model_path: document.getElementById("cfg-yolo-model").value.trim() || "data/models/yolov8s.pt",
+        yolo_imgsz: Number(document.getElementById("cfg-imgsz").value),
+        yolo_conf: Number(document.getElementById("cfg-conf-phone").value),
+        yolo_class_conf: {
+          "cell phone": Number(document.getElementById("cfg-conf-phone").value),
+          "laptop": Number(document.getElementById("cfg-conf-laptop").value),
+          "book": Number(document.getElementById("cfg-conf-book").value),
+        },
+        consecutive_object_detections: Number(document.getElementById("cfg-consec").value),
+        frame_interval_ms: Number(document.getElementById("cfg-interval").value),
+        no_face_seconds: Number(document.getElementById("cfg-noface").value),
+        gaze_yaw_threshold_degrees: Number(document.getElementById("cfg-yaw").value),
+        gaze_away_seconds: Number(document.getElementById("cfg-gazesec").value),
+        multiple_faces_confirm_frames: Number(document.getElementById("cfg-multiconfirm").value),
+      };
+      const sttPayload = {
+        model_size: document.getElementById("cfg-stt-model").value,
+        compute_type: "int8",
+        device: "cpu",
+      };
+      const [mRes, sRes] = await Promise.all([
+        fetch("/monitor/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+        fetch("/stt/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sttPayload) }),
+      ]);
+      const st = document.getElementById("cfg-save-status");
+      if (mRes.ok && sRes.ok) {
+        currentMonitorCfg = await mRes.json();
+        if (debugSessionId && frameTimer) {
+          clearInterval(frameTimer);
+          frameTimer = setInterval(sendDebugFrame, currentMonitorCfg.frame_interval_ms || 300);
+        }
+        st.textContent = "Saved!";
+      } else {
+        st.textContent = "Save failed";
+      }
+    }
+
+    function onDebugToggle() {
+      const enabled = document.getElementById("debug-toggle").checked;
+      document.getElementById("debug-metrics").style.display = enabled ? "block" : "none";
+      const overlay = document.getElementById("debug-overlay");
+      if (!enabled) overlay.getContext("2d").clearRect(0, 0, overlay.width, overlay.height);
+    }
+
+    function renderDebugOverlay(debug, latencyMs) {
+      const enabled = document.getElementById("debug-toggle").checked;
+      const overlay = document.getElementById("debug-overlay");
+      const video = document.getElementById("webcam");
+      const ctx = overlay.getContext("2d");
+      if (!enabled || !debug) {
+        ctx.clearRect(0, 0, overlay.width, overlay.height);
+        return;
+      }
+      const dispW = video.clientWidth || 640;
+      const dispH = video.clientHeight || 480;
+      overlay.width = dispW;
+      overlay.height = dispH;
+      ctx.clearRect(0, 0, dispW, dispH);
+      const sx = dispW / Math.max(debug.frame_width || 1, 1);
+      const sy = dispH / Math.max(debug.frame_height || 1, 1);
+      ctx.font = "bold 12px ui-monospace, monospace";
+      for (const box of (debug.face_boxes || [])) {
+        const [x1, y1, x2, y2] = box;
+        ctx.strokeStyle = debug.face_count === 1 ? "#22c55e" : "#f97316";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([]);
+        ctx.strokeRect(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy);
+      }
+      for (const det of (debug.yolo_detections || [])) {
+        const [x1, y1, x2, y2] = det.bbox;
+        const above = det.above_threshold;
+        ctx.strokeStyle = above ? "#ef4444" : "#9ca3af";
+        ctx.fillStyle = above ? "#ef4444" : "#9ca3af";
+        ctx.lineWidth = above ? 2.5 : 1.5;
+        ctx.setLineDash(above ? [] : [5, 4]);
+        ctx.strokeRect(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy);
+        ctx.fillText(`${det.label} ${Number(det.confidence).toFixed(2)} (th=${Number(det.threshold).toFixed(2)})`, x1 * sx, Math.max(14, y1 * sy - 5));
+      }
+      ctx.setLineDash([]);
+      const th = debug.thresholds || {};
+      const cls = th.yolo_class_conf || {};
+      const yawTxt = debug.yaw_degrees != null ? `${Number(debug.yaw_degrees).toFixed(1)} deg` : "N/A";
+      const pitchTxt = debug.pitch_degrees != null ? `${Number(debug.pitch_degrees).toFixed(1)} deg` : "N/A";
+      const baseTxt = debug.baseline_yaw_degrees != null ? `${Number(debug.baseline_yaw_degrees).toFixed(1)} deg` : (debug.gaze_calibrating ? "calibrating" : "N/A");
+      document.getElementById("debug-metrics").innerHTML =
+        `<div><strong>Faces:</strong> ${debug.face_count} | <strong>Yaw:</strong> ${yawTxt} (base=${baseTxt}) | <strong>Pitch:</strong> ${pitchTxt} | <strong>No-Face:</strong> ${Number(debug.seconds_since_last_face).toFixed(2)}s | <strong>Latency:</strong> ${Number(latencyMs).toFixed(1)} ms</div>` +
+        `<div><strong>Frame:</strong> ${debug.frame_width}x${debug.frame_height} (${debug.frame_bytes} B, q=${debug.jpeg_quality ?? "?"}) | <strong>YOLO Detections:</strong> ${(debug.yolo_detections || []).length}</div>` +
+        `<div><strong>Thresholds:</strong> phone&gt;=${cls["cell phone"] ?? "?"}, laptop&gt;=${cls["laptop"] ?? "?"}, book&gt;=${cls["book"] ?? "?"} | imgsz=${th.yolo_imgsz} | interval=${th.frame_interval_ms}ms | yaw&gt;${th.gaze_yaw_threshold_degrees}deg (${th.gaze_away_seconds}s)</div>`;
+    }
+
+    function captureFrameBlob() {
+      const video = document.getElementById("webcam");
+      const canvas = document.getElementById("snap-canvas");
+      let w = video.videoWidth || 640;
+      let h = video.videoHeight || 480;
+      if (w < 640 || h < 480) {
+        const scale = Math.max(640 / Math.max(w, 1), 480 / Math.max(h, 1));
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+      }
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+      return new Promise(resolve => canvas.toBlob(
+        blob => resolve({ blob, width: w, height: h, jpegQuality: CAPTURE_JPEG_QUALITY }),
+        "image/jpeg",
+        CAPTURE_JPEG_QUALITY
+      ));
+    }
+
+    async function sendDebugFrame() {
+      if (!debugSessionId || frameInFlight) return;
+      frameInFlight = true;
+      try {
+        const captured = await captureFrameBlob();
+        const form = new FormData();
+        form.append("frame", captured.blob, "debug.jpg");
+        form.append("jpeg_quality", String(captured.jpegQuality));
+        const res = await fetch(`/session/${encodeURIComponent(debugSessionId)}/frame`, { method: "POST", body: form });
+        if (!res.ok) return;
+        const data = await res.json();
+        renderDebugOverlay(data.debug, data.latency_ms);
+        const flagsDiv = document.getElementById("live-flags");
+        if (data.flags && data.flags.length) {
+          flagsDiv.innerHTML = data.flags.map(f => `<span class="flag-pill">${f.type} (${Number(f.confidence).toFixed(2)})</span>`).join("");
+        } else {
+          flagsDiv.innerHTML = `<span class="ok-pill">Clean frame (${data.latency_ms} ms)</span>`;
+        }
+      } finally {
+        frameInFlight = false;
+      }
+    }
+
+    async function startDebugRun() {
+      const res = await fetch("/session/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ student_id: "debug-tools-preview", question_set_id: "dbms-quick" }),
+      });
+      if (!res.ok) return;
+      debugSessionId = (await res.json()).session_id;
+      document.getElementById("btn-start-dbg").disabled = true;
+      document.getElementById("btn-stop-dbg").disabled = false;
+      const ms = (currentMonitorCfg && currentMonitorCfg.frame_interval_ms) || 300;
+      frameTimer = setInterval(sendDebugFrame, ms);
+    }
+
+    async function stopDebugRun() {
+      if (frameTimer) { clearInterval(frameTimer); frameTimer = null; }
+      if (debugSessionId) {
+        const sid = debugSessionId;
+        debugSessionId = null;
+        await fetch(`/session/${encodeURIComponent(sid)}/end`, { method: "POST" }).catch(() => {});
+      }
+      document.getElementById("btn-start-dbg").disabled = false;
+      document.getElementById("btn-stop-dbg").disabled = true;
+      document.getElementById("live-flags").innerHTML = `<span class="ok-pill">Preview stopped</span>`;
+    }
+
+    initMedia();
+    loadLiveConfig();
+  </script>
+</body>
+</html>

@@ -9,6 +9,8 @@ services:
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - VIVA_DB_PATH=/app/data/db/viva_proctoring.db
+      # Rehearsal only: uncomment to disable fullscreen lock and alert beeps
+      # - VIVA_DEV_MODE=1
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

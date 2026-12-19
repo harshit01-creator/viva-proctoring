@@ -93,3 +93,10 @@ def live_session_demo() -> HTMLResponse:
     """Serve the offline browser webcam/mic live proctoring demo screen."""
     html_text = (STATIC_DIR / "session_demo.html").read_text(encoding="utf-8")
     return HTMLResponse(content=html_text)
+
+
+@router.get("/dashboard/tools", response_class=HTMLResponse)
+def instructor_tools_page() -> HTMLResponse:
+    """Serve the instructor-only debug overlay and live threshold configuration page."""
+    html_text = (STATIC_DIR / "tools.html").read_text(encoding="utf-8")
+    return HTMLResponse(content=html_text)

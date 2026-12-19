@@ -254,3 +254,19 @@ Measured via `scripts/load_test.py` against a local single-node `uvicorn` instan
 | **`20`** | `419` | `4,803.87` | `6,506.24` | `16,071.92` | `similarity_fallback: 38, queue: 22` | `82.6% / 97.3%` | `72.6% / 73.6%` | `2` (`frame_ReadError`) |
 
 - **Measured safe ceiling:** **`N = 5` concurrent sessions** is the highest concurrency tier on this single CPU host keeping `p95` frame latency under `2,000 ms` (`1,447.15 ms`) with `0` errors. Above `N = 5`, single-node vision inference saturates CPU, and the PS1 Adaptive Router automatically protects the server by routing LLM checks to `similarity_fallback` and `queue`.
+
+## 12. Open-Vocabulary Notebook Experiment (`YOLO-World small`, `yolov8s-worldv2.pt`)
+Evaluated offline (`imgsz=640`, prompts `["notebook", "book", "paper", "open book"]`, `2-of-3` confirmation) as an extra pass alongside the active `YOLOv8s` detector on `v1`, `v2`, and `v3`:
+
+| Clip | Current `YOLOv8s` Flags | `YOLO-World (conf=0.25)` Flags / Hits | `YOLO-World (conf=0.35)` Flags / Hits | Combined Avg Latency (`ms`) |
+|---|---|---|---|---:|
+| `v1/normal_1..3` (3 clips) | `[]` (`0` FA) | `0` FA (`[]`) | `0` FA (`[]`) | `277.9–296.5` |
+| `v1/book` | `['cell_phone']` | `3` flags (`notebook` `0.42–0.49`, `book` `0.36–0.62`) | `2` flags | `264.3` / `283.0` |
+| `v2/normal_1..3` (3 clips) | `[]` (`0` FA) | `0` FA (`[]`) | `0` FA (`[]`) | `279.7–319.2` |
+| `v2/book` | `[]` (missed) | **`0` flags** (single `0.31` hit) | **`0` flags** (`[]`) | `285.2` / `304.7` |
+| `v3/normal_1..2` (2 clips) | `[]` (`0` FA) | `0` FA (`[]`) | `0` FA (`[]`) | `281.5–298.9` |
+| `v3/notebook_closed` | `['book']` (already detected) | `5` flags (`book` `0.31–0.75`) | `4` flags | `285.8` / `294.5` |
+| `v3/notebook_open` | `['book', 'gaze_away']` (already detected) | **`0` flags** (single `0.34` hit) | **`0` flags** (`[]`) | `291.6` / `299.5` |
+| `v3/book_open` | `[]` (missed) | **`0` flags** (`[]`) | **`0` flags** (`[]`) | `286.0` / `288.0` |
+
+- **Decision (`NOT ADOPTED`):** Although false alarms stayed `0` and combined avg latency stayed under `400 ms` (`252.1–319.2 ms`), `YOLO-World small` did **not** improve `notebook_open` (`0` flags vs `YOLOv8s` already detecting `book`) or `book_open` (`0` flags at both `0.25` and `0.35`, and `0` flags on `v2/book`). Per the adoption rule, we keep `YOLOv8s` (`imgsz=640`) + conditional 2x lower-half pass without adding `338 MB` CLIP + `24.7 MB` `yolov8s-worldv2.pt` overhead, and retain `book_open` / `v2/book` misses as documented limits.

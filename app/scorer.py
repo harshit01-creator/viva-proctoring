@@ -1,4 +1,4 @@
-"""Concept-based answer scorer (MiniLM + alt_phrases + Ollama judge) and communication scorer."""
+"""Concept-based answer scorer (keyword-candidate + MiniLM + Ollama judge) and comm scorer."""
 
 from __future__ import annotations
 
@@ -25,6 +25,32 @@ class ScorerConfig(BaseModel):
     """Configurable thresholds and model settings for answer scoring."""
 
     minilm_model_name: str = Field(default="all-MiniLM-L6-v2")
+    keyword_min_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
+    negation_window_words: int = Field(default=6, ge=1)
+    negation_patterns: list[str] = Field(
+        default_factory=lambda: [
+            "not",
+            "no",
+            "never",
+            "increases",
+            "instead of",
+            "opposite",
+            "without",
+            "doesn't",
+            "don't",
+            "cannot",
+            "can't",
+            "violate",
+            "deletes",
+            "drops",
+            "disappears",
+            "overwrite",
+            "maximize",
+            "merge",
+            "partial",
+            "interfere",
+        ]
+    )
     covered_threshold: float = Field(default=0.60, ge=0.0, le=1.0)
     borderline_min_threshold: float = Field(default=0.40, ge=0.0, le=1.0)
     fallback_borderline_threshold: float = Field(default=0.50, ge=0.0, le=1.0)
@@ -107,13 +133,95 @@ def _split_sentences(transcript: str) -> list[str]:
     return [stripped] if stripped else []
 
 
-def _match_keywords(transcript_lower: str, keywords: list[str]) -> bool:
-    """Check case-insensitive word-boundary keyword presence in transcript."""
-    for keyword in keywords:
-        pattern = rf"\b{re.escape(keyword.lower().strip())}\b"
-        if re.search(pattern, transcript_lower):
-            return True
-    return False
+def _split_clauses(transcript: str) -> list[str]:
+    """Split compound sentences into clauses when both sides have at least 3 words."""
+    clauses: list[str] = []
+    for sentence in _split_sentences(transcript):
+        # First split on semicolons, then iteratively split on ', ' or conjunctions
+        # only when both resulting halves contain >= 3 word tokens.
+        queue = [s.strip() for s in sentence.split(";") if s.strip()]
+        while queue:
+            chunk = queue.pop(0)
+            split_done = False
+            for match in re.finditer(r",\s+|\s+(?:and|while|whereas)\s+", chunk, flags=re.IGNORECASE):
+                left = chunk[: match.start()].strip()
+                right = chunk[match.end() :].strip()
+                if len(re.findall(r"[A-Za-z0-9']+", left)) >= 4 and len(
+                    re.findall(r"[A-Za-z0-9']+", right)
+                ) >= 4:
+                    queue.insert(0, right)
+                    queue.insert(0, left)
+                    split_done = True
+                    break
+            if not split_done and chunk:
+                clauses.append(chunk)
+    return clauses or _split_sentences(transcript)
+
+
+def _find_keyword_sentence_indices(
+    sentences: list[str],
+    keywords: list[str],
+) -> list[tuple[int, list[str]]]:
+    """Return (sentence_index, matched_keywords) for sentences containing concept keywords."""
+    matches: list[tuple[int, list[str]]] = []
+    for idx, sentence in enumerate(sentences):
+        lower = sentence.lower()
+        hit_kws: list[str] = []
+        for keyword in keywords:
+            kw_clean = keyword.lower().strip()
+            if not kw_clean:
+                continue
+            if re.search(rf"\b{re.escape(kw_clean)}\b", lower):
+                hit_kws.append(kw_clean)
+        if hit_kws:
+            matches.append((idx, hit_kws))
+    return matches
+
+
+def _token_indices_for_phrase(
+    token_spans: list[tuple[int, int]],
+    sentence_lower: str,
+    phrase: str,
+) -> list[int]:
+    """Return word-token indices corresponding to regex word-boundary matches of phrase."""
+    indices: list[int] = []
+    for m in re.finditer(rf"\b{re.escape(phrase.lower().strip())}\b", sentence_lower):
+        start_c, end_c = m.start(), m.end()
+        for tok_idx, (t_start, t_end) in enumerate(token_spans):
+            if t_start < end_c and t_end > start_c:
+                indices.append(tok_idx)
+    return indices
+
+
+def _has_nearby_negation(
+    sentence: str,
+    matched_keywords: list[str],
+    negation_patterns: list[str],
+    window_words: int,
+) -> bool:
+    """Return True if any negation/contradiction pattern appears within window_words of a keyword."""
+    if not matched_keywords or not negation_patterns:
+        return False
+    lower = sentence.lower()
+    token_spans = [(m.start(), m.end()) for m in re.finditer(r"[a-z0-9']+", lower)]
+    if not token_spans:
+        return False
+
+    kw_indices: list[int] = []
+    for kw in matched_keywords:
+        kw_indices.extend(_token_indices_for_phrase(token_spans, lower, kw))
+    if not kw_indices:
+        return False
+
+    neg_indices: list[int] = []
+    for pat in negation_patterns:
+        neg_indices.extend(_token_indices_for_phrase(token_spans, lower, pat))
+
+    return any(
+        abs(n_idx - k_idx) <= window_words
+        for k_idx in kw_indices
+        for n_idx in neg_indices
+    )
 
 
 def _encode_normalized(model: Any, texts: list[str]) -> np.ndarray:
@@ -136,17 +244,19 @@ def _snapshot_router_load() -> tuple[float, float]:
     return float(metrics["ram_percent"]), float(metrics["cpu_percent"])
 
 
-def _judge_borderline_with_ollama(
-    transcript: str,
+def _judge_with_ollama(
+    sentence: str,
     concept_text: str,
     config: ScorerConfig,
 ) -> tuple[bool, str]:
-    """Ask local Ollama qwen2.5:3b (temperature 0) whether a borderline concept is covered."""
+    """Ask local Ollama qwen2.5:3b (temperature 0) whether student sentence states concept."""
     prompt = (
-        "You are grading a technical viva answer strictly.\n"
-        f'Concept required: "{concept_text}"\n'
-        f'Student transcript: "{transcript}"\n'
-        'Reply ONLY with JSON matching {"covered": boolean, "evidence": "<short phrase>"}.'
+        f"Concept: {concept_text}.\n"
+        f"Student sentence: {sentence}.\n"
+        "Does the student state or paraphrase this concept accurately?\n"
+        "- Reply covered=true if the student expresses the core idea (no extra detail needed).\n"
+        "- Reply covered=false if it is contradicted, reversed, or only the keyword is mentioned without the meaning.\n"
+        'JSON only: {"covered": bool, "reason": "<short>"}'
     )
     client = ollama.Client(timeout=config.ollama_timeout_seconds)
     response = client.chat(
@@ -159,24 +269,68 @@ def _judge_borderline_with_ollama(
     parsed = json.loads(content)
     if "covered" not in parsed or not isinstance(parsed["covered"], bool):
         raise ValueError("Ollama JSON response missing boolean 'covered' field.")
-    evidence = str(parsed.get("evidence", ""))
-    return parsed["covered"], evidence
+    reason = str(parsed.get("reason", parsed.get("evidence", "")))
+    return parsed["covered"], reason
+
+
+def _resolve_keyword_candidate_via_judge(
+    sentence: str,
+    concept_text: str,
+    has_negation: bool,
+    config: ScorerConfig,
+) -> tuple[bool, str, str | None]:
+    """Route a suspicious keyword candidate (negation or low sim) to LLM judge or safe reject."""
+    decision = router.route_request("llm_judge")
+    routed_to = decision["routed_to"]
+    ram, cpu = _snapshot_router_load()
+    reject_prefix = "keyword_rejected_negation" if has_negation else "keyword_rejected_low_sim"
+
+    if routed_to == "full_llm":
+        try:
+            covered, reason = _judge_with_ollama(sentence, concept_text, config)
+            logger.info(
+                "Keyword candidate judged via Ollama '%s' (RAM=%.1f%%, CPU=%.1f%%, covered=%s)",
+                config.ollama_model,
+                ram,
+                cpu,
+                covered,
+            )
+            if covered:
+                return True, "llm_verified", reason
+            via_label = "llm_contradiction" if has_negation else "llm_rejected_low_sim"
+            return False, via_label, reason
+        except Exception as exc:
+            logger.warning(
+                "Ollama unreachable on keyword candidate; rejecting safely (RAM=%.1f%%, CPU=%.1f%%): %s",
+                ram,
+                cpu,
+                exc,
+            )
+            return False, f"{reject_prefix}_ollama_down(ram={ram:.1f}%,cpu={cpu:.1f}%)", f"ollama_error: {exc}"
+
+    logger.info(
+        "Router '%s' forced safe rejection for keyword candidate (RAM=%.1f%%, CPU=%.1f%%)",
+        routed_to,
+        ram,
+        cpu,
+    )
+    return False, f"{reject_prefix}(router={routed_to},ram={ram:.1f}%,cpu={cpu:.1f}%)", None
 
 
 def _resolve_borderline(
-    transcript: str,
+    sentence: str,
     concept_text: str,
     similarity: float,
     config: ScorerConfig,
 ) -> tuple[bool, str, str | None]:
-    """Resolve borderline concept via Adaptive Resource Router and optional Ollama judge."""
+    """Resolve semantic borderline concept (0.40-0.60) via Adaptive Resource Router."""
     decision = router.route_request("llm_judge")
     routed_to = decision["routed_to"]
     ram, cpu = _snapshot_router_load()
 
     if routed_to == "full_llm":
         try:
-            covered, evidence = _judge_borderline_with_ollama(transcript, concept_text, config)
+            covered, reason = _judge_with_ollama(sentence, concept_text, config)
             logger.info(
                 "Borderline concept judged via Ollama '%s' (RAM=%.1f%%, CPU=%.1f%%, covered=%s)",
                 config.ollama_model,
@@ -184,7 +338,7 @@ def _resolve_borderline(
                 cpu,
                 covered,
             )
-            return covered, "ollama_llm", evidence
+            return covered, ("ollama_llm" if covered else "llm_contradiction"), reason
         except Exception as exc:
             logger.warning(
                 "Ollama unreachable/failed; forced similarity fallback (RAM=%.1f%%, CPU=%.1f%%): %s",
@@ -217,7 +371,7 @@ def score_answer(
     question: dict[str, Any],
     config: ScorerConfig | None = None,
 ) -> dict[str, Any]:
-    """Score a student answer against a question's concepts across 3 verification layers."""
+    """Score a student answer using keyword-candidate + MiniLM + Ollama judge layers."""
     cfg = config or load_scorer_config()
     concepts = question.get("concepts", [])
     max_marks = float(question.get("max_marks", 0))
@@ -239,10 +393,9 @@ def score_answer(
             ],
         }
 
-    transcript_lower = cleaned.lower()
-    sentences = _split_sentences(cleaned)
-    sentence_vecs: np.ndarray | None = None
-    model: Any = None
+    sentences = _split_clauses(cleaned)
+    model = _get_minilm_model(cfg.minilm_model_name)
+    sentence_vecs = _encode_normalized(model, sentences)
 
     results: list[dict[str, Any]] = []
     earned_marks = 0.0
@@ -254,41 +407,52 @@ def score_answer(
         concept_marks = float(concept.get("marks", 0))
         keywords = [str(kw) for kw in concept.get("keywords", [])]
 
-        # Layer 1: fast deterministic keyword check.
-        if _match_keywords(transcript_lower, keywords):
-            results.append(
-                {
-                    "id": concept_id,
-                    "covered": True,
-                    "via": "keyword",
-                    "similarity": 1.0,
-                    "evidence": None,
-                }
-            )
-            earned_marks += concept_marks
-            continue
-
-        # Layer 2: MiniLM similarity against concept text AND all alt_phrases (take max).
-        if model is None:
-            model = _get_minilm_model(cfg.minilm_model_name)
-        if sentence_vecs is None:
-            sentence_vecs = _encode_normalized(model, sentences)
-
         targets = [concept_text, *alt_phrases]
         target_vecs = _encode_normalized(model, targets)
-        raw_sim = float(np.max(sentence_vecs @ target_vecs.T))
-        similarity = round(max(0.0, min(1.0, raw_sim)), 4)
+        sim_matrix = sentence_vecs @ target_vecs.T  # shape: (num_sentences, num_targets)
+        sent_max_sims = np.max(sim_matrix, axis=1)
 
+        kw_hits = _find_keyword_sentence_indices(sentences, keywords)
         evidence: str | None = None
-        if similarity >= cfg.covered_threshold:
-            covered = True
-            via = "minilm"
-        elif similarity < cfg.borderline_min_threshold:
-            covered = False
-            via = "missed"
+
+        if kw_hits:
+            # Layer 1: keyword candidate verified by sentence semantic similarity + negation window.
+            best_idx, best_kws = max(kw_hits, key=lambda pair: float(sent_max_sims[pair[0]]))
+            matched_sentence = sentences[best_idx]
+            similarity = round(max(0.0, min(1.0, float(sent_max_sims[best_idx]))), 4)
+            has_neg = _has_nearby_negation(
+                matched_sentence,
+                best_kws,
+                cfg.negation_patterns,
+                cfg.negation_window_words,
+            )
+
+            if similarity >= cfg.keyword_min_similarity and not has_neg:
+                covered = True
+                via = "keyword+semantic"
+            else:
+                covered, via, evidence = _resolve_keyword_candidate_via_judge(
+                    matched_sentence,
+                    concept_text,
+                    has_neg,
+                    cfg,
+                )
         else:
-            # Layer 3: borderline (0.40 - 0.60) routed via Adaptive Resource Router.
-            covered, via, evidence = _resolve_borderline(cleaned, concept_text, similarity, cfg)
+            # Layer 2 & 3: pure semantic similarity across all sentences.
+            best_idx = int(np.argmax(sent_max_sims))
+            best_sentence = sentences[best_idx]
+            similarity = round(max(0.0, min(1.0, float(sent_max_sims[best_idx]))), 4)
+
+            if similarity >= cfg.covered_threshold:
+                covered = True
+                via = "minilm"
+            elif similarity < cfg.borderline_min_threshold:
+                covered = False
+                via = "missed"
+            else:
+                covered, via, evidence = _resolve_borderline(
+                    best_sentence, concept_text, similarity, cfg
+                )
 
         if covered:
             earned_marks += concept_marks

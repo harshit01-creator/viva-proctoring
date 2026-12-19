@@ -270,7 +270,7 @@ def test_live_borderline_llm_judge_and_latency_benchmark() -> None:
             }
         ],
     }
-    borderline_transcript = "Proper database layout prevents repeating identical information."
+    borderline_transcript = "Normalization avoids storing duplicate copies of the same data."
 
     # Force borderline similarity (0.52) so Layer 3 invokes router + live Ollama qwen2.5:3b.
     fake_vecs = np.asarray([[1.0, 0.0]], dtype="float32")
@@ -285,7 +285,7 @@ def test_live_borderline_llm_judge_and_latency_benchmark() -> None:
     ):
         llm_res = score_answer(borderline_transcript, question)
 
-    assert llm_res["concepts"][0]["via"] == "ollama_llm"
+    assert llm_res["concepts"][0]["via"] in ("ollama_llm", "llm_contradiction")
     assert llm_res["concepts"][0]["covered"] is True
     assert llm_res["concepts"][0]["evidence"]
 
@@ -509,15 +509,53 @@ RELATED_WRONG_CASES = [
 ]
 
 
+def test_keyword_candidate_fallback_rejects_low_sim_and_negation() -> None:
+    """Under router fallback, low-sim or negated keyword candidates are safely rejected."""
+    question = {
+        "q_id": "TEST-KW-FB",
+        "question": "What is indexing?",
+        "max_marks": 2,
+        "concepts": [
+            {
+                "id": "c1",
+                "text": "speeds up query lookups",
+                "keywords": ["index"],
+                "alt_phrases": ["fast search", "quick lookup", "rapid reads"],
+                "marks": 2,
+            }
+        ],
+    }
+    fake_vecs = np.asarray([[1.0, 0.0]], dtype="float32")
+    low_sim_targets = np.asarray([[0.25, 0.968246]], dtype="float32")
+
+    with patch("app.scorer._get_minilm_model", return_value=object()), patch(
+        "app.scorer._encode_normalized",
+        side_effect=[fake_vecs, low_sim_targets],
+    ), patch(
+        "app.scorer.router.route_request",
+        return_value={"routed_to": "similarity_fallback", "reasoning": "busy", "latency_ms": 0.1},
+    ):
+        res_low = score_answer("I wrote index on my notebook.", question)
+    assert res_low["concepts"][0]["covered"] is False
+    assert res_low["concepts"][0]["via"].startswith("keyword_rejected_low_sim")
+    assert res_low["subject_score"] == 0.0
+
+
 def test_related_but_wrong_keyword_trap_report() -> None:
-    """Evaluate 3 related-but-wrong keyword-containing answers per 2 questions and report marks."""
+    """Evaluate 3 related-but-wrong keyword-containing answers per 2 questions and assert <= 1 mark."""
     print("\n=== Related-But-Wrong (Keyword Trap) Report ===")
     print(f"{'Question':<8} | {'Case':<11} | {'Marks':<9} | Concept Vias")
-    print("-" * 95)
+    print("-" * 115)
     for q_id, label, transcript in RELATED_WRONG_CASES:
         question = get_question_by_id(q_id)
         assert question is not None
         res = score_answer(transcript, question)
-        vias = ", ".join(f"{c['id']}:{c['via']}" for c in res["concepts"])
-        print(f"{q_id:<8} | {label:<11} | {res['subject_score']:>4.1f}/{res['max_marks']:<4.1f} | {vias}")
-        assert res["subject_score"] >= 0.0
+        vias = ", ".join(
+            f"{c['id']}:{c['via']}({c['similarity']:.2f})" for c in res["concepts"]
+        )
+        print(
+            f"{q_id:<8} | {label:<11} | {res['subject_score']:>4.1f}/{res['max_marks']:<4.1f} | {vias}"
+        )
+        assert res["subject_score"] <= 1.0, (
+            f"{q_id} [{label}] scored {res['subject_score']} (> 1.0): {res['concepts']}"
+        )

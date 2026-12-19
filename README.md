@@ -8,10 +8,12 @@ An offline, CPU-only viva proctoring and automated concept-based evaluation syst
 - **Face Identity Verification (`app/identity.py`):** Matches the candidate's live webcam frame against their enrollment photo using InsightFace (`buffalo_s`, ONNXRuntime CPU) before allowing a session to start.
 - **Live Malpractice Monitoring (`app/monitor.py`):** Inspects frames on CPU using YOLOv8n (`cell phone`, `laptop`, `book`, 2 consecutive detections) and MediaPipe `FaceLandmarker` (`multiple_faces`, `no_face > 3s`, `gaze_away > 3s`), saving flagged frames to `data/incidents/` and logging `Incident` rows.
 - **Offline Speech-to-Text (`app/stt.py`):** Transcribes `.webm`, `.wav`, and `.mp3` audio answers locally using `faster-whisper` (`base`, `int8`, CPU).
-- **Concept-Based & Communication Scoring (`app/scorer.py`):** Grades answers via 3 layers (keyword candidate + clause similarity/negation check → `all-MiniLM-L6-v2` semantic similarity against concept text + `alt_phrases` → local Ollama `qwen2.5:3b` JSON judge for borderline/contradicted cases) and evaluates communication (grammar via offline `language_tool_python` with rule fallback, WPM pace, and filler words).
+- **Two-Stage Concept & Communication Scoring (`app/scorer.py`, `app/refinement.py`):** Evaluates answers in two stages so `POST /session/{id}/answer` stays under `< 500 ms` during live interviews:
+  1. **Immediate stage (`score_answer_initial`):** Runs keyword-candidate matching (with MiniLM clause similarity and 6-word negation check) plus `all-MiniLM-L6-v2` semantic similarity against concept text + `alt_phrases`. Returns provisional similarity marks and next question immediately, marking unresolved borderline/candidate concepts as `via="pending_llm"`.
+  2. **Background refinement (`app/refinement.py`):** Sends `pending_llm` concepts in a single batched local Ollama `qwen2.5:3b` (`temperature=0`, JSON array schema, max 4 concepts/call) through `router.py`, updates the `Answer` row (`via="llm_refined"` and final marks) and stored report snapshot, or finalizes with similarity rules if the router forces `similarity_fallback` or Ollama is unreachable. Communication quality is scored synchronously via speaking pace (WPM), filler words, and offline grammar checking.
 - **Adaptive Question Flow (`app/flow.py`):** Progresses through `data/question_bank.json` and asks up to 1 targeted follow-up question when a candidate scores `< 50%`.
 - **Adaptive Resource Router (`app/router.py`, PS1):** Uses `psutil` RAM/CPU %, active SQLite sessions, and queue depth to route heavy calls across `full_llm`, `similarity_fallback`, in-memory LRU `cache`, or bounded `asyncio` `queue`.
-- **Consolidated Reports & Offline Dashboard (`app/report.py`, `app/routers/dashboard.py`):** Produces JSON/HTML reports with risk classification (`low`/`medium`/`high`), plus an offline instructor dashboard at `/dashboard` and live webcam/mic demo at `/dashboard/session-demo`.
+- **Consolidated Reports & Offline Dashboard (`app/report.py`, `app/routers/dashboard.py`):** Produces JSON/HTML reports showing `refinement_status` (`"pending"` / `"finalized"`), which answers were `llm_refined`, and risk classification (`low`/`medium`/`high`). Both `/dashboard` and `/dashboard/session-demo` poll every `2 s`, showing `"refining..."` while background LLM refinement runs and updating to final marks once ready.
 
 ## Architecture
 
@@ -76,7 +78,7 @@ docker compose up --build
 | `POST` | `/session/start` | Verify identity from enrollment photo + webcam frame (`multipart/form-data`) or start JSON stub session |
 | `POST` | `/session/{session_id}/frame` | Inspect webcam frame with YOLOv8n + MediaPipe and log malpractice incidents |
 | `POST` | `/session/{session_id}/event` | Log a custom proctoring event into `incidents` |
-| `POST` | `/session/{session_id}/answer` | Accept audio (`.webm`/`.wav`/`.mp3`) or text transcript, score subject + communication, and advance flow |
+| `POST` | `/session/{session_id}/answer` | Accept audio (`.webm`/`.wav`/`.mp3`) or text transcript, return immediate similarity score (`pending_llm`) + next question, and trigger background LLM refinement |
 | `GET` | `/session/{session_id}/report` | Consolidated JSON report (`student`, scores, `per_question`, `incidents`, `overall_risk`, `duration`) |
 | `GET` | `/session/{session_id}/report.html` | Self-contained HTML version of the session report |
 | `GET` | `/sessions` | List all sessions with status and risk summaries |

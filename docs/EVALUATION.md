@@ -3,8 +3,8 @@
 All metrics below are taken directly from actual test and benchmark executions on Windows 11 (`Python 3.11.9`, CPU-only, `16.79 GB` host RAM, local Ollama `qwen2.5:3b`).
 
 ## 1. Automated Test Suite Summary
-- **Command:** `python -m pytest -v -s`
-- **Result:** **48 passed, 0 failed** in `61.13s` across 10 test files (`test_api.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
+- **Command:** `python -m pytest -v`
+- **Result:** **50 passed, 0 failed** in `55.08s` across 11 test files (`test_api.py`, `test_async_flow.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
 - **Dependency consistency (`python -m pip check`):** `No broken requirements found.`
 
 ## 2. Concept-Based Scorer Results (`DBMS-01` & `DBMS-02`, 16 Cases)
@@ -98,6 +98,18 @@ Measured with `psutil` on Windows 11 (`16.79 GB` host RAM) across a live local `
 - **Startup warm-up inside container:** `10.78 s` (including `POST http://host.docker.internal:11434/api/chat "HTTP/1.1 200 OK"`).
 - **Container `docker stats`:** `893.3 MiB / 7.574 GiB` (`11.52%`) after startup warm-up; `942.3 MiB / 7.574 GiB` (`12.15%`) after a full session (`/health`, `/docs`, `/dashboard`, `POST /session/start` with sample photos, 2 text answers, 3 webcam frames including `cell_phone` detection, and `GET /session/{id}/report`).
 - **Host Ollama connectivity from container:** Verified borderline concepts inside Docker routed to `full_llm` and executed against host `qwen2.5:3b` (`POST http://host.docker.internal:11434/api/chat "HTTP/1.1 200 OK"`, returning `via: ollama_llm` and `llm_contradiction`).
+
+### Two-Stage Async Scoring & DB Migration Verification in Docker
+Rebuilt with `docker compose up --build` preserving the existing `srce_viva_sqlite_db` volume (`2` pre-existing sessions preserved):
+- **Automatic SQLite schema migration (`init_db`):** Added `sessions.report_json` and `answers.max_marks`, `answers.refinement_status`, `answers.llm_refined` onto the existing database cleanly with zero data loss.
+- **Health & UI endpoints (`GET`):** `/health`, `/docs`, `/dashboard`, and `/dashboard/session-demo` all returned HTTP `200`.
+- **Answer #1 (`DBMS-01`, exact):** `POST /answer` returned in **`217.38 ms`** (`5.0/5.0`, `refinement_status=finalized`).
+- **Answer #2 (`DBMS-02`, 3 borderline concepts `c1, c3, c4`):** `POST /answer` returned in **`134.82 ms`** with immediate similarity score `3.0/5.0`, `refinement_status=pending`, and `pending_llm=['c1', 'c3', 'c4']`.
+- **Early vs. Finalized Report (`GET /session/{id}/report`):**
+  - **Poll #1 (immediate):** `refinement_status="pending"`, `subject_score_total=8.0`.
+  - **Poll #6 (finalized in `1,430.74 ms` from `POST /answer`):** Batch judged 3 concepts against host `qwen2.5:3b`, updated `DBMS-02` marks (`3.0 -> 4.0`, `llm_refined=True`, `via="llm_refined"`), `subject_score_total=9.0`, `refinement_status="finalized"`, `llm_refined_answers=["DBMS-02"]`.
+- **Frames & Risk:** Clean frame (`193.59 ms`, `flags=[]`), 1st phone frame (`34.51 ms`, `flags=[]` per `consecutive_detections=2`), 2nd phone frame (`28.45 ms`, `cell_phone` `0.6017` + `no_face` `1.0`, `overall_risk="medium"`).
+- **Container RAM (`docker stats --no-stream`):** `873.7 MiB / 7.574 GiB` (`11.26%`).
 
 ## 8. Real-Photo Identity Verification Margins (`InsightFace buffalo_s`, Threshold `0.60`)
 Executed via `tests/test_identity.py::test_real_identity_photos_and_threshold_margin` using local privacy-excluded images (`me_1.jpg`, `me_2.jpg`, `other.jpg`, excluded via `.gitignore`):

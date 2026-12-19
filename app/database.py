@@ -36,6 +36,10 @@ def init_db() -> None:
         inc_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(incidents)").fetchall()]
         if inc_cols and "latency_ms" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN latency_ms FLOAT")
+        if inc_cols and "seconds_away" not in inc_cols:
+            conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN seconds_away FLOAT")
+        if inc_cols and "data_json" not in inc_cols:
+            conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN data_json TEXT")
         ans_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(answers)").fetchall()]
         if ans_cols and "concepts_json" not in ans_cols:
             conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN concepts_json TEXT")

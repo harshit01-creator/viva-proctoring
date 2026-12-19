@@ -14,37 +14,98 @@ from sqlalchemy.orm import Session as OrmSession
 from app.models import Answer, Incident, Session, Student
 from app.scorer import get_question_by_id, score_answer
 
+DEFAULT_RISK_CONFIG_PATH = Path("data/risk_config.json")
 DEFAULT_REPORT_CONFIG_PATH = Path("data/report_config.json")
 UNAUTHORIZED_OBJECT_TYPES = frozenset({"cell_phone", "laptop", "book"})
+BROWSER_INTEGRITY_TYPES = frozenset(
+    {"tab_switch", "window_blur", "fullscreen_exit", "copy_paste_attempt", "devtools_shortcut"}
+)
+ALLOWED_EVENT_TYPES = (
+    frozenset({"phone_detected", "gaze_away", "no_face", "multiple_faces", "unauthorized_object"})
+    | UNAUTHORIZED_OBJECT_TYPES
+    | BROWSER_INTEGRITY_TYPES
+)
 
 
 def get_incident_category(incident_type: str) -> str:
-    """Group specific object detections (phone/laptop/book) under 'unauthorized_object'."""
-    if incident_type.lower() in UNAUTHORIZED_OBJECT_TYPES:
+    """Group object detections under 'unauthorized_object' and browser events under 'browser_integrity'."""
+    normalized = incident_type.lower()
+    if normalized in UNAUTHORIZED_OBJECT_TYPES:
         return "unauthorized_object"
+    if normalized in BROWSER_INTEGRITY_TYPES:
+        return "browser_integrity"
     return incident_type
 
 
 class ReportConfig(BaseModel):
-    """Configurable incident count thresholds for session risk classification."""
+    """Configurable incident count and browser-integrity thresholds for session risk classification."""
 
     medium_risk_min_incidents: int = Field(default=1, ge=1)
     high_risk_min_incidents: int = Field(default=3, ge=1)
+    browser_medium_min_violations: int = Field(default=1, ge=1)
+    browser_high_min_violations: int = Field(default=3, ge=1)
+    browser_high_seconds_away: float = Field(default=30.0, gt=0.0)
 
 
-def load_report_config(config_path: Path = DEFAULT_REPORT_CONFIG_PATH) -> ReportConfig:
-    """Load report risk thresholds from JSON or fall back to defaults."""
-    if not config_path.exists():
+def load_report_config(config_path: Path | None = None) -> ReportConfig:
+    """Load risk thresholds from data/risk_config.json (or report_config.json fallback)."""
+    target = config_path
+    if target is None:
+        target = DEFAULT_RISK_CONFIG_PATH if DEFAULT_RISK_CONFIG_PATH.exists() else DEFAULT_REPORT_CONFIG_PATH
+    if not target.exists():
         return ReportConfig()
-    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    raw = json.loads(target.read_text(encoding="utf-8"))
     return ReportConfig.model_validate(raw)
 
 
-def compute_overall_risk(incident_count: int, config: ReportConfig) -> str:
+def _extract_seconds_away(incident: Any) -> float | None:
+    """Extract optional seconds_away metric from an Incident ORM row or dict."""
+    raw_val = incident.get("seconds_away") if isinstance(incident, dict) else getattr(incident, "seconds_away", None)
+    if raw_val is None and isinstance(incident, dict) and isinstance(incident.get("data"), dict):
+        raw_val = incident["data"].get("seconds_away")
+    if raw_val is None:
+        return None
+    return round(float(raw_val), 2)
+
+
+def summarize_browser_integrity(incidents: list[Any]) -> dict[str, Any]:
+    """Summarize browser-integrity incident counts per type and total seconds away."""
+    counts_by_type: dict[str, int] = {}
+    total_count = 0
+    total_seconds = 0.0
+    for inc in incidents:
+        inc_type = str(inc["type"] if isinstance(inc, dict) else inc.type).lower()
+        if inc_type not in BROWSER_INTEGRITY_TYPES:
+            continue
+        total_count += 1
+        counts_by_type[inc_type] = counts_by_type.get(inc_type, 0) + 1
+        sec = _extract_seconds_away(inc)
+        if sec is not None:
+            total_seconds += sec
+    return {
+        "total_count": total_count,
+        "total_seconds_away": round(total_seconds, 2),
+        "counts_by_type": counts_by_type,
+    }
+
+
+def compute_overall_risk(
+    incident_count: int,
+    config: ReportConfig,
+    browser_violation_count: int = 0,
+    browser_seconds_away: float = 0.0,
+) -> str:
     """Classify overall session malpractice risk as low, medium, or high."""
-    if incident_count >= config.high_risk_min_incidents:
+    if (
+        incident_count >= config.high_risk_min_incidents
+        or browser_violation_count >= config.browser_high_min_violations
+        or browser_seconds_away > config.browser_high_seconds_away
+    ):
         return "high"
-    if incident_count >= config.medium_risk_min_incidents:
+    if (
+        incident_count >= config.medium_risk_min_incidents
+        or browser_violation_count >= config.browser_medium_min_violations
+    ):
         return "medium"
     return "low"
 
@@ -131,18 +192,31 @@ def build_session_report(
     any_pending = any(item["refinement_status"] == "pending" for item in per_question)
     llm_refined_answers = [item["question_id"] for item in per_question if item["llm_refined"]]
 
-    incident_list = [
-        {
-            "type": inc.type,
-            "category": get_incident_category(inc.type),
-            "timestamp": inc.timestamp,
-            "confidence": inc.confidence,
-            "frame_path": inc.frame_path,
-            "latency_ms": inc.latency_ms,
-        }
-        for inc in incidents
-    ]
+    incident_list = []
+    for inc in incidents:
+        raw_data_json = getattr(inc, "data_json", None)
+        parsed_data: dict[str, Any] | None = None
+        if raw_data_json:
+            try:
+                loaded = json.loads(raw_data_json)
+                if isinstance(loaded, dict):
+                    parsed_data = loaded
+            except json.JSONDecodeError:
+                parsed_data = None
+        incident_list.append(
+            {
+                "type": inc.type,
+                "category": get_incident_category(inc.type),
+                "timestamp": inc.timestamp,
+                "confidence": inc.confidence,
+                "frame_path": inc.frame_path,
+                "latency_ms": inc.latency_ms,
+                "seconds_away": _extract_seconds_away(inc),
+                "data": parsed_data,
+            }
+        )
     grouped_flags = list(dict.fromkeys(item["category"] for item in incident_list))
+    browser_summary = summarize_browser_integrity(incident_list)
 
     return {
         "student": {
@@ -156,7 +230,13 @@ def build_session_report(
         "per_question": per_question,
         "incidents": incident_list,
         "grouped_flags": grouped_flags,
-        "overall_risk": compute_overall_risk(len(incident_list), cfg),
+        "browser_integrity": browser_summary,
+        "overall_risk": compute_overall_risk(
+            len(incident_list),
+            cfg,
+            browser_violation_count=browser_summary["total_count"],
+            browser_seconds_away=browser_summary["total_seconds_away"],
+        ),
         "duration": _compute_duration_seconds(session),
         "status": session.status,
         "refinement_status": "pending" if any_pending else "finalized",
@@ -198,6 +278,7 @@ def render_report_html(report: dict[str, Any]) -> str:
     incident_rows = []
     for inc in report["incidents"]:
         conf = f"{inc['confidence']:.2f}" if inc["confidence"] is not None else "-"
+        sec_away = f"{inc['seconds_away']:.2f}s" if inc.get("seconds_away") is not None else "-"
         cat = str(inc.get("category") or get_incident_category(str(inc["type"])))
         label = f"{cat} ({inc['type']})" if cat != inc["type"] else str(inc["type"])
         incident_rows.append(
@@ -205,10 +286,14 @@ def render_report_html(report: dict[str, Any]) -> str:
             f"<td>{html.escape(label)}</td>"
             f"<td>{html.escape(str(inc['timestamp']))}</td>"
             f"<td>{conf}</td>"
+            f"<td>{sec_away}</td>"
             f"<td>{html.escape(str(inc.get('frame_path') or '-'))}</td>"
             "</tr>"
         )
-    inc_table_body = "".join(incident_rows) or "<tr><td colspan='4'>No malpractice incidents logged.</td></tr>"
+    inc_table_body = "".join(incident_rows) or "<tr><td colspan='5'>No malpractice incidents logged.</td></tr>"
+    bi = report.get("browser_integrity") or {}
+    bi_counts = ", ".join(f"{k}: {v}" for k, v in (bi.get("counts_by_type") or {}).items()) or "None"
+    bi_summary_text = f"{bi.get('total_count', 0)} ({bi_counts}; {float(bi.get('total_seconds_away', 0.0)):.2f}s away)"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -237,6 +322,7 @@ def render_report_html(report: dict[str, Any]) -> str:
     <div><strong>Subject Score Total:</strong> {report['subject_score_total']:.2f}</div>
     <div><strong>Communication Avg:</strong> {report['communication_score_avg']:.2f}/10</div>
     <div><strong>Overall Risk:</strong> <span class="badge">{risk}</span></div>
+    <div><strong>Browser Integrity:</strong> {html.escape(bi_summary_text)}</div>
   </div>
   <h2>Per-Question Evaluation</h2>
   <table>
@@ -248,7 +334,7 @@ def render_report_html(report: dict[str, Any]) -> str:
   <h2>Malpractice Incidents ({len(report['incidents'])})</h2>
   <table>
     <thead>
-      <tr><th>Type</th><th>Timestamp</th><th>Confidence</th><th>Frame Path</th></tr>
+      <tr><th>Type</th><th>Timestamp</th><th>Confidence</th><th>Time Away</th><th>Frame Path</th></tr>
     </thead>
     <tbody>{inc_table_body}</tbody>
   </table>

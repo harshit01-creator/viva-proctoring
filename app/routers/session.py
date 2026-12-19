@@ -18,7 +18,7 @@ from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
 from app.monitor import load_monitor_config, process_frame_with_details
 from app.refinement import enqueue_answer_refinement
-from app.report import build_session_report, render_report_html
+from app.report import ALLOWED_EVENT_TYPES, build_session_report, render_report_html
 from app.schemas import (
     AnswerSubmitRequest,
     AnswerSubmitResponse,
@@ -317,21 +317,46 @@ def log_session_event(
     request: SessionEventRequest,
     db: OrmSession = Depends(get_db),
 ) -> SessionEventResponse:
-    """Persist an incident event for an active viva session."""
+    """Persist a validated proctoring incident event for an active viva session."""
     session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
+
+    normalized_type = request.type.strip().lower()
+    if normalized_type not in ALLOWED_EVENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unsupported event type: '{request.type}'.",
+        )
 
     raw_confidence = request.data.get("confidence")
     confidence = float(raw_confidence) if raw_confidence is not None else None
     raw_frame_path = request.data.get("frame_path")
     frame_path = str(raw_frame_path) if raw_frame_path is not None else None
+    raw_seconds_away = request.data.get("seconds_away")
+    seconds_away: float | None = None
+    if raw_seconds_away is not None:
+        try:
+            seconds_away = float(raw_seconds_away)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="seconds_away must be numeric.",
+            ) from exc
+        if seconds_away < 0.0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="seconds_away must be >= 0.",
+            )
 
+    data_json = json.dumps(request.data) if request.data else None
     incident = Incident(
         session_id=session_id,
-        type=request.type,
+        type=normalized_type,
         timestamp=request.timestamp,
         frame_path=frame_path,
         confidence=confidence,
+        seconds_away=seconds_away,
+        data_json=data_json,
     )
     db.add(incident)
     db.commit()

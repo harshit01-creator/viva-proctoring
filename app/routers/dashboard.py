@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session as OrmSession
 
 from app.database import get_db
 from app.models import Answer, Incident, Session, Student
-from app.report import compute_overall_risk, get_incident_category, load_report_config
+from app.report import (
+    compute_overall_risk,
+    get_incident_category,
+    load_report_config,
+    summarize_browser_integrity,
+)
 from app.schemas import SessionSummaryOut
 
 router = APIRouter(tags=["dashboard"])
@@ -29,6 +34,7 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
         incidents = db.query(Incident).filter(Incident.session_id == sess.id).order_by(Incident.id.asc()).all()
         incident_count = len(incidents)
         grouped_flags = list(dict.fromkeys(get_incident_category(inc.type) for inc in incidents))
+        browser_summary = summarize_browser_integrity(incidents)
 
         subject_total = round(
             sum(float(a.subject_score) for a in answers if a.subject_score is not None),
@@ -56,7 +62,13 @@ def list_sessions(db: OrmSession = Depends(get_db)) -> list[SessionSummaryOut]:
                 communication_score_avg=comm_avg,
                 incident_count=incident_count,
                 grouped_flags=grouped_flags,
-                overall_risk=compute_overall_risk(incident_count, cfg),
+                browser_integrity=browser_summary,
+                overall_risk=compute_overall_risk(
+                    incident_count,
+                    cfg,
+                    browser_violation_count=browser_summary["total_count"],
+                    browser_seconds_away=browser_summary["total_seconds_away"],
+                ),
                 refinement_status="pending" if any_pending else "finalized",
                 llm_refined_count=llm_refined_count,
             )

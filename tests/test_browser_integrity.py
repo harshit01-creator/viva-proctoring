@@ -1,0 +1,195 @@
+"""Tests for browser-integrity monitoring events, grouping, risk thresholds, and UI hooks."""
+
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.database import Base, get_db
+from app.main import create_app
+from app.report import (
+    BROWSER_INTEGRITY_TYPES,
+    compute_overall_risk,
+    load_report_config,
+)
+
+
+@pytest.fixture()
+def integrity_client(tmp_path: Path) -> Generator[TestClient, None, None]:
+    """Isolated FastAPI TestClient backed by a temporary SQLite database."""
+    db_file = tmp_path / "test_browser_integrity.db"
+    engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    import app.models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    test_app = create_app()
+    test_app.dependency_overrides[get_db] = override_get_db
+    with TestClient(test_app) as client:
+        yield client
+
+
+def test_browser_event_types_grouping_and_totals(integrity_client: TestClient) -> None:
+    """All 5 browser-integrity event types persist, group under browser_integrity, and aggregate totals."""
+    session_id = integrity_client.post(
+        "/session/start",
+        json={"student_id": "stu-bi-1", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+
+    events = [
+        ("tab_switch", {"seconds_away": 4.25}),
+        ("window_blur", {"visible": True}),
+        ("fullscreen_exit", {}),
+        ("copy_paste_attempt", {"action": "paste"}),
+        ("devtools_shortcut", {"key": "F12"}),
+    ]
+    for idx, (ev_type, data) in enumerate(events):
+        resp = integrity_client.post(
+            f"/session/{session_id}/event",
+            json={
+                "type": ev_type,
+                "timestamp": f"2026-12-19T18:00:0{idx}Z",
+                "data": data,
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "logged"}
+
+    report = integrity_client.get(f"/session/{session_id}/report").json()
+    assert report["grouped_flags"] == ["browser_integrity"]
+    assert len(report["incidents"]) == 5
+    for inc in report["incidents"]:
+        assert inc["type"] in BROWSER_INTEGRITY_TYPES
+        assert inc["category"] == "browser_integrity"
+    assert report["incidents"][0]["seconds_away"] == 4.25
+
+    bi = report["browser_integrity"]
+    assert bi["total_count"] == 5
+    assert bi["total_seconds_away"] == 4.25
+    assert bi["counts_by_type"] == {
+        "tab_switch": 1,
+        "window_blur": 1,
+        "fullscreen_exit": 1,
+        "copy_paste_attempt": 1,
+        "devtools_shortcut": 1,
+    }
+    assert report["overall_risk"] == "high"
+
+    sessions = integrity_client.get("/sessions").json()
+    assert sessions[0]["grouped_flags"] == ["browser_integrity"]
+    assert sessions[0]["browser_integrity"] == bi
+    assert sessions[0]["overall_risk"] == "high"
+
+    html_body = integrity_client.get(f"/session/{session_id}/report.html").text
+    assert "browser_integrity (tab_switch)" in html_body
+    assert "4.25s" in html_body
+    assert "Browser Integrity:" in html_body
+
+
+def test_browser_risk_thresholds_from_risk_config(integrity_client: TestClient) -> None:
+    """Verify data/risk_config.json rules: 1-2 => medium, >=3 or >30s away => high."""
+    cfg = load_report_config(Path("data/risk_config.json"))
+    assert cfg.browser_medium_min_violations == 1
+    assert cfg.browser_high_min_violations == 3
+    assert cfg.browser_high_seconds_away == 30.0
+
+    # Unit checks for risk function
+    assert compute_overall_risk(0, cfg, browser_violation_count=0, browser_seconds_away=0.0) == "low"
+    assert compute_overall_risk(1, cfg, browser_violation_count=1, browser_seconds_away=5.0) == "medium"
+    assert compute_overall_risk(2, cfg, browser_violation_count=2, browser_seconds_away=15.0) == "medium"
+    assert compute_overall_risk(1, cfg, browser_violation_count=1, browser_seconds_away=30.0) == "medium"
+    assert compute_overall_risk(1, cfg, browser_violation_count=1, browser_seconds_away=30.1) == "high"
+    assert compute_overall_risk(3, cfg, browser_violation_count=3, browser_seconds_away=0.0) == "high"
+
+    # End-to-end check: 1 violation > 30s away => high risk
+    s_long_away = integrity_client.post(
+        "/session/start",
+        json={"student_id": "stu-bi-long", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+    integrity_client.post(
+        f"/session/{s_long_away}/event",
+        json={"type": "tab_switch", "timestamp": "2026-12-19T18:01:00Z", "data": {"seconds_away": 31.5}},
+    )
+    rep_long = integrity_client.get(f"/session/{s_long_away}/report").json()
+    assert rep_long["browser_integrity"]["total_count"] == 1
+    assert rep_long["browser_integrity"]["total_seconds_away"] == 31.5
+    assert rep_long["overall_risk"] == "high"
+
+    # End-to-end check: 2 quick violations (<=30s) => medium risk
+    s_med = integrity_client.post(
+        "/session/start",
+        json={"student_id": "stu-bi-med", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+    integrity_client.post(
+        f"/session/{s_med}/event",
+        json={"type": "window_blur", "timestamp": "2026-12-19T18:02:00Z", "data": {}},
+    )
+    integrity_client.post(
+        f"/session/{s_med}/event",
+        json={"type": "copy_paste_attempt", "timestamp": "2026-12-19T18:02:05Z", "data": {"action": "copy"}},
+    )
+    rep_med = integrity_client.get(f"/session/{s_med}/report").json()
+    assert rep_med["browser_integrity"]["total_count"] == 2
+    assert rep_med["overall_risk"] == "medium"
+
+
+def test_event_endpoint_rejects_unknown_session_404_and_unknown_type_422(
+    integrity_client: TestClient,
+) -> None:
+    """POST /session/{id}/event rejects unknown session IDs with 404 and unsupported types with 422."""
+    missing_resp = integrity_client.post(
+        "/session/nonexistent-session-999/event",
+        json={"type": "tab_switch", "timestamp": "2026-12-19T18:05:00Z", "data": {}},
+    )
+    assert missing_resp.status_code == 404
+
+    session_id = integrity_client.post(
+        "/session/start",
+        json={"student_id": "stu-bi-val", "question_set_id": "dbms-quick"},
+    ).json()["session_id"]
+
+    bad_type = integrity_client.post(
+        f"/session/{session_id}/event",
+        json={"type": "made_up_violation", "timestamp": "2026-12-19T18:05:05Z", "data": {}},
+    )
+    assert bad_type.status_code == 422
+
+    bad_seconds = integrity_client.post(
+        f"/session/{session_id}/event",
+        json={"type": "tab_switch", "timestamp": "2026-12-19T18:05:10Z", "data": {"seconds_away": -2}},
+    )
+    assert bad_seconds.status_code == 422
+
+
+def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestClient) -> None:
+    """Live session demo page embeds fullscreen, lock toggle, debounced listeners, and banner."""
+    html = integrity_client.get("/dashboard/session-demo").text
+    for expected in (
+        "browser-lock-toggle",
+        "Browser lock",
+        "Re-enter Fullscreen",
+        "Leaving the exam window was recorded",
+        "requestFullscreen",
+        "tab_switch",
+        "window_blur",
+        "fullscreen_exit",
+        "copy_paste_attempt",
+        "devtools_shortcut",
+        "beforeunload",
+        "1500",
+    ):
+        assert expected in html

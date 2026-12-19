@@ -61,6 +61,8 @@ class Incident(Base):
     frame_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    seconds_away: Mapped[float | None] = mapped_column(Float, nullable=True)
+    data_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     session: Mapped[Session] = relationship(back_populates="incidents")
 

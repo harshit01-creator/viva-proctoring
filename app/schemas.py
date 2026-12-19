@@ -43,6 +43,14 @@ class SessionEventResponse(BaseModel):
     status: str
 
 
+class BrowserIntegritySummaryOut(BaseModel):
+    """Aggregated browser-integrity violation counts and time away from the exam window."""
+
+    total_count: int = 0
+    total_seconds_away: float = 0.0
+    counts_by_type: dict[str, int] = Field(default_factory=dict)
+
+
 class IncidentOut(BaseModel):
     """Serialized proctoring incident returned in session reports."""
 
@@ -54,6 +62,8 @@ class IncidentOut(BaseModel):
     confidence: float | None = None
     frame_path: str | None = None
     latency_ms: float | None = None
+    seconds_away: float | None = None
+    data: dict[str, Any] | None = None
 
 
 class MonitorFlagOut(BaseModel):
@@ -132,6 +142,7 @@ class SessionReportResponse(BaseModel):
     per_question: list[QuestionReportOut]
     incidents: list[IncidentOut]
     grouped_flags: list[str] = Field(default_factory=list)
+    browser_integrity: BrowserIntegritySummaryOut = Field(default_factory=BrowserIntegritySummaryOut)
     overall_risk: str
     duration: float
     status: str
@@ -155,6 +166,7 @@ class SessionSummaryOut(BaseModel):
     communication_score_avg: float
     incident_count: int
     grouped_flags: list[str] = Field(default_factory=list)
+    browser_integrity: BrowserIntegritySummaryOut = Field(default_factory=BrowserIntegritySummaryOut)
     overall_risk: str
     refinement_status: str = "finalized"
     llm_refined_count: int = 0

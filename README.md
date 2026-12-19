@@ -13,6 +13,7 @@ An offline, CPU-only viva proctoring and automated concept-based evaluation syst
   2. **Background refinement (`app/refinement.py`):** Sends `pending_llm` concepts in a single batched local Ollama `qwen2.5:3b` (`temperature=0`, JSON array schema, max 4 concepts/call) through `router.py`, updates the `Answer` row (`via="llm_refined"` and final marks) and stored report snapshot, or finalizes with similarity rules if the router forces `similarity_fallback` or Ollama is unreachable. Communication quality is scored synchronously via speaking pace (WPM), filler words, and offline grammar checking.
 - **Adaptive Question Flow (`app/flow.py`):** Progresses through `data/question_bank.json` and asks up to 1 targeted follow-up question when a candidate scores `< 50%`.
 - **Adaptive Resource Router (`app/router.py`, PS1):** Uses `psutil` RAM/CPU %, active SQLite sessions, and queue depth to route heavy calls across `full_llm`, `similarity_fallback`, in-memory LRU `cache`, or bounded `asyncio` `queue`.
+- **Browser-Integrity Monitoring (`app/static/session_demo.html`, `app/routers/session.py`):** While a session is running (with the `Browser lock` toggle enabled), requests fullscreen on session start and detects and flags `tab_switch` (with `seconds_away`), `window_blur` (excluding camera/mic/file dialogs), `fullscreen_exit`, `copy_paste_attempt`, and `devtools_shortcut` (`1.5 s` debounce, `beforeunload` warning), grouping them under `browser_integrity` in reports and risk scoring (`data/risk_config.json`).
 - **Consolidated Reports & Offline Dashboard (`app/report.py`, `app/routers/dashboard.py`):** Produces JSON/HTML reports showing `refinement_status` (`"pending"` / `"finalized"`), which answers were `llm_refined`, and risk classification (`low`/`medium`/`high`). Both `/dashboard` and `/dashboard/session-demo` poll every `2 s`, showing `"refining..."` while background LLM refinement runs and updating to final marks once ready.
 
 ## Architecture
@@ -96,7 +97,8 @@ docker compose up --build
 | [data/stt_config.json](data/stt_config.json) | `faster-whisper` model size (`base` or `small`, `int8`, CPU) |
 | [data/scorer_config.json](data/scorer_config.json) | MiniLM thresholds (`0.45`/`0.60`/`0.40`/`0.50`), negation patterns (`6`-word window), `qwen2.5:3b` (`temp=0.0`), filler list |
 | [data/router_config.json](data/router_config.json) | `70%`/`85%` RAM/CPU routing bands, LRU cache size (`128`), queue wait (`2.0s`), history limit (`20`) |
-| [data/report_config.json](data/report_config.json) | Risk thresholds (`medium >= 1` incident, `high >= 3` incidents) |
+| [data/risk_config.json](data/risk_config.json) | Risk thresholds (`medium >= 1`, `high >= 3`, browser `>= 1` medium / `>= 3` or `> 30s` away high) |
+| [data/report_config.json](data/report_config.json) | Legacy risk fallback thresholds (`medium >= 1` incident, `high >= 3` incidents) |
 
 ## Running Tests
 
@@ -106,9 +108,10 @@ python -m pytest -v -s
 ```
 
 Exported OpenAPI specification: [docs/openapi.json](docs/openapi.json)  
-Additional docs: [docs/MODEL_CARD.md](docs/MODEL_CARD.md), [docs/EVALUATION.md](docs/EVALUATION.md), [docs/SUMMARY.md](docs/SUMMARY.md)
+Additional docs: [docs/MODEL_CARD.md](docs/MODEL_CARD.md), [docs/EVALUATION.md](docs/EVALUATION.md), [docs/SUMMARY.md](docs/SUMMARY.md), [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md)
 
 ## Known Limitations
+- **Browser-integrity scope:** The live demo page **detects and flags** focus loss, tab switching, fullscreen exit, copy/cut/paste, and DevTools shortcuts inside the browser tab, rather than preventing cheating outright — a web browser cannot prevent OS-level shortcuts, a second device outside camera view, or running inside a virtual machine.
 - **Closed notebooks & hidden devices:** Closed notebooks and hidden or partly hidden devices may be mislabeled or missed by COCO object detection (vertical spiral notebooks can trigger `cell_phone`/`laptop` — grouped cleanly as `unauthorized_object`), and small wireless **earbuds are not detected**.
 - **Photo-level spoofing:** Single-frame 2D face verification (`InsightFace buffalo_s`) compares facial embeddings without active 3D depth or blink liveness anti-spoofing, so holding a high-resolution printed/screen photo could spoof identity check.
 - **English only:** `faster-whisper` (`language="en"`), `all-MiniLM-L6-v2`, `language_tool_python` (`en-US`), and the DBMS question bank only support English responses.

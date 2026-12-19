@@ -4,7 +4,7 @@ All metrics below are taken directly from actual test and benchmark executions o
 
 ## 1. Automated Test Suite Summary
 - **Command:** `python -m pytest -v`
-- **Result:** **60 passed, 0 failed** in `57.82s` across 11 test files (`test_api.py`, `test_async_flow.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
+- **Result:** **64 passed, 0 failed** across 12 test files (`test_api.py`, `test_async_flow.py`, `test_browser_integrity.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
 - **Dependency consistency (`python -m pip check`):** `No broken requirements found.`
 
 ## 2. Concept-Based Scorer Results (`DBMS-01` & `DBMS-02`, 16 Cases)
@@ -153,3 +153,7 @@ Executed via `tests/test_identity.py::test_real_identity_photos_and_threshold_ma
 | `me_2` vs `other` (different person) | `verified=False` (`mismatch`) | **`0.9306`** | `0.60` | `+0.3306` (comfortably above) |
 
 - **Separation gap:** `0.5677` (`0.3629` vs `0.9306`, midpoint `0.6468`). Keeping `0.60` preserves strong false-accept safety while leaving a `0.2371` margin for same-person lighting/pose changes.
+
+## 9. Browser-Integrity Monitoring (`v1.4-final`) & Honest Limits
+- **Container Verification (`v1.4-final`):** Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` **`4.84 GB`** disk / **`1.33 GB`** content; **`1011 MiB / 7.574 GiB` (`13.04%`)** RAM). `/health`, `/dashboard`, and `/dashboard/session-demo` returned HTTP `200`; `curl.exe` session `1aa8d72c-5b47-4898-8810-88968409a656` logged `tab_switch` (`12.5s`) and `fullscreen_exit`, returning `grouped_flags=["browser_integrity"]`, `browser_integrity={"total_count": 2, "total_seconds_away": 12.5, "counts_by_type": {"tab_switch": 1, "fullscreen_exit": 1}}`, and `overall_risk="medium"`.
+- **Honest Limits:** Browser-side monitoring in [session_demo.html](file:///d:/SRCE/app/static/session_demo.html) **detects and flags** focus loss (`window_blur`), tab switching (`tab_switch`), `fullscreen_exit`, `copy_paste_attempt`, and `devtools_shortcut`, and enforces a `beforeunload` warning while a session is running. A web browser cannot prevent OS-level shortcuts, external secondary devices, or execution inside a virtual machine.

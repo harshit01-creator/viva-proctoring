@@ -168,7 +168,12 @@
           const refBadge = s.refinement_status === "pending"
             ? ' <span class="badge refining">refining...</span>'
             : (s.llm_refined_count > 0 ? ' <span class="badge refined">LLM-refined</span>' : "");
-          const flagTags = (s.grouped_flags || []).map(g => `<div class="muted">${esc(g)}</div>`).join("");
+          const flagTags = (s.grouped_flags || []).map(g => {
+            if (g === "browser_integrity" && s.browser_integrity) {
+              return `<div class="muted">${esc(g)} (${s.browser_integrity.total_count}, ${Number(s.browser_integrity.total_seconds_away || 0).toFixed(1)}s)</div>`;
+            }
+            return `<div class="muted">${esc(g)}</div>`;
+          }).join("");
           return `
             <tr class="clickable ${selClass}" onclick="selectSession('${esc(s.session_id)}')">
               <td><strong>${esc(s.student_id)}</strong><div class="muted">${esc(s.session_id.slice(0, 8))}</div></td>
@@ -224,12 +229,14 @@
             : `<div class="muted" style="height:130px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border-radius:6px;">No image</div>`;
           const cat = inc.category || inc.type;
           const catLabel = cat !== inc.type ? `${esc(cat)} (${esc(inc.type)})` : esc(inc.type);
+          const secLine = inc.seconds_away != null ? `<div class="muted">Time away: ${Number(inc.seconds_away).toFixed(2)}s</div>` : "";
           return `
             <div class="incident-card">
               ${thumb}
               <div><strong>${catLabel}</strong></div>
               <div class="muted">${esc(inc.timestamp)}</div>
               <div class="muted">Confidence: ${inc.confidence != null ? Number(inc.confidence).toFixed(2) : "-"}</div>
+              ${secLine}
             </div>`;
         }).join("") || '<p class="muted">No malpractice incidents logged.</p>';
 
@@ -240,6 +247,10 @@
           ? esc(r.llm_refined_answers.join(", "))
           : "None";
 
+        const bi = r.browser_integrity || {};
+        const biTypes = Object.entries(bi.counts_by_type || {}).map(([k, v]) => `${k}: ${v}`).join(", ") || "None";
+        const biText = `${bi.total_count || 0} (${biTypes}; ${Number(bi.total_seconds_away || 0).toFixed(2)}s away)`;
+
         content.innerHTML = `
           <div class="detail-grid">
             <div class="metric-box"><div class="label">Student</div><div class="val">${esc(r.student.name)}</div></div>
@@ -248,6 +259,7 @@
             <div class="metric-box"><div class="label">Communication Avg</div><div class="val">${Number(r.communication_score_avg).toFixed(2)}/10</div></div>
             <div class="metric-box"><div class="label">LLM-Refined</div><div class="val" style="font-size:0.95rem;">${refinedList}</div></div>
             <div class="metric-box"><div class="label">Duration</div><div class="val">${Number(r.duration).toFixed(1)}s</div></div>
+            <div class="metric-box"><div class="label">Browser Integrity</div><div class="val" style="font-size:0.85rem;">${esc(biText)}</div></div>
             <div class="metric-box"><div class="label">Overall Risk</div><div class="val"><span class="badge risk-${esc(r.overall_risk)}">${esc(r.overall_risk)}</span></div></div>
           </div>
           <h3>Per-Question Evaluation</h3>

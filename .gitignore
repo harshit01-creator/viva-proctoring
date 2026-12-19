@@ -40,3 +40,4 @@ ENV/
 data/uploads/
 data/incidents/
 data/models/
+tests/assets/identity/

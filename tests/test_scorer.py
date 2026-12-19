@@ -559,3 +559,91 @@ def test_related_but_wrong_keyword_trap_report() -> None:
         assert res["subject_score"] <= 1.0, (
             f"{q_id} [{label}] scored {res['subject_score']} (> 1.0): {res['concepts']}"
         )
+
+
+def test_batch_llm_judge_single_call_max_4_and_json_fallback() -> None:
+    """Batch borderline concepts into <=4-item JSON list calls and fall back on JSON error."""
+    concepts = [
+        {
+            "id": f"c{i}",
+            "text": f"concept {i} description",
+            "keywords": [f"kw{i}"],
+            "alt_phrases": [f"alt {i} a", f"alt {i} b", f"alt {i} c"],
+            "marks": 1,
+        }
+        for i in range(1, 6)
+    ]
+    q5 = {
+        "q_id": "TEST-BATCH-5",
+        "question": "Explain 5 concepts.",
+        "max_marks": 5,
+        "concepts": concepts,
+    }
+    fake_s = np.asarray([[1.0, 0.0]], dtype="float32")
+    bl_targets = np.asarray([[0.52, 0.854166]] * 4, dtype="float32")
+
+    calls: list[list[dict[str, str]]] = []
+
+    def fake_chat(**kwargs: object) -> dict[str, dict[str, str]]:
+        messages = kwargs["messages"]
+        assert isinstance(messages, list)
+        calls.append(messages)
+        if len(calls) == 1:
+            return {
+                "message": {
+                    "content": (
+                        '[{"id": "c1", "covered": true, "reason": "ok 1"}, '
+                        '{"id": "c2", "covered": false, "reason": "missed 2"}, '
+                        '{"id": "c3", "covered": true, "reason": "ok 3"}, '
+                        '{"id": "c4", "covered": true, "reason": "ok 4"}]'
+                    )
+                }
+            }
+        return {"message": {"content": '{"covered": true, "reason": "ok 5"}'}}
+
+    with (
+        patch("app.scorer._get_minilm_model", return_value=object()),
+        patch(
+            "app.scorer._encode_normalized",
+            side_effect=[fake_s, bl_targets, bl_targets, bl_targets, bl_targets, bl_targets],
+        ),
+        patch(
+            "app.scorer.router.route_request",
+            return_value={"routed_to": "full_llm", "reasoning": "batch", "latency_ms": 0.1},
+        ),
+        patch("app.scorer.ollama.Client") as mock_client_cls,
+    ):
+        mock_client_cls.return_value.chat.side_effect = fake_chat
+        res = score_answer("Paraphrased five concepts cleanly.", q5)
+
+    # 5 borderline concepts -> 1 batched call of max 4 concepts + 1 single-concept call = 2 calls.
+    assert len(calls) == 2
+    assert res["subject_score"] == 4.0
+    assert [c["covered"] for c in res["concepts"]] == [True, False, True, True, True]
+
+    # When batch JSON parse fails, score_answer falls back cleanly to single-concept calls.
+    q3 = {**q5, "q_id": "TEST-BATCH-3", "max_marks": 3, "concepts": concepts[:3]}
+    fallback_responses = [
+        {"message": {"content": "{not-valid-json"}},
+        {"message": {"content": '{"covered": true, "reason": "single 1"}'}},
+        {"message": {"content": '{"covered": false, "reason": "single 2"}'}},
+        {"message": {"content": '{"covered": true, "reason": "single 3"}'}},
+    ]
+    with (
+        patch("app.scorer._get_minilm_model", return_value=object()),
+        patch(
+            "app.scorer._encode_normalized",
+            side_effect=[fake_s, bl_targets, bl_targets, bl_targets],
+        ),
+        patch(
+            "app.scorer.router.route_request",
+            return_value={"routed_to": "full_llm", "reasoning": "batch", "latency_ms": 0.1},
+        ),
+        patch("app.scorer.ollama.Client") as mock_client_cls,
+    ):
+        mock_client_cls.return_value.chat.side_effect = fallback_responses
+        fb_res = score_answer("Paraphrased three concepts.", q3)
+
+    assert mock_client_cls.return_value.chat.call_count == 4
+    assert fb_res["subject_score"] == 2.0
+    assert [c["covered"] for c in fb_res["concepts"]] == [True, False, True]

@@ -4,7 +4,7 @@ All metrics below are taken directly from actual test and benchmark executions o
 
 ## 1. Automated Test Suite Summary
 - **Command:** `python -m pytest -v -s`
-- **Result:** **43 passed, 0 failed** in `46.98s` across 8 test suites (`test_api.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_stt.py`).
+- **Result:** **48 passed, 0 failed** in `61.13s` across 10 test files (`test_api.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
 - **Dependency consistency (`python -m pip check`):** `No broken requirements found.`
 
 ## 2. Concept-Based Scorer Results (`DBMS-01` & `DBMS-02`, 16 Cases)
@@ -33,8 +33,15 @@ Measured on `all-MiniLM-L6-v2` + keyword-candidate verification + Adaptive Resou
 - **Paraphrased range:** `60%–100%` (`3.0–5.0/5.0`) across all 8 paraphrased answers.
 - **Wrong / Empty:** `0.0/5.0` (0%) on all wrong and empty answers.
 - **Average `score_answer` latency (8 paraphrased calls):**
-  - **Without LLM judge:** `79.10 ms` (observed `65.51–79.10 ms` across runs)
-  - **With live `qwen2.5:3b` LLM judge:** `514.71 ms` (observed `465.74–514.71 ms` across runs)
+  - **Without LLM judge:** `69.93 ms`
+  - **With GPU-offloaded `qwen2.5:3b` (single-concept baseline):** `514.71 ms`
+  - **With CPU-only `qwen2.5:3b` (`100% CPU`, batched `<= 4` concepts/call):** `2,346.11 ms` across the 8 paraphrased calls (`DBMS-02 paraphrased_4` batches 3 borderline concepts into 1 call)
+
+### CPU-Only Batched LLM Judge Speedup (3 Borderline Concepts in One Answer)
+| Mode (`qwen2.5:3b`, `100% CPU`) | Run 1 | Run 2 | Average | Notes |
+|---|---:|---:|---:|---|
+| **Before:** 3 sequential single-concept calls | `12,683.3 ms` | `10,867.7 ms` | **`11,775.5 ms`** | 1 HTTP/LLM round-trip per borderline concept |
+| **After:** 1 batched JSON-list call (`max=4/call`) | `9,178.5 ms` | `8,009.3 ms` | **`8,593.9 ms`** | **27.0% faster** (`[{id, covered, reason}]`, single-concept fallback on JSON parse error) |
 
 ## 3. Keyword-Trap (`wrong_kw`) Adversarial Results (6 Cases)
 Before the keyword-candidate fix, keyword-stuffed wrong answers scored `2.0–5.0/5.0`. After adding clause similarity (`>= 0.45`), 6-word negation detection, and safe router rejection / `qwen2.5:3b` contradiction checks:
@@ -91,3 +98,14 @@ Measured with `psutil` on Windows 11 (`16.79 GB` host RAM) across a live local `
 - **Startup warm-up inside container:** `10.78 s` (including `POST http://host.docker.internal:11434/api/chat "HTTP/1.1 200 OK"`).
 - **Container `docker stats`:** `893.3 MiB / 7.574 GiB` (`11.52%`) after startup warm-up; `942.3 MiB / 7.574 GiB` (`12.15%`) after a full session (`/health`, `/docs`, `/dashboard`, `POST /session/start` with sample photos, 2 text answers, 3 webcam frames including `cell_phone` detection, and `GET /session/{id}/report`).
 - **Host Ollama connectivity from container:** Verified borderline concepts inside Docker routed to `full_llm` and executed against host `qwen2.5:3b` (`POST http://host.docker.internal:11434/api/chat "HTTP/1.1 200 OK"`, returning `via: ollama_llm` and `llm_contradiction`).
+
+## 8. Real-Photo Identity Verification Margins (`InsightFace buffalo_s`, Threshold `0.60`)
+Executed via `tests/test_identity.py::test_real_identity_photos_and_threshold_margin` using local privacy-excluded images (`me_1.jpg`, `me_2.jpg`, `other.jpg`, excluded via `.gitignore`):
+
+| Pair | Result | Cosine Distance | Threshold | Margin to `0.60` |
+|---|---|---:|---:|---:|
+| `me_1` vs `me_2` (same person, monochrome vs classroom lighting) | `verified=True` (`ok`) | **`0.3629`** | `0.60` | `-0.2371` (comfortably below) |
+| `me_1` vs `other` (different person) | `verified=False` (`mismatch`) | **`0.9981`** | `0.60` | `+0.3981` (comfortably above) |
+| `me_2` vs `other` (different person) | `verified=False` (`mismatch`) | **`0.9306`** | `0.60` | `+0.3306` (comfortably above) |
+
+- **Separation gap:** `0.5677` (`0.3629` vs `0.9306`, midpoint `0.6468`). Keeping `0.60` preserves strong false-accept safety while leaving a `0.2371` margin for same-person lighting/pose changes.

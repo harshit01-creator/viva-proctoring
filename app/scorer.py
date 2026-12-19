@@ -58,6 +58,7 @@ class ScorerConfig(BaseModel):
     ollama_model: str = Field(default="qwen2.5:3b")
     ollama_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     ollama_timeout_seconds: float = Field(default=25.0, gt=0.0)
+    ollama_judge_batch_size: int = Field(default=4, ge=1, le=4)
     filler_words: list[str] = Field(
         default_factory=lambda: ["um", "uh", "like", "you know", "basically", "actually"]
     )
@@ -290,104 +291,197 @@ def _judge_with_ollama(
     return parsed["covered"], reason
 
 
-def _resolve_keyword_candidate_via_judge(
-    sentence: str,
-    concept_text: str,
-    similarity: float,
-    has_negation: bool,
+_BATCH_JUDGE_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "covered": {"type": "boolean"},
+            "reason": {"type": "string", "maxLength": 45},
+        },
+        "required": ["id", "covered", "reason"],
+    },
+}
+
+
+def _judge_batch_with_ollama(
+    items: list[dict[str, Any]],
     config: ScorerConfig,
+) -> dict[str, tuple[bool, str]]:
+    """Judge 2-4 borderline/candidate concepts in one Ollama call returning [{id, covered, reason}]."""
+    lines = [
+        f'{idx}. id="{item["id"]}" | Concept: "{item["concept_text"]}" | Student sentence: "{item["sentence"]}"'
+        for idx, item in enumerate(items, start=1)
+    ]
+    prompt = (
+        "Evaluate each concept against the paired student sentence.\n"
+        'Return ONLY a JSON array: [{"id": "<id>", "covered": bool, "reason": "<max 5 words>"}].\n'
+        "- Reply covered=true if the student expresses the core idea in plain or technical words.\n"
+        "- Reply covered=false if it is contradicted, reversed, unrelated, or only mentions keywords without meaning.\n\n"
+        "Items:\n" + "\n".join(lines)
+    )
+    ollama_host = os.environ.get("OLLAMA_HOST", "").strip() or None
+    client = ollama.Client(host=ollama_host, timeout=config.ollama_timeout_seconds)
+    response = client.chat(
+        model=config.ollama_model,
+        messages=[{"role": "user", "content": prompt}],
+        format=_BATCH_JUDGE_SCHEMA,
+        options={"temperature": config.ollama_temperature, "num_predict": 160},
+    )
+    content = response["message"]["content"]
+    parsed = json.loads(content)
+    if not isinstance(parsed, list):
+        raise ValueError("Batch Ollama JSON response must be a list of {id, covered, reason} objects.")
+
+    verdicts: dict[str, tuple[bool, str]] = {}
+    for entry in parsed:
+        if not isinstance(entry, dict):
+            raise ValueError("Batch Ollama JSON list entry is not an object.")
+        cid = entry.get("id")
+        covered = entry.get("covered")
+        if not isinstance(cid, str) or not cid or not isinstance(covered, bool):
+            raise ValueError("Batch Ollama entry missing valid 'id' or boolean 'covered'.")
+        verdicts[cid] = (covered, str(entry.get("reason", entry.get("evidence", ""))))
+
+    expected_ids = {str(item["id"]) for item in items}
+    if not expected_ids.issubset(verdicts.keys()):
+        missing = sorted(expected_ids - verdicts.keys())
+        raise ValueError(f"Batch Ollama JSON missing expected concept ids: {missing}")
+    return verdicts
+
+
+def _format_ollama_verdict(
+    item: dict[str, Any],
+    covered: bool,
+    reason: str,
+) -> tuple[bool, str, str]:
+    """Map an LLM verdict to (covered, via, evidence) based on item kind."""
+    if item["kind"] == "kw_candidate":
+        if covered:
+            return True, "llm_verified", reason
+        via = "llm_contradiction" if item["has_neg"] else "llm_rejected_low_sim"
+        return False, via, reason
+    return covered, ("ollama_llm" if covered else "llm_contradiction"), reason
+
+
+def _apply_deterministic_fallback(
+    item: dict[str, Any],
+    config: ScorerConfig,
+    source_tag: str,
+    ram: float,
+    cpu: float,
+    error_detail: str | None = None,
 ) -> tuple[bool, str, str | None]:
-    """Route a suspicious keyword candidate (negation or low sim) to LLM judge or safe reject."""
+    """Resolve one pending concept without LLM when router falls back or Ollama is down."""
+    similarity = float(item["similarity"])
+    if item["kind"] == "kw_candidate":
+        has_neg = bool(item["has_neg"])
+        reject_prefix = "keyword_rejected_negation" if has_neg else "keyword_rejected_low_sim"
+        if similarity >= 0.75 and not has_neg:
+            via = (
+                f"keyword_high_sim_ollama_down(ram={ram:.1f}%,cpu={cpu:.1f}%)"
+                if source_tag == "ollama_down"
+                else f"keyword_high_sim(router={source_tag},ram={ram:.1f}%,cpu={cpu:.1f}%)"
+            )
+            return True, via, None
+        via = (
+            f"{reject_prefix}_ollama_down(ram={ram:.1f}%,cpu={cpu:.1f}%)"
+            if source_tag == "ollama_down"
+            else f"{reject_prefix}(router={source_tag},ram={ram:.1f}%,cpu={cpu:.1f}%)"
+        )
+        return False, via, error_detail
+
+    covered = similarity >= config.fallback_borderline_threshold
+    via = (
+        f"fallback_ollama_unreachable(ram={ram:.1f}%,cpu={cpu:.1f}%)"
+        if source_tag == "ollama_down"
+        else f"fallback_router_{source_tag}(ram={ram:.1f}%,cpu={cpu:.1f}%)"
+    )
+    return covered, via, error_detail
+
+
+def _resolve_pending_batch(
+    batch: list[dict[str, Any]],
+    config: ScorerConfig,
+) -> list[tuple[bool, str, str | None]]:
+    """Resolve 1..4 pending concepts via router, batched Ollama call, and single-call fallback."""
     decision = router.route_request("llm_judge")
     routed_to = decision["routed_to"]
     ram, cpu = _snapshot_router_load()
-    reject_prefix = "keyword_rejected_negation" if has_negation else "keyword_rejected_low_sim"
 
-    if routed_to == "full_llm":
+    if routed_to != "full_llm":
+        logger.info(
+            "Router forced '%s' fallback for %d pending concept(s) (RAM=%.1f%%, CPU=%.1f%%): %s",
+            routed_to,
+            len(batch),
+            ram,
+            cpu,
+            decision.get("reasoning", ""),
+        )
+        return [_apply_deterministic_fallback(item, config, routed_to, ram, cpu) for item in batch]
+
+    if len(batch) > 1:
         try:
-            covered, reason = _judge_with_ollama(sentence, concept_text, config)
+            verdicts = _judge_batch_with_ollama(batch, config)
+            resolved: list[tuple[bool, str, str | None]] = []
+            for item in batch:
+                covered, reason = verdicts[str(item["id"])]
+                resolved.append(_format_ollama_verdict(item, covered, reason))
             logger.info(
-                "Keyword candidate judged via Ollama '%s' (RAM=%.1f%%, CPU=%.1f%%, covered=%s)",
+                "Batch judged %d concepts via Ollama '%s' (RAM=%.1f%%, CPU=%.1f%%)",
+                len(batch),
+                config.ollama_model,
+                ram,
+                cpu,
+            )
+            return resolved
+        except (json.JSONDecodeError, ValueError, TypeError, KeyError) as parse_exc:
+            logger.warning(
+                "Batch Ollama JSON parse failed (%s); falling back to single-concept calls",
+                parse_exc,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Ollama unreachable on batch judge (RAM=%.1f%%, CPU=%.1f%%): %s",
+                ram,
+                cpu,
+                exc,
+            )
+            err = f"ollama_error: {exc}"
+            return [
+                _apply_deterministic_fallback(item, config, "ollama_down", ram, cpu, err)
+                for item in batch
+            ]
+
+    # Single-concept path (when batch has 1 item or batched JSON parsing failed).
+    single_results: list[tuple[bool, str, str | None]] = []
+    for item in batch:
+        try:
+            covered, reason = _judge_with_ollama(item["sentence"], item["concept_text"], config)
+            logger.info(
+                "Concept '%s' judged via Ollama '%s' (RAM=%.1f%%, CPU=%.1f%%, covered=%s)",
+                item["id"],
                 config.ollama_model,
                 ram,
                 cpu,
                 covered,
             )
-            if covered:
-                return True, "llm_verified", reason
-            via_label = "llm_contradiction" if has_negation else "llm_rejected_low_sim"
-            return False, via_label, reason
+            single_results.append(_format_ollama_verdict(item, covered, reason))
         except Exception as exc:
             logger.warning(
-                "Ollama unreachable on keyword candidate (RAM=%.1f%%, CPU=%.1f%%): %s",
+                "Ollama unreachable on concept '%s' (RAM=%.1f%%, CPU=%.1f%%): %s",
+                item["id"],
                 ram,
                 cpu,
                 exc,
             )
-            if similarity >= 0.75 and not has_negation:
-                return True, f"keyword_high_sim_ollama_down(ram={ram:.1f}%,cpu={cpu:.1f}%)", None
-            return False, f"{reject_prefix}_ollama_down(ram={ram:.1f}%,cpu={cpu:.1f}%)", f"ollama_error: {exc}"
-
-    logger.info(
-        "Router '%s' fallback on keyword candidate (RAM=%.1f%%, CPU=%.1f%%, sim=%.2f, neg=%s)",
-        routed_to,
-        ram,
-        cpu,
-        similarity,
-        has_negation,
-    )
-    if similarity >= 0.75 and not has_negation:
-        return True, f"keyword_high_sim(router={routed_to},ram={ram:.1f}%,cpu={cpu:.1f}%)", None
-    return False, f"{reject_prefix}(router={routed_to},ram={ram:.1f}%,cpu={cpu:.1f}%)", None
-
-
-def _resolve_borderline(
-    sentence: str,
-    concept_text: str,
-    similarity: float,
-    config: ScorerConfig,
-) -> tuple[bool, str, str | None]:
-    """Resolve semantic borderline concept (0.40-0.60) via Adaptive Resource Router."""
-    decision = router.route_request("llm_judge")
-    routed_to = decision["routed_to"]
-    ram, cpu = _snapshot_router_load()
-
-    if routed_to == "full_llm":
-        try:
-            covered, reason = _judge_with_ollama(sentence, concept_text, config)
-            logger.info(
-                "Borderline concept judged via Ollama '%s' (RAM=%.1f%%, CPU=%.1f%%, covered=%s)",
-                config.ollama_model,
-                ram,
-                cpu,
-                covered,
+            single_results.append(
+                _apply_deterministic_fallback(
+                    item, config, "ollama_down", ram, cpu, f"ollama_error: {exc}"
+                )
             )
-            return covered, ("ollama_llm" if covered else "llm_contradiction"), reason
-        except Exception as exc:
-            logger.warning(
-                "Ollama unreachable/failed; forced similarity fallback (RAM=%.1f%%, CPU=%.1f%%): %s",
-                ram,
-                cpu,
-                exc,
-            )
-            return (
-                similarity >= config.fallback_borderline_threshold,
-                f"fallback_ollama_unreachable(ram={ram:.1f}%,cpu={cpu:.1f}%)",
-                f"ollama_error: {exc}",
-            )
-
-    logger.info(
-        "Router forced '%s' fallback (RAM=%.1f%%, CPU=%.1f%%): %s",
-        routed_to,
-        ram,
-        cpu,
-        decision.get("reasoning", ""),
-    )
-    return (
-        similarity >= config.fallback_borderline_threshold,
-        f"fallback_router_{routed_to}(ram={ram:.1f}%,cpu={cpu:.1f}%)",
-        None,
-    )
+    return single_results
 
 
 def score_answer(
@@ -422,13 +516,15 @@ def score_answer(
     sentence_vecs = _encode_normalized(model, sentences)
 
     results: list[dict[str, Any]] = []
-    earned_marks = 0.0
+    pending_judges: list[dict[str, Any]] = []
+    concept_marks_by_idx: list[float] = []
 
     for concept in concepts:
         concept_id = str(concept["id"])
         concept_text = str(concept["text"])
         alt_phrases = [str(p).strip() for p in concept.get("alt_phrases", []) if str(p).strip()]
         concept_marks = float(concept.get("marks", 0))
+        concept_marks_by_idx.append(concept_marks)
         keywords = [str(kw) for kw in concept.get("keywords", [])]
 
         targets = [concept_text, *alt_phrases]
@@ -437,7 +533,7 @@ def score_answer(
         sent_max_sims = np.max(sim_matrix, axis=1)
 
         kw_hits = _find_keyword_sentence_indices(sentences, keywords)
-        evidence: str | None = None
+        idx = len(results)
 
         if kw_hits:
             # Layer 1: keyword candidate verified by sentence semantic similarity + negation window.
@@ -460,15 +556,35 @@ def score_answer(
             has_neg = bool(nearby_negs)
 
             if similarity >= cfg.keyword_min_similarity and not has_neg:
-                covered = True
-                via = "keyword+semantic"
+                results.append(
+                    {
+                        "id": concept_id,
+                        "covered": True,
+                        "via": "keyword+semantic",
+                        "similarity": similarity,
+                        "evidence": None,
+                    }
+                )
             else:
-                covered, via, evidence = _resolve_keyword_candidate_via_judge(
-                    matched_sentence,
-                    concept_text,
-                    similarity,
-                    has_neg,
-                    cfg,
+                results.append(
+                    {
+                        "id": concept_id,
+                        "covered": False,
+                        "via": "pending",
+                        "similarity": similarity,
+                        "evidence": None,
+                    }
+                )
+                pending_judges.append(
+                    {
+                        "result_idx": idx,
+                        "id": concept_id,
+                        "concept_text": concept_text,
+                        "sentence": matched_sentence,
+                        "similarity": similarity,
+                        "kind": "kw_candidate",
+                        "has_neg": has_neg,
+                    }
                 )
         else:
             # Layer 2 & 3: pure semantic similarity across all sentences.
@@ -477,29 +593,60 @@ def score_answer(
             similarity = round(max(0.0, min(1.0, float(sent_max_sims[best_idx]))), 4)
 
             if similarity >= cfg.covered_threshold:
-                covered = True
-                via = "minilm"
+                results.append(
+                    {
+                        "id": concept_id,
+                        "covered": True,
+                        "via": "minilm",
+                        "similarity": similarity,
+                        "evidence": None,
+                    }
+                )
             elif similarity < cfg.borderline_min_threshold:
-                covered = False
-                via = "missed"
+                results.append(
+                    {
+                        "id": concept_id,
+                        "covered": False,
+                        "via": "missed",
+                        "similarity": similarity,
+                        "evidence": None,
+                    }
+                )
             else:
-                covered, via, evidence = _resolve_borderline(
-                    best_sentence, concept_text, similarity, cfg
+                results.append(
+                    {
+                        "id": concept_id,
+                        "covered": False,
+                        "via": "pending",
+                        "similarity": similarity,
+                        "evidence": None,
+                    }
+                )
+                pending_judges.append(
+                    {
+                        "result_idx": idx,
+                        "id": concept_id,
+                        "concept_text": concept_text,
+                        "sentence": best_sentence,
+                        "similarity": similarity,
+                        "kind": "borderline",
+                        "has_neg": False,
+                    }
                 )
 
-        if covered:
-            earned_marks += concept_marks
+    batch_size = max(1, min(4, cfg.ollama_judge_batch_size))
+    for start in range(0, len(pending_judges), batch_size):
+        batch = pending_judges[start : start + batch_size]
+        resolved_batch = _resolve_pending_batch(batch, cfg)
+        for item, (covered, via, evidence) in zip(batch, resolved_batch, strict=True):
+            r_idx = item["result_idx"]
+            results[r_idx]["covered"] = covered
+            results[r_idx]["via"] = via
+            results[r_idx]["evidence"] = evidence
 
-        results.append(
-            {
-                "id": concept_id,
-                "covered": covered,
-                "via": via,
-                "similarity": similarity,
-                "evidence": evidence,
-            }
-        )
-
+    earned_marks = sum(
+        concept_marks_by_idx[i] for i, entry in enumerate(results) if entry["covered"]
+    )
     subject_score = round(min(earned_marks, max_marks), 2)
     return {
         "subject_score": subject_score,

@@ -189,3 +189,47 @@ def test_session_start_multipart_verified_and_blocked(
         json={"question_id": "DBMS-01", "transcript": "Normalization reduces redundancy.", "duration_seconds": 5.0},
     )
     assert ans_resp.status_code == 403
+
+
+def test_real_identity_photos_and_threshold_margin() -> None:
+    """Verify real same-person vs different-person identity distances when local assets exist."""
+    identity_dir = Path("tests/assets/identity")
+    me_1 = identity_dir / "me_1.jpg"
+    me_2 = identity_dir / "me_2.jpg"
+    other = identity_dir / "other.jpg"
+    missing = [p.name for p in (me_1, me_2, other) if not p.is_file() or p.stat().st_size == 0]
+    if missing:
+        pytest.skip(
+            "Local privacy-excluded identity photos missing in tests/assets/identity/: "
+            + ", ".join(missing)
+        )
+
+    res_same = verify_identity(me_2, me_1)
+    res_diff_1 = verify_identity(other, me_1)
+    res_diff_2 = verify_identity(other, me_2)
+
+    threshold = res_same["threshold"]
+    same_margin = round(threshold - res_same["distance"], 4)
+    diff1_margin = round(res_diff_1["distance"] - threshold, 4)
+    diff2_margin = round(res_diff_2["distance"] - threshold, 4)
+
+    print("\n=== Real-Photo Identity Verification ===")
+    print(
+        f"me_1 vs me_2  -> verified={res_same['verified']} "
+        f"distance={res_same['distance']:.4f} margin={same_margin:+.4f}"
+    )
+    print(
+        f"me_1 vs other -> verified={res_diff_1['verified']} "
+        f"distance={res_diff_1['distance']:.4f} margin={diff1_margin:+.4f}"
+    )
+    print(
+        f"me_2 vs other -> verified={res_diff_2['verified']} "
+        f"distance={res_diff_2['distance']:.4f} margin={diff2_margin:+.4f}"
+    )
+
+    assert res_same["verified"] is True
+    assert res_same["reason"] == "ok"
+    assert res_diff_1["verified"] is False
+    assert res_diff_1["reason"] == "mismatch"
+    assert res_diff_2["verified"] is False
+    assert res_diff_2["reason"] == "mismatch"

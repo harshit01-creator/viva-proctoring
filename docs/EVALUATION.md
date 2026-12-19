@@ -57,25 +57,35 @@ Before the keyword-candidate fix, keyword-stuffed wrong answers scored `2.0–5.
 - **Speech-to-Text (`faster-whisper base`, `int8`, CPU):**
   - `5.6s` spoken sample (`tests/assets/sample_answer.wav`): **`1,018.59 ms`** in full test suite (`720.23 ms` standalone), producing exact transcript `"normalization reduces data redundancy and organizes data into related tables"`.
 
-## 5. Adaptive Resource Router (`psutil` Load Simulation & Live Behaviour)
-Mocked load-simulation matrix (`tests/test_router.py`) verified 100% deterministic routing across all thresholds:
+## 5. Router Under Load (Real Unmocked Transitions + Simulation)
 
-| Simulated RAM % | Simulated CPU % | Cache Hit? | Selected Route |
-|---:|---:|---|---|
-| 35.0% | 25.0% | No | `full_llm` |
-| 69.9% | 69.9% | No | `full_llm` |
-| 70.0% | 40.0% | No | `similarity_fallback` |
-| 50.0% | 78.5% | No | `similarity_fallback` |
-| 85.0% | 85.0% | No | `similarity_fallback` |
-| 85.1% | 40.0% | No | `queue` |
-| 55.0% | 91.0% | No | `queue` |
-| 95.0% | 95.0% | Yes (LRU similarity ≥ 0.85) | `cache` |
+### Real Unmocked Load Test (`full_llm → similarity_fallback → queue → full_llm`)
+Executed inside the `srce-api` container (`7.574 GiB` VM) using real `bytearray` memory allocation (`4.15 GB` then `+1.45 GB`) and CPU worker threads while sampling live `psutil` readings (`cpu_sample_interval_seconds=0.1`):
 
-During live pytest execution on the host (`RAM = 94.5%–96.3%` with background desktop apps + Ollama loaded), the router automatically protected system stability by routing borderline LLM calls to `fallback_router_queue` instead of overloading memory.
+| Phase | Timestamp (UTC) | Measured RAM % | Measured CPU % | Route Chosen | Reasoning |
+|---|---|---:|---:|---|---|
+| 1. Baseline | `2026-12-19T08:29:53.284816+00:00` | 20.1% | 0.0% | `full_llm` | `Normal load (RAM 20.1% < 70%, CPU 0.0% < 70%); routing to full LLM.` |
+| 2. Moderate Load | `2026-12-19T08:29:55.835771+00:00` | 71.3% | 0.6% | `similarity_fallback` | `Moderate load (RAM 71.3%, CPU 0.6% within fallback band); routing to similarity-only fallback.` |
+| 3. High Load | `2026-12-19T08:29:58.436763+00:00` | 88.7% | 6.6% | `queue` | `High load (RAM 88.7%, CPU 6.6% > 85%/85%); routing to bounded queue (wait <= 2.0s).` |
+| 4. Recovered | `2026-12-19T08:29:59.786367+00:00` | 19.7% | 0.0% | `full_llm` | `Normal load (RAM 19.7% < 70%, CPU 0.0% < 70%); routing to full LLM.` |
 
-## 6. Whole-System Footprint (1 Active Session)
-Measured with `psutil` immediately after running `verify_identity`, `process_frame_with_details` (`YOLOv8n` + `FaceLandmarker`), `transcribe` (`faster-whisper base`), and `score_answer` (`MiniLM`):
-- **Python API Process RSS:** `1,028.7 MB`
-- **Host RAM:** `91.3%` (`15.34 / 16.79 GB` including OS + desktop + Ollama)
-- **Host CPU:** `17.8%`
-- **Docker Container Build & `docker stats`:** Pending Docker Desktop daemon startup (`open //./pipe/docker_engine` unavailable during this run).
+### Simulated Load Matrix (`tests/test_router.py`)
+Mocked load-simulation tests also verified exact boundary handling (`69.9%`, `70.0%`, `85.0%`, `85.1%`) and LRU cache hits (`cache` at 95% RAM/CPU).
+
+## 6. Whole-System Memory Measurement (1 Active Session)
+
+Measured with `psutil` on Windows 11 (`16.79 GB` host RAM) across a live local `uvicorn` API server (startup warm-up completed) and local Ollama (`qwen2.5:3b`) during one full active session:
+
+| Component | Measured RSS (MB) | Measured RSS (GB) | Notes |
+|---|---:|---:|---|
+| Host Baseline RAM (before starting API) | `14,040 MB` used | `14.04 / 16.79 GB` (83.6%) | Windows OS + desktop apps (`ollama.exe` + `ollama app.exe` = `59.2 MB` before `qwen2.5:3b` load; `684.8 MB` once `llama-server.exe` loaded) |
+| **API Process (`uvicorn` + all 5 local models warmed up)** | **`1,699.9 MB`** | **`1.66 GB`** | InsightFace `buffalo_s`, YOLOv8n, MediaPipe `FaceLandmarker`, `all-MiniLM-L6-v2`, `faster-whisper base` |
+| **Ollama Processes (`llama-server.exe` 641.8 MB + `ollama.exe` 34.9 MB + `ollama app.exe` 8.6 MB)** | **`685.3 MB`** | **`0.67 GB`** | `ollama ps` shows `qwen2.5:3b` model size `2.2 GB` (`100% GPU` offload on this host; without GPU offload, `2.2 GB` sits in system RAM) |
+| **Total Project Footprint (`API RSS + Ollama RSS`)** | **`2,385.2 MB`** | **`2.33 GB`** | **Under 8 GB: YES** (`2.33 GB` measured host RSS; even on a pure CPU-only host with `2.2 GB` model in RAM, ~`3.86 GB` < `8 GB`) |
+| Host RAM During Active Session | `14,690 MB` used | `14.69 / 16.79 GB` (87.5%) | — |
+
+## 7. Docker Verification (`docker compose up --build`)
+- **Image (`srce-api:latest`):** `4.8 GB` disk usage (`1.31 GB` content size), `FROM python:3.11.9-slim` with all 5 local models pre-downloaded at build time.
+- **Startup warm-up inside container:** `10.78 s` (including `POST http://host.docker.internal:11434/api/chat "HTTP/1.1 200 OK"`).
+- **Container `docker stats`:** `893.3 MiB / 7.574 GiB` (`11.52%`) after startup warm-up; `942.3 MiB / 7.574 GiB` (`12.15%`) after a full session (`/health`, `/docs`, `/dashboard`, `POST /session/start` with sample photos, 2 text answers, 3 webcam frames including `cell_phone` detection, and `GET /session/{id}/report`).
+- **Host Ollama connectivity from container:** Verified borderline concepts inside Docker routed to `full_llm` and executed against host `qwen2.5:3b` (`POST http://host.docker.internal:11434/api/chat "HTTP/1.1 200 OK"`, returning `via: ollama_llm` and `llm_contradiction`).

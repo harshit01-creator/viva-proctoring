@@ -8,9 +8,11 @@ import os
 import threading
 import time
 import urllib.request
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+import statistics
 from typing import Any
 from uuid import uuid4
 
@@ -56,7 +58,13 @@ class MonitorConfig(BaseModel):
     face_landmarker_path: str = Field(default="data/models/face_landmarker.task")
     no_face_seconds: float = Field(default=3.0, gt=0.0)
     gaze_away_seconds: float = Field(default=3.0, gt=0.0)
-    gaze_yaw_threshold_degrees: float = Field(default=25.0, gt=0.0, le=90.0)
+    gaze_yaw_threshold_degrees: float = Field(default=20.0, gt=0.0, le=90.0)
+    gaze_hysteresis_degrees: float = Field(default=5.0, ge=0.0, le=30.0)
+    gaze_baseline_seconds: float = Field(default=3.0, ge=0.0, le=15.0)
+    gaze_baseline_max_neutral_degrees: float = Field(default=25.0, gt=0.0, le=60.0)
+    gaze_yaw_smoothing_window: int = Field(default=5, ge=1, le=15)
+    gaze_pitch_down_threshold_degrees: float = Field(default=12.0, gt=0.0, le=60.0)
+    gaze_pitch_yaw_tolerance_degrees: float = Field(default=8.0, ge=0.0, le=30.0)
     multiple_faces_confirm_frames: int = Field(default=1, ge=1)
     incidents_dir: str = Field(default="data/incidents")
 
@@ -70,6 +78,13 @@ class SessionMonitorState:
     no_face_since: float | None = None
     gaze_away_since: float | None = None
     last_face_seen_at: float | None = None
+    baseline_started_at: float | None = None
+    baseline_yaw_samples: list[float] = field(default_factory=list)
+    baseline_pitch_samples: list[float] = field(default_factory=list)
+    baseline_yaw_degrees: float | None = None
+    baseline_pitch_degrees: float | None = None
+    yaw_history: deque[float] = field(default_factory=lambda: deque(maxlen=5))
+    gaze_hysteresis_active: bool = False
 
 
 _model_lock = threading.Lock()
@@ -308,12 +323,14 @@ def _apply_phone_face_overlap_guard(
             det["above_threshold"] = bool(float(det["confidence"]) >= eff_thresh and height_ok)
 
 
-def _estimate_yaw_degrees(mp_result: Any, face_idx: int = 0) -> float:
-    """Estimate head yaw angle in degrees from MediaPipe transformation matrix or landmarks."""
+def _estimate_yaw_and_pitch_degrees(mp_result: Any, face_idx: int = 0) -> tuple[float, float | None]:
+    """Estimate head yaw and pitch angles in degrees from MediaPipe matrix or landmarks."""
     matrices = getattr(mp_result, "facial_transformation_matrixes", None) or []
     if face_idx < len(matrices):
         rot = matrices[face_idx][:3, :3]
-        return float(math.degrees(math.atan2(rot[0, 2], rot[2, 2])))
+        yaw = float(math.degrees(math.atan2(rot[0, 2], rot[2, 2])))
+        pitch = float(math.degrees(math.atan2(-rot[1, 2], math.hypot(rot[0, 2], rot[2, 2]))))
+        return yaw, pitch
 
     landmarks = mp_result.face_landmarks[face_idx]
     # Geometric fallback using nose tip (1) relative to outer eye corners (33, 263).
@@ -322,7 +339,13 @@ def _estimate_yaw_degrees(mp_result: Any, face_idx: int = 0) -> float:
     nose_x = float(landmarks[1].x)
     eye_span = max(abs(right_x - left_x), 1e-4)
     midpoint = 0.5 * (left_x + right_x)
-    return float(((nose_x - midpoint) / eye_span) * 90.0)
+    return float(((nose_x - midpoint) / eye_span) * 90.0), None
+
+
+def _estimate_yaw_degrees(mp_result: Any, face_idx: int = 0) -> float:
+    """Estimate head yaw angle in degrees from MediaPipe transformation matrix or landmarks."""
+    yaw, _ = _estimate_yaw_and_pitch_degrees(mp_result, face_idx=face_idx)
+    return yaw
 
 
 def _estimate_scrfd_yaw_degrees(kps: np.ndarray) -> float:
@@ -423,7 +446,10 @@ def _detect_faces_and_yaw(
 
     face_boxes = _deduplicate_face_boxes(face_boxes, iou_threshold=0.50, iomin_threshold=0.65)
     face_count = len(face_boxes)
-    yaw_degrees = _estimate_yaw_degrees(result, 0) if face_count == 1 else None
+    yaw_degrees: float | None = None
+    pitch_degrees: float | None = None
+    if face_count == 1:
+        yaw_degrees, pitch_degrees = _estimate_yaw_and_pitch_degrees(result, 0)
 
     # Augment with SCRFD (640x640, thresh=0.35) when MediaPipe reports <= 1 face.
     if face_count <= 1:
@@ -433,6 +459,7 @@ def _detect_faces_and_yaw(
                 face_count = scrfd["face_count"]
                 face_boxes = scrfd["face_boxes"]
                 yaw_degrees = scrfd["yaw_degrees"]
+                pitch_degrees = None
             elif face_count == 1 and yaw_degrees is None:
                 yaw_degrees = scrfd["yaw_degrees"]
 
@@ -440,6 +467,7 @@ def _detect_faces_and_yaw(
         "face_count": face_count,
         "face_boxes": face_boxes,
         "yaw_degrees": round(yaw_degrees, 2) if yaw_degrees is not None else None,
+        "pitch_degrees": round(pitch_degrees, 2) if pitch_degrees is not None else None,
     }
 
 
@@ -470,6 +498,76 @@ def _evaluate_object_flags(
     return flags
 
 
+def _update_gaze_baseline(
+    state: SessionMonitorState,
+    yaw: float | None,
+    pitch: float | None,
+    now_s: float,
+    config: MonitorConfig,
+) -> tuple[bool, float | None, float | None]:
+    """Collect neutral yaw/pitch baseline over the initial 3s prompt and return (calibrating, adj_yaw, smoothed_yaw)."""
+    if config.gaze_baseline_seconds <= 0.0:
+        if state.baseline_yaw_degrees is None:
+            state.baseline_yaw_degrees = 0.0
+            state.baseline_pitch_degrees = 0.0
+    elif state.baseline_yaw_degrees is None:
+        if state.baseline_started_at is None:
+            state.baseline_started_at = now_s
+        if (now_s - state.baseline_started_at) < config.gaze_baseline_seconds:
+            if yaw is not None and abs(yaw) <= config.gaze_baseline_max_neutral_degrees:
+                state.baseline_yaw_samples.append(yaw)
+                if pitch is not None:
+                    state.baseline_pitch_samples.append(pitch)
+                return True, 0.0, 0.0
+            # Keep calibrating unless zero neutral samples exist (e.g., unit test starting mid-turn).
+            if state.baseline_yaw_samples:
+                return True, 0.0, 0.0
+            if yaw is None:
+                return True, None, None
+        else:
+            state.baseline_yaw_degrees = (
+                float(statistics.median(state.baseline_yaw_samples))
+                if state.baseline_yaw_samples
+                else 0.0
+            )
+            state.baseline_pitch_degrees = (
+                float(statistics.median(state.baseline_pitch_samples))
+                if state.baseline_pitch_samples
+                else 0.0
+            )
+
+    if yaw is None:
+        return False, None, None
+
+    baseline_yaw = state.baseline_yaw_degrees or 0.0
+    adj_yaw = float(yaw - baseline_yaw)
+    if state.yaw_history.maxlen != config.gaze_yaw_smoothing_window:
+        state.yaw_history = deque(state.yaw_history, maxlen=config.gaze_yaw_smoothing_window)
+    state.yaw_history.append(adj_yaw)
+    smoothed_yaw = float(statistics.median(state.yaw_history))
+    return False, adj_yaw, smoothed_yaw
+
+
+def _is_pitch_down_only(
+    pitch: float | None,
+    baseline_pitch: float | None,
+    abs_smoothed_yaw: float,
+    config: MonitorConfig,
+) -> bool:
+    """Return True when the student is pitched down (reading/typing) without a strong sideways yaw."""
+    if pitch is None:
+        return False
+    base_p = baseline_pitch or 0.0
+    pitched_down = (
+        pitch <= -config.gaze_pitch_down_threshold_degrees
+        or (pitch - base_p) <= -config.gaze_pitch_down_threshold_degrees
+    )
+    return bool(
+        pitched_down
+        and abs_smoothed_yaw <= (config.gaze_yaw_threshold_degrees + config.gaze_pitch_yaw_tolerance_degrees)
+    )
+
+
 def _evaluate_face_flags(
     state: SessionMonitorState,
     face_info: dict[str, Any],
@@ -478,12 +576,14 @@ def _evaluate_face_flags(
 ) -> tuple[list[dict[str, Any]], float]:
     """Evaluate multiple_faces, no_face, and gaze_away temporal rules + seconds_since_last_face."""
     face_count = face_info["face_count"]
-    yaw = face_info["yaw_degrees"]
+    yaw = face_info.get("yaw_degrees")
+    pitch = face_info.get("pitch_degrees")
     flags: list[dict[str, Any]] = []
 
     if face_count > 1:
         state.no_face_since = None
         state.gaze_away_since = None
+        state.gaze_hysteresis_active = False
         state.last_face_seen_at = now_s
         state.multiple_faces_count += 1
         if state.multiple_faces_count >= config.multiple_faces_confirm_frames:
@@ -494,6 +594,7 @@ def _evaluate_face_flags(
 
     if face_count == 0:
         state.gaze_away_since = None
+        state.gaze_hysteresis_active = False
         if state.no_face_since is None:
             state.no_face_since = now_s
         elif (now_s - state.no_face_since) > config.no_face_seconds:
@@ -501,14 +602,38 @@ def _evaluate_face_flags(
         anchor = state.last_face_seen_at if state.last_face_seen_at is not None else state.no_face_since
         return flags, round(max(0.0, now_s - anchor), 2)
 
-    # Single face present: reset absence timer and check yaw threshold.
+    # Single face present: reset absence timer and evaluate baseline-calibrated smoothed yaw.
     state.last_face_seen_at = now_s
     state.no_face_since = None
-    if yaw is not None and abs(yaw) > config.gaze_yaw_threshold_degrees:
+
+    calibrating, _, smoothed_yaw = _update_gaze_baseline(state, yaw, pitch, now_s, config)
+    face_info["gaze_calibrating"] = calibrating
+    face_info["baseline_yaw_degrees"] = (
+        round(state.baseline_yaw_degrees, 2) if state.baseline_yaw_degrees is not None else None
+    )
+    face_info["smoothed_yaw_degrees"] = round(smoothed_yaw, 2) if smoothed_yaw is not None else None
+
+    if smoothed_yaw is None:
+        state.gaze_away_since = None
+        state.gaze_hysteresis_active = False
+        return flags, 0.0
+
+    abs_yaw = abs(smoothed_yaw)
+    if _is_pitch_down_only(pitch, state.baseline_pitch_degrees, abs_yaw, config):
+        state.gaze_away_since = None
+        state.gaze_hysteresis_active = False
+        return flags, 0.0
+
+    enter_thresh = config.gaze_yaw_threshold_degrees
+    leave_thresh = max(0.0, enter_thresh - config.gaze_hysteresis_degrees)
+    deviated = (abs_yaw >= leave_thresh) if state.gaze_hysteresis_active else (abs_yaw > enter_thresh)
+    state.gaze_hysteresis_active = deviated
+
+    if deviated:
         if state.gaze_away_since is None:
             state.gaze_away_since = now_s
-        elif (now_s - state.gaze_away_since) > config.gaze_away_seconds:
-            conf = min(1.0, round(abs(yaw) / 90.0, 4))
+        elif not calibrating and (now_s - state.gaze_away_since) >= config.gaze_away_seconds:
+            conf = min(1.0, round(abs_yaw / 90.0, 4))
             flags.append({"type": "gaze_away", "confidence": conf})
     else:
         state.gaze_away_since = None

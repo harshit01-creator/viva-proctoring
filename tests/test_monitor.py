@@ -432,3 +432,86 @@ def test_lower_half_upscale_merges_detections() -> None:
     assert dets[0]["label"] == "book"
     assert dets[0]["bbox"] == [100, 290, 200, 390]
     assert dets[0]["above_threshold"] is True
+
+
+def test_gaze_baseline_smoothing_hysteresis_and_pitch_guard(
+    monitor_db: tuple[sessionmaker, MonitorConfig],
+) -> None:
+    """Off-center baseline, 5-frame median, hysteresis (th-5), and pitch-down reading are handled cleanly."""
+    SessionMaker, cfg = monitor_db
+    cfg = cfg.model_copy(
+        update={
+            "gaze_yaw_threshold_degrees": 20.0,
+            "gaze_hysteresis_degrees": 5.0,
+            "gaze_baseline_seconds": 3.0,
+            "gaze_away_seconds": 3.0,
+        }
+    )
+    normal_img = cv2.imread(str(ASSETS_DIR / "normal_face.jpg"))
+    assert normal_img is not None
+    db = SessionMaker()
+    try:
+        # 1. Off-center camera (~+15 deg neutral yaw): student faces screen at +15 deg during 3s baseline,
+        # then looks +28 deg (only +13 deg relative to baseline < 20 deg) -> must NOT flag gaze_away.
+        with patch("app.monitor._detect_objects", return_value=[]):
+            with patch(
+                "app.monitor._detect_faces_and_yaw",
+                side_effect=[
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 15.0, "pitch_degrees": 5.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 16.0, "pitch_degrees": 5.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 14.0, "pitch_degrees": 5.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 28.0, "pitch_degrees": 5.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 28.0, "pitch_degrees": 5.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 28.0, "pitch_degrees": 5.0},
+                ],
+            ):
+                for ts in (0.0, 1.0, 2.0, 3.2, 5.0, 7.0):
+                    assert process_frame("sess-offcenter", normal_img, timestamp_s=ts, db=db, config=cfg) == []
+
+        # 2. Pitch-down (reading/typing at -18 deg pitch with 23 deg yaw) -> suppressed.
+        with patch("app.monitor._detect_objects", return_value=[]):
+            with patch(
+                "app.monitor._detect_faces_and_yaw",
+                side_effect=[
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 0.0, "pitch_degrees": 2.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 0.0, "pitch_degrees": 2.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 23.0, "pitch_degrees": -18.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 23.0, "pitch_degrees": -18.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 23.0, "pitch_degrees": -18.0},
+                ],
+            ):
+                for ts in (0.0, 1.5, 3.1, 4.8, 6.5):
+                    assert process_frame("sess-pitchdown", normal_img, timestamp_s=ts, db=db, config=cfg) == []
+
+        # 3. Hysteresis: enter above 20 deg, stay flagged at 17 deg (>= 15), clear below 15 deg.
+        with patch("app.monitor._detect_objects", return_value=[]):
+            with patch(
+                "app.monitor._detect_faces_and_yaw",
+                side_effect=[
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 0.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 0.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 25.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 25.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 17.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 17.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 17.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 10.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 10.0, "pitch_degrees": 0.0},
+                    {"face_count": 1, "face_boxes": [[10, 10, 100, 100]], "yaw_degrees": 10.0, "pitch_degrees": 0.0},
+                ],
+            ):
+                assert process_frame("sess-hyst", normal_img, timestamp_s=0.0, db=db, config=cfg) == []
+                assert process_frame("sess-hyst", normal_img, timestamp_s=2.0, db=db, config=cfg) == []
+                assert process_frame("sess-hyst", normal_img, timestamp_s=3.1, db=db, config=cfg) == []
+                assert process_frame("sess-hyst", normal_img, timestamp_s=4.5, db=db, config=cfg) == []
+                # Drops to 17.0 (still above leave threshold 15.0, smoothed median >= 17.0) and reaches 3s at t=6.2
+                process_frame("sess-hyst", normal_img, timestamp_s=5.2, db=db, config=cfg)
+                process_frame("sess-hyst", normal_img, timestamp_s=5.8, db=db, config=cfg)
+                flagged = process_frame("sess-hyst", normal_img, timestamp_s=6.3, db=db, config=cfg)
+                assert [f["type"] for f in flagged] == ["gaze_away"]
+                # Single 10.0 frame keeps median at 17.0; 3 consecutive 10.0 frames push median < 15.0 and clear.
+                assert [f["type"] for f in process_frame("sess-hyst", normal_img, timestamp_s=6.8, db=db, config=cfg)] == ["gaze_away"]
+                process_frame("sess-hyst", normal_img, timestamp_s=7.2, db=db, config=cfg)
+                assert process_frame("sess-hyst", normal_img, timestamp_s=7.6, db=db, config=cfg) == []
+    finally:
+        db.close()

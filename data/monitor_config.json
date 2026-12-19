@@ -19,7 +19,13 @@
   "face_landmarker_path": "data/models/face_landmarker.task",
   "no_face_seconds": 3.0,
   "gaze_away_seconds": 3.0,
-  "gaze_yaw_threshold_degrees": 15.0,
+  "gaze_yaw_threshold_degrees": 20.0,
+  "gaze_hysteresis_degrees": 5.0,
+  "gaze_baseline_seconds": 3.0,
+  "gaze_baseline_max_neutral_degrees": 25.0,
+  "gaze_yaw_smoothing_window": 5,
+  "gaze_pitch_down_threshold_degrees": 12.0,
+  "gaze_pitch_yaw_tolerance_degrees": 8.0,
   "multiple_faces_confirm_frames": 2,
   "incidents_dir": "data/incidents"
 }

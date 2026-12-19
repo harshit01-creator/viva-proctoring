@@ -80,7 +80,7 @@ def test_log_session_event_stub(client: TestClient) -> None:
 
 
 def test_get_session_report_stub(client: TestClient) -> None:
-    """GET /session/{id}/report returns stub scores, incidents list, and session status."""
+    """GET /session/{id}/report returns consolidated report fields and logged incidents."""
     start_resp = client.post(
         "/session/start",
         json={"student_id": "stu-003", "question_set_id": "cn-set-1"},
@@ -89,12 +89,16 @@ def test_get_session_report_stub(client: TestClient) -> None:
 
     report_resp = client.get(f"/session/{session_id}/report")
     assert report_resp.status_code == 200
-    assert report_resp.json() == {
-        "subject_score": 0.0,
-        "communication_score": 0.0,
-        "incidents": [],
-        "status": "active",
-    }
+    initial = report_resp.json()
+    assert initial["student"]["id"] == "stu-003"
+    assert initial["identity_verified"] is True
+    assert initial["subject_score_total"] == 0.0
+    assert initial["communication_score_avg"] == 0.0
+    assert initial["per_question"] == []
+    assert initial["incidents"] == []
+    assert initial["overall_risk"] == "low"
+    assert initial["duration"] >= 0.0
+    assert initial["status"] == "active"
 
     client.post(
         f"/session/{session_id}/event",
@@ -110,3 +114,4 @@ def test_get_session_report_stub(client: TestClient) -> None:
     assert len(body["incidents"]) == 1
     assert body["incidents"][0]["type"] == "gaze_away"
     assert body["incidents"][0]["confidence"] == 0.85
+    assert body["overall_risk"] == "medium"

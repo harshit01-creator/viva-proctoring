@@ -48,11 +48,10 @@ class IncidentOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
     type: str
     timestamp: str
-    frame_path: str | None = None
     confidence: float | None = None
+    frame_path: str | None = None
     latency_ms: float | None = None
 
 
@@ -74,12 +73,36 @@ class FrameProcessResponse(BaseModel):
     latency_ms: float
 
 
+class StudentReportOut(BaseModel):
+    """Student summary embedded in consolidated session reports."""
+
+    id: str
+    name: str
+    enrollment_photo_path: str | None = None
+
+
+class QuestionReportOut(BaseModel):
+    """Per-question evaluation entry in consolidated session reports."""
+
+    question: str
+    transcript: str
+    marks: float
+    concepts_covered: list[str]
+    concepts_missed: list[str]
+    comm_score: float
+
+
 class SessionReportResponse(BaseModel):
     """Consolidated report payload for a viva session."""
 
-    subject_score: float
-    communication_score: float
+    student: StudentReportOut
+    identity_verified: bool
+    subject_score_total: float
+    communication_score_avg: float
+    per_question: list[QuestionReportOut]
     incidents: list[IncidentOut]
+    overall_risk: str
+    duration: float
     status: str
 
 

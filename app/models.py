@@ -80,5 +80,6 @@ class Answer(Base):
     transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
     subject_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     comm_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    concepts_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     session: Mapped[Session] = relationship(back_populates="answers")

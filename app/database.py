@@ -27,11 +27,14 @@ def init_db() -> None:
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
-    # Ensure existing SQLite DBs created before latency_ms receive the new column.
+    # Ensure existing SQLite DBs created before new columns receive migrations cleanly.
     with engine.begin() as conn:
-        cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(incidents)").fetchall()]
-        if cols and "latency_ms" not in cols:
+        inc_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(incidents)").fetchall()]
+        if inc_cols and "latency_ms" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN latency_ms FLOAT")
+        ans_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(answers)").fetchall()]
+        if ans_cols and "concepts_json" not in ans_cols:
+            conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN concepts_json TEXT")
 
 
 def get_db() -> Generator[Session, None, None]:

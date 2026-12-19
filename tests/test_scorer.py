@@ -471,8 +471,8 @@ def test_post_answer_stores_scores_and_updates_report(scorer_client: TestClient)
     report_resp = scorer_client.get(f"/session/{session_id}/report")
     assert report_resp.status_code == 200
     report = report_resp.json()
-    assert report["subject_score"] == body["subject_score"]
-    assert report["communication_score"] == body["communication"]["score_out_of_10"]
+    assert report["subject_score_total"] == body["subject_score"]
+    assert report["communication_score_avg"] == body["communication"]["score_out_of_10"]
 
 
 RELATED_WRONG_CASES = [

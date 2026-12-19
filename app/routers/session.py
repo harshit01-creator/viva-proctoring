@@ -1,10 +1,12 @@
 """Session endpoints for starting sessions, logging incidents, scoring answers, and reports."""
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
@@ -13,11 +15,11 @@ from app.flow import advance_flow, init_session_flow
 from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
 from app.monitor import load_monitor_config, process_frame_with_details
+from app.report import build_session_report, render_report_html
 from app.schemas import (
     AnswerSubmitRequest,
     AnswerSubmitResponse,
     FrameProcessResponse,
-    IncidentOut,
     SessionEventRequest,
     SessionEventResponse,
     SessionReportResponse,
@@ -311,6 +313,7 @@ async def submit_session_answer(
         transcript=transcript,
         subject_score=subject_result["subject_score"],
         comm_score=comm_result["score_out_of_10"],
+        concepts_json=json.dumps(subject_result["concepts"]),
     )
     db.add(answer_row)
 
@@ -344,30 +347,18 @@ def get_session_report(
     session_id: str,
     db: OrmSession = Depends(get_db),
 ) -> SessionReportResponse:
-    """Return a consolidated session report with aggregated scores and logged incidents."""
-    session = _get_session_or_404(db, session_id)
-    incidents = (
-        db.query(Incident)
-        .filter(Incident.session_id == session_id)
-        .order_by(Incident.id.asc())
-        .all()
-    )
-    answers = (
-        db.query(Answer)
-        .filter(Answer.session_id == session_id)
-        .order_by(Answer.id.asc())
-        .all()
-    )
-    subject_total = round(
-        sum(a.subject_score for a in answers if a.subject_score is not None),
-        2,
-    )
-    comm_scores = [a.comm_score for a in answers if a.comm_score is not None]
-    comm_avg = round(sum(comm_scores) / len(comm_scores), 2) if comm_scores else 0.0
+    """Return the consolidated viva proctoring report in JSON format."""
+    _get_session_or_404(db, session_id)
+    report_data = build_session_report(db, session_id)
+    return SessionReportResponse.model_validate(report_data)
 
-    return SessionReportResponse(
-        subject_score=subject_total,
-        communication_score=comm_avg,
-        incidents=[IncidentOut.model_validate(item) for item in incidents],
-        status=session.status,
-    )
+
+@router.get("/{session_id}/report.html", response_class=HTMLResponse)
+def get_session_report_html(
+    session_id: str,
+    db: OrmSession = Depends(get_db),
+) -> HTMLResponse:
+    """Return a human-readable HTML version of the consolidated session report."""
+    _get_session_or_404(db, session_id)
+    report_data = build_session_report(db, session_id)
+    return HTMLResponse(content=render_report_html(report_data))

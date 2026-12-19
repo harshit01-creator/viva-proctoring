@@ -254,33 +254,28 @@
       if (flashEl) flashEl.classList.remove("active");
     }
 
-    function triggerViolationAlert() {
-      if (!isSessionActive()) return;
-      const beepToggle = document.getElementById("beep-toggle");
-      if (!beepToggle || !beepToggle.checked) return;
-
-      const now = Date.now();
-      if (now - lastGlobalBeepAt < GLOBAL_BEEP_INTERVAL_MS) return;
-      lastGlobalBeepAt = now;
-
-      const flashEl = document.getElementById("violation-flash");
-      if (flashEl) {
-        flashEl.classList.add("active");
-        if (flashTimer) clearTimeout(flashTimer);
-        flashTimer = setTimeout(() => { flashEl.classList.remove("active"); }, 260);
+    function playAlertSound(withFlash = true) {
+      if (withFlash) {
+        const flashEl = document.getElementById("violation-flash");
+        if (flashEl) {
+          flashEl.classList.add("active");
+          if (flashTimer) clearTimeout(flashTimer);
+          flashTimer = setTimeout(() => { flashEl.classList.remove("active"); }, 400);
+        }
       }
-
       const ctx = ensureAudioContext();
       if (!ctx) return;
       try {
+        // Direct DynamicsCompressor-free path: square wave 1000 Hz, gain 1.0, 0.4 s two-pulse alert (0.15s on, 0.08s off, 0.15s on).
         const t0 = ctx.currentTime;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(880, t0);
-        gain.gain.setValueAtTime(0.001, t0);
-        gain.gain.linearRampToValueAtTime(0.22, t0 + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.25);
+        osc.type = "square";
+        osc.frequency.setValueAtTime(1000, t0);
+        gain.gain.setValueAtTime(1.0, t0);
+        gain.gain.setValueAtTime(0.0, t0 + 0.15);
+        gain.gain.setValueAtTime(1.0, t0 + 0.23);
+        gain.gain.setValueAtTime(0.0, t0 + 0.38);
         osc.connect(gain);
         gain.connect(ctx.destination);
         activeOsc = osc;
@@ -289,8 +284,19 @@
           try { osc.disconnect(); gain.disconnect(); } catch (_) {}
         };
         osc.start(t0);
-        osc.stop(t0 + 0.25);
+        osc.stop(t0 + 0.4);
       } catch (_) {}
+    }
+
+    function triggerViolationAlert() {
+      if (!isSessionActive()) return;
+      const beepToggle = document.getElementById("beep-toggle");
+      if (!beepToggle || !beepToggle.checked) return;
+
+      const now = Date.now();
+      if (now - lastGlobalBeepAt < GLOBAL_BEEP_INTERVAL_MS) return;
+      lastGlobalBeepAt = now;
+      playAlertSound(true);
     }
 
     function showFullscreenLockOverlay() {
@@ -632,8 +638,12 @@
       const enrollInput = document.getElementById("enroll-file");
       const statusDiv = document.getElementById("identity-status");
 
-      // Resume AudioContext and request fullscreen/keyboard lock directly on user click.
+      // Resume AudioContext, run one-time Sound check, and request fullscreen/keyboard lock on user click.
       ensureAudioContext();
+      if (strictMode) {
+        statusDiv.innerHTML = `<span class="ok-pill">Sound check (raise laptop volume)...</span>`;
+        playAlertSound(false);
+      }
       await requestExamFullscreen();
 
       const captured = await captureFrameBlob();

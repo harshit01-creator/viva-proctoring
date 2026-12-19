@@ -1,7 +1,110 @@
 # Offline Viva Proctoring System
 
-CPU-only offline viva proctoring and automated concept-based evaluation system.
+**Team Mercu — KPRIET** (HackWithAMYPO 2026, PS5 integrated with PS1)
 
-Team: Team Mercu, KPRIET
+An offline, CPU-only viva proctoring and automated concept-based evaluation system built with Python `3.11.9`, FastAPI, SQLite, local vision/speech/LLM models, and an adaptive resource router.
 
-Work in progress
+## What It Does
+- **Face Identity Verification (`app/identity.py`):** Matches the candidate's live webcam frame against their enrollment photo using InsightFace (`buffalo_s`, ONNXRuntime CPU) before allowing a session to start.
+- **Live Malpractice Monitoring (`app/monitor.py`):** Inspects frames on CPU using YOLOv8n (`cell phone`, `laptop`, `book`, 2 consecutive detections) and MediaPipe `FaceLandmarker` (`multiple_faces`, `no_face > 3s`, `gaze_away > 3s`), saving flagged frames to `data/incidents/` and logging `Incident` rows.
+- **Offline Speech-to-Text (`app/stt.py`):** Transcribes `.webm`, `.wav`, and `.mp3` audio answers locally using `faster-whisper` (`base`, `int8`, CPU).
+- **Concept-Based & Communication Scoring (`app/scorer.py`):** Grades answers via 3 layers (keyword candidate + clause similarity/negation check → `all-MiniLM-L6-v2` semantic similarity against concept text + `alt_phrases` → local Ollama `qwen2.5:3b` JSON judge for borderline/contradicted cases) and evaluates communication (grammar via offline `language_tool_python` with rule fallback, WPM pace, and filler words).
+- **Adaptive Question Flow (`app/flow.py`):** Progresses through `data/question_bank.json` and asks up to 1 targeted follow-up question when a candidate scores `< 50%`.
+- **Adaptive Resource Router (`app/router.py`, PS1):** Uses `psutil` RAM/CPU %, active SQLite sessions, and queue depth to route heavy calls across `full_llm`, `similarity_fallback`, in-memory LRU `cache`, or bounded `asyncio` `queue`.
+- **Consolidated Reports & Offline Dashboard (`app/report.py`, `app/routers/dashboard.py`):** Produces JSON/HTML reports with risk classification (`low`/`medium`/`high`), plus an offline instructor dashboard at `/dashboard` and live webcam/mic demo at `/dashboard/session-demo`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["Browser / Webcam Demo (/dashboard/session-demo)"] -->|POST /session/start| ID["identity.py (InsightFace buffalo_s)"]
+    UI -->|POST /session/:id/frame| MON["monitor.py (YOLOv8n + MediaPipe)"]
+    UI -->|POST /session/:id/answer| STT["stt.py (faster-whisper base int8)"]
+    STT --> SCO["scorer.py (Keywords + MiniLM + Ollama qwen2.5:3b)"]
+    SCO -->|route_request| RTR["router.py (psutil RAM/CPU + LRU + Queue)"]
+    RTR -->|full_llm| OLL["Local Ollama qwen2.5:3b"]
+    SCO --> FLW["flow.py (Follow-up & Question Bank)"]
+    ID --> DB[("SQLite (students, sessions, incidents, answers)")]
+    MON --> DB
+    SCO --> DB
+    DB --> REP["report.py (/report & /report.html)"]
+    REP --> DASH["Instructor Dashboard (/dashboard)"]
+```
+
+## Requirements
+- **Python:** `3.11.9` (not 3.14)
+- **Local LLM:** [Ollama](https://ollama.com) running locally with `qwen2.5:3b` pulled (`ollama pull qwen2.5:3b`)
+- **Java (optional, recommended):** Temurin JRE 17+ for full offline `language_tool_python` grammar checking (falls back to built-in rule-based checks if absent)
+- **Hardware:** CPU-only host (tested on 16.8 GB Windows host; ~1.03 GB process RSS with all models active)
+
+## Quick Setup (5 Commands)
+
+```powershell
+py -3.11 -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+ollama pull qwen2.5:3b
+python -m uvicorn app.main:app --reload
+```
+
+Open:
+- Instructor Dashboard: http://127.0.0.1:8000/dashboard
+- Live Webcam/Mic Demo: http://127.0.0.1:8000/dashboard/session-demo
+- OpenAPI / Swagger UI: http://127.0.0.1:8000/docs
+
+*(Optional OpenCV local webcam demo script: `python scripts/webcam_demo.py --fps 2.5`)*
+
+## Docker Setup
+
+Ensure Docker Desktop is running and `ollama serve` is active on the host, then:
+
+```powershell
+docker compose up --build
+```
+
+- Exposes the API on port `8000` with persistent volumes for `data/incidents` and the SQLite database (`/app/data/db/viva_proctoring.db`).
+- Passes `OLLAMA_HOST=http://host.docker.internal:11434` so the container calls your host Ollama instance without cloud APIs.
+- Pre-caches `yolov8n.pt`, `face_landmarker.task`, `buffalo_s`, `all-MiniLM-L6-v2`, and `faster-whisper` (`base`) into the image at build time for 100% offline runtime.
+
+## API Endpoints
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/health` | Service health check (`{"status": "ok"}`) |
+| `POST` | `/session/start` | Verify identity from enrollment photo + webcam frame (`multipart/form-data`) or start JSON stub session |
+| `POST` | `/session/{session_id}/frame` | Inspect webcam frame with YOLOv8n + MediaPipe and log malpractice incidents |
+| `POST` | `/session/{session_id}/event` | Log a custom proctoring event into `incidents` |
+| `POST` | `/session/{session_id}/answer` | Accept audio (`.webm`/`.wav`/`.mp3`) or text transcript, score subject + communication, and advance flow |
+| `GET` | `/session/{session_id}/report` | Consolidated JSON report (`student`, scores, `per_question`, `incidents`, `overall_risk`, `duration`) |
+| `GET` | `/session/{session_id}/report.html` | Self-contained HTML version of the session report |
+| `GET` | `/sessions` | List all sessions with status and risk summaries |
+| `GET` | `/router/status` | Live `psutil` RAM/CPU metrics and last 20 routing decisions |
+| `GET` | `/dashboard` | Offline instructor dashboard UI |
+| `GET` | `/dashboard/session-demo` | Offline browser webcam/mic live proctoring demo UI |
+
+## Configuration Files
+
+| File | Purpose |
+|---|---|
+| [data/question_bank.json](data/question_bank.json) | 10 DBMS viva questions with 3–5 concepts, keywords, 3 `alt_phrases`, and 1 `followup` each |
+| [data/identity_config.json](data/identity_config.json) | InsightFace model (`buffalo_s`), `det_size`, cosine distance threshold (`0.60`), upload dir |
+| [data/monitor_config.json](data/monitor_config.json) | YOLOv8n `imgsz=480`, `conf=0.45`, consecutive count (`2`), `no_face`/`gaze_away` `3.0s` & `25°` yaw thresholds |
+| [data/scorer_config.json](data/scorer_config.json) | MiniLM thresholds (`0.45`/`0.60`/`0.40`/`0.50`), negation patterns (`6`-word window), `qwen2.5:3b` (`temp=0.0`), filler list |
+| [data/router_config.json](data/router_config.json) | `70%`/`85%` RAM/CPU routing bands, LRU cache size (`128`), queue wait (`2.0s`), history limit (`20`) |
+| [data/report_config.json](data/report_config.json) | Risk thresholds (`medium >= 1` incident, `high >= 3` incidents) |
+
+## Running Tests
+
+```powershell
+.\venv\Scripts\Activate.ps1
+python -m pytest -v -s
+```
+
+Exported OpenAPI specification: [docs/openapi.json](docs/openapi.json)  
+Additional docs: [docs/MODEL_CARD.md](docs/MODEL_CARD.md), [docs/EVALUATION.md](docs/EVALUATION.md), [docs/SUMMARY.md](docs/SUMMARY.md)
+
+## Known Limitations
+- **Earbuds / hidden audio devices not detected:** YOLOv8n COCO classes detect `cell phone`, `laptop`, and `book`, not small in-ear wireless earbuds or concealed microphones.
+- **Photo-level spoofing:** Single-frame 2D face verification (`InsightFace buffalo_s`) compares facial embeddings without active 3D depth or blink liveness anti-spoofing, so holding a high-resolution printed/screen photo could spoof identity check.
+- **English only:** `faster-whisper` (`language="en"`), `all-MiniLM-L6-v2`, `language_tool_python` (`en-US`), and the DBMS question bank only support English responses.
+- **Keyword-trap nuance under fallback:** When local RAM/CPU exceeds thresholds and Ollama `qwen2.5:3b` is bypassed, borderline cases rely conservatively on MiniLM similarity thresholds (`>= 0.75` for keyword candidates without negation).

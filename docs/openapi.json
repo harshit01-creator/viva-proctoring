@@ -1,0 +1,1147 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Offline Viva Proctoring System",
+    "description": "CPU-only offline viva proctoring and automated evaluation API.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/session/start": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Start Session",
+        "description": "Start a viva session.\n\nSupports multipart/form-data with enrollment_photo + webcam frame for live\nidentity verification (blocking the session on mismatch/invalid image), or\napplication/json for lightweight stub testing without photos.",
+        "operationId": "start_session_session_start_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionStartResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/session/{session_id}/event": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Log Session Event",
+        "description": "Persist an incident event for an active viva session.",
+        "operationId": "log_session_event_session__session_id__event_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionEventRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEventResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/session/{session_id}/frame": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Process Session Frame",
+        "description": "Inspect an uploaded webcam frame for malpractice and log any triggered incidents.",
+        "operationId": "process_session_frame_session__session_id__frame_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_process_session_frame_session__session_id__frame_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FrameProcessResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/session/{session_id}/answer": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Submit Session Answer",
+        "description": "Accept audio or transcript, transcribe if audio, score, persist, and advance flow.",
+        "operationId": "submit_session_answer_session__session_id__answer_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerSubmitResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/session/{session_id}/report": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Get Session Report",
+        "description": "Return the consolidated viva proctoring report in JSON format.",
+        "operationId": "get_session_report_session__session_id__report_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionReportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/session/{session_id}/report.html": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Get Session Report Html",
+        "description": "Return a human-readable HTML version of the consolidated session report.",
+        "operationId": "get_session_report_html_session__session_id__report_html_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/router/status": {
+      "get": {
+        "tags": [
+          "router"
+        ],
+        "summary": "Get Router Status",
+        "description": "Return current resource metrics and the last 20 routing decisions.",
+        "operationId": "get_router_status_router_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouterStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "List Sessions",
+        "description": "Return all recorded viva sessions ordered newest first with risk summaries.",
+        "operationId": "list_sessions_sessions_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionSummaryOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Sessions Sessions Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dashboard": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "Instructor Dashboard",
+        "description": "Serve the offline HTML/JS instructor dashboard.",
+        "operationId": "instructor_dashboard_dashboard_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dashboard/session-demo": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "Live Session Demo",
+        "description": "Serve the offline browser webcam/mic live proctoring demo screen.",
+        "operationId": "live_session_demo_dashboard_session_demo_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Health Check",
+        "description": "Return service health status.",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AnswerSubmitResponse": {
+        "properties": {
+          "question_id": {
+            "type": "string",
+            "title": "Question Id"
+          },
+          "transcript": {
+            "type": "string",
+            "title": "Transcript",
+            "default": ""
+          },
+          "subject_score": {
+            "type": "number",
+            "title": "Subject Score"
+          },
+          "max_marks": {
+            "type": "number",
+            "title": "Max Marks"
+          },
+          "concepts": {
+            "items": {
+              "$ref": "#/components/schemas/ConceptScoreOut"
+            },
+            "type": "array",
+            "title": "Concepts"
+          },
+          "communication": {
+            "$ref": "#/components/schemas/CommunicationScoreOut"
+          },
+          "next_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Question"
+          },
+          "next_question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Question Id"
+          },
+          "is_followup": {
+            "type": "boolean",
+            "title": "Is Followup",
+            "default": false
+          },
+          "finished": {
+            "type": "boolean",
+            "title": "Finished",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "question_id",
+          "subject_score",
+          "max_marks",
+          "concepts",
+          "communication"
+        ],
+        "title": "AnswerSubmitResponse",
+        "description": "Response payload containing subject score, communication score, and next flow step."
+      },
+      "Body_process_session_frame_session__session_id__frame_post": {
+        "properties": {
+          "frame": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Frame"
+          }
+        },
+        "type": "object",
+        "required": [
+          "frame"
+        ],
+        "title": "Body_process_session_frame_session__session_id__frame_post"
+      },
+      "CommunicationScoreOut": {
+        "properties": {
+          "score_out_of_10": {
+            "type": "number",
+            "title": "Score Out Of 10"
+          },
+          "fluency": {
+            "type": "number",
+            "title": "Fluency"
+          },
+          "grammar_errors": {
+            "type": "integer",
+            "title": "Grammar Errors"
+          },
+          "words_per_minute": {
+            "type": "number",
+            "title": "Words Per Minute"
+          },
+          "filler_count": {
+            "type": "integer",
+            "title": "Filler Count"
+          },
+          "fillers_found": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fillers Found"
+          }
+        },
+        "type": "object",
+        "required": [
+          "score_out_of_10",
+          "fluency",
+          "grammar_errors",
+          "words_per_minute",
+          "filler_count",
+          "fillers_found"
+        ],
+        "title": "CommunicationScoreOut",
+        "description": "Speech delivery and grammar evaluation payload."
+      },
+      "ConceptScoreOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "covered": {
+            "type": "boolean",
+            "title": "Covered"
+          },
+          "via": {
+            "type": "string",
+            "title": "Via"
+          },
+          "similarity": {
+            "type": "number",
+            "title": "Similarity"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "covered",
+          "via",
+          "similarity"
+        ],
+        "title": "ConceptScoreOut",
+        "description": "Per-concept grading explanation returned by the answer scorer."
+      },
+      "FrameProcessResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "flags": {
+            "items": {
+              "$ref": "#/components/schemas/MonitorFlagOut"
+            },
+            "type": "array",
+            "title": "Flags"
+          },
+          "latency_ms": {
+            "type": "number",
+            "title": "Latency Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "flags",
+          "latency_ms"
+        ],
+        "title": "FrameProcessResponse",
+        "description": "Response payload returned by POST /session/{id}/frame."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "HealthResponse",
+        "description": "Health-check response payload."
+      },
+      "IncidentOut": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "frame_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Path"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "timestamp"
+        ],
+        "title": "IncidentOut",
+        "description": "Serialized proctoring incident returned in session reports."
+      },
+      "MonitorFlagOut": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "frame_path": {
+            "type": "string",
+            "title": "Frame Path"
+          },
+          "latency_ms": {
+            "type": "number",
+            "title": "Latency Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "timestamp",
+          "confidence",
+          "frame_path",
+          "latency_ms"
+        ],
+        "title": "MonitorFlagOut",
+        "description": "Single malpractice flag emitted by the live monitor."
+      },
+      "QuestionReportOut": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "transcript": {
+            "type": "string",
+            "title": "Transcript"
+          },
+          "marks": {
+            "type": "number",
+            "title": "Marks"
+          },
+          "concepts_covered": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Concepts Covered"
+          },
+          "concepts_missed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Concepts Missed"
+          },
+          "comm_score": {
+            "type": "number",
+            "title": "Comm Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "question",
+          "transcript",
+          "marks",
+          "concepts_covered",
+          "concepts_missed",
+          "comm_score"
+        ],
+        "title": "QuestionReportOut",
+        "description": "Per-question evaluation entry in consolidated session reports."
+      },
+      "RouterMetricsOut": {
+        "properties": {
+          "ram_percent": {
+            "type": "number",
+            "title": "Ram Percent"
+          },
+          "cpu_percent": {
+            "type": "number",
+            "title": "Cpu Percent"
+          },
+          "active_sessions": {
+            "type": "integer",
+            "title": "Active Sessions"
+          },
+          "queue_length": {
+            "type": "integer",
+            "title": "Queue Length"
+          },
+          "cache_size": {
+            "type": "integer",
+            "title": "Cache Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ram_percent",
+          "cpu_percent",
+          "active_sessions",
+          "queue_length",
+          "cache_size"
+        ],
+        "title": "RouterMetricsOut",
+        "description": "Live system resource and queue metrics collected by the router."
+      },
+      "RouterStatusResponse": {
+        "properties": {
+          "metrics": {
+            "$ref": "#/components/schemas/RouterMetricsOut"
+          },
+          "recent_decisions": {
+            "items": {
+              "$ref": "#/components/schemas/RoutingDecisionOut"
+            },
+            "type": "array",
+            "title": "Recent Decisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metrics",
+          "recent_decisions"
+        ],
+        "title": "RouterStatusResponse",
+        "description": "Response payload for GET /router/status."
+      },
+      "RoutingDecisionOut": {
+        "properties": {
+          "task_type": {
+            "type": "string",
+            "title": "Task Type"
+          },
+          "routed_to": {
+            "type": "string",
+            "title": "Routed To"
+          },
+          "reasoning": {
+            "type": "string",
+            "title": "Reasoning"
+          },
+          "latency_ms": {
+            "type": "number",
+            "title": "Latency Ms"
+          },
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp"
+          },
+          "ram_percent": {
+            "type": "number",
+            "title": "Ram Percent"
+          },
+          "cpu_percent": {
+            "type": "number",
+            "title": "Cpu Percent"
+          },
+          "active_sessions": {
+            "type": "integer",
+            "title": "Active Sessions"
+          },
+          "queue_length": {
+            "type": "integer",
+            "title": "Queue Length"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_type",
+          "routed_to",
+          "reasoning",
+          "latency_ms",
+          "timestamp",
+          "ram_percent",
+          "cpu_percent",
+          "active_sessions",
+          "queue_length"
+        ],
+        "title": "RoutingDecisionOut",
+        "description": "Recorded routing decision entry."
+      },
+      "SessionEventRequest": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Type",
+            "description": "Event or incident type."
+          },
+          "timestamp": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Timestamp",
+            "description": "ISO-8601 event timestamp."
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data",
+            "description": "Optional event metadata."
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "timestamp"
+        ],
+        "title": "SessionEventRequest",
+        "description": "Request payload for logging a proctoring or session event."
+      },
+      "SessionEventResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "SessionEventResponse",
+        "description": "Response payload confirming an event was logged."
+      },
+      "SessionReportResponse": {
+        "properties": {
+          "student": {
+            "$ref": "#/components/schemas/StudentReportOut"
+          },
+          "identity_verified": {
+            "type": "boolean",
+            "title": "Identity Verified"
+          },
+          "subject_score_total": {
+            "type": "number",
+            "title": "Subject Score Total"
+          },
+          "communication_score_avg": {
+            "type": "number",
+            "title": "Communication Score Avg"
+          },
+          "per_question": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionReportOut"
+            },
+            "type": "array",
+            "title": "Per Question"
+          },
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/IncidentOut"
+            },
+            "type": "array",
+            "title": "Incidents"
+          },
+          "overall_risk": {
+            "type": "string",
+            "title": "Overall Risk"
+          },
+          "duration": {
+            "type": "number",
+            "title": "Duration"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "student",
+          "identity_verified",
+          "subject_score_total",
+          "communication_score_avg",
+          "per_question",
+          "incidents",
+          "overall_risk",
+          "duration",
+          "status"
+        ],
+        "title": "SessionReportResponse",
+        "description": "Consolidated report payload for a viva session."
+      },
+      "SessionStartResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "identity_verified": {
+            "type": "boolean",
+            "title": "Identity Verified"
+          },
+          "first_question": {
+            "type": "string",
+            "title": "First Question"
+          },
+          "distance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "identity_verified",
+          "first_question"
+        ],
+        "title": "SessionStartResponse",
+        "description": "Response payload returned after starting a viva session."
+      },
+      "SessionSummaryOut": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "student_id": {
+            "type": "string",
+            "title": "Student Id"
+          },
+          "student_name": {
+            "type": "string",
+            "title": "Student Name"
+          },
+          "question_set_id": {
+            "type": "string",
+            "title": "Question Set Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "identity_verified": {
+            "type": "boolean",
+            "title": "Identity Verified"
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "subject_score_total": {
+            "type": "number",
+            "title": "Subject Score Total"
+          },
+          "communication_score_avg": {
+            "type": "number",
+            "title": "Communication Score Avg"
+          },
+          "incident_count": {
+            "type": "integer",
+            "title": "Incident Count"
+          },
+          "overall_risk": {
+            "type": "string",
+            "title": "Overall Risk"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "student_id",
+          "student_name",
+          "question_set_id",
+          "status",
+          "identity_verified",
+          "started_at",
+          "subject_score_total",
+          "communication_score_avg",
+          "incident_count",
+          "overall_risk"
+        ],
+        "title": "SessionSummaryOut",
+        "description": "Compact summary entry returned by GET /sessions."
+      },
+      "StudentReportOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "enrollment_photo_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enrollment Photo Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "StudentReportOut",
+        "description": "Student summary embedded in consolidated session reports."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

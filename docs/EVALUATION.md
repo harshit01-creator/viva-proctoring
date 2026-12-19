@@ -196,4 +196,49 @@ Executed via `tests/test_identity.py::test_real_identity_photos_and_threshold_ma
 
 ## 9. Browser-Integrity Monitoring (`v1.4-final`) & Honest Limits
 - **Container Verification (`v1.4-final`):** Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` **`4.84 GB`** disk / **`1.33 GB`** content; **`1011 MiB / 7.574 GiB` (`13.04%`)** RAM). `/health`, `/dashboard`, and `/dashboard/session-demo` returned HTTP `200`; `curl.exe` session `1aa8d72c-5b47-4898-8810-88968409a656` logged `tab_switch` (`12.5s`) and `fullscreen_exit`, returning `grouped_flags=["browser_integrity"]`, `browser_integrity={"total_count": 2, "total_seconds_away": 12.5, "counts_by_type": {"tab_switch": 1, "fullscreen_exit": 1}}`, and `overall_risk="medium"`.
-- **Honest Limits:** Browser-side monitoring in [session_demo.html](file:///d:/SRCE/app/static/session_demo.html) **locks, detects, flags and alerts** on focus loss (`window_blur`), tab switching (`tab_switch`), `fullscreen_exit`, `copy_paste_attempt`, `devtools_shortcut`, and newly raised monitor flags while `sessionState === "active"`, then cleanly unlocks on `End Session` or exam completion; it **cannot prevent OS-level shortcuts, a second device, or a virtual machine**.
+- **Honest Limits:** Browser-side monitoring in [session_demo.html](file:///d:/SRCE/app/static/session_demo.html) **locks, detects, flags and alerts** on focus loss (`window_blur`), tab switching (`tab_switch`), `fullscreen_exit`, `copy_paste_attempt`, `devtools_shortcut`, and newly raised monitor flags while `sessionState === "active"`, then cleanly unlocks on `End Session`, exam completion, or `max_violations` termination; it **cannot prevent OS-level shortcuts, a second device, or a virtual machine**.
+
+## 10. Gaze Stability, Phone Speed & Violation Auto-Termination (`v1.7-final`)
+
+### Gaze-Away Calibration (`3 s` Baseline + 5-Frame Median + Hysteresis `20° / 15°` + Pitch Guard)
+Replaying all 8 normal clips and both `look_sideways` clips across `v1`, `v2`, and `v3`:
+- **Data-driven threshold selection:** After the `3.0 s` neutral yaw baseline subtraction and 5-frame moving median smoothing (`med5`), **max normal `|med5|` across all 8 normal clips was `13.2°`** (`v3/normal_2`; 7 of 8 normal clips stayed `<= 7.5°`), while `look_sideways` sustained `|med5|` ranged **`25°–94.3°`** (`v2/look_sideways` peaked at `39.2°`, sustained `4.83 s`; `v1/look_sideways` peaked at `94.3°`, sustained `4.39 s`). Setting `gaze_yaw_threshold_degrees = 20.0` (hysteresis leave `< 15.0°`) gives a `+6.8°` margin above all normal variation and `+19.2°` margin below sideways turns.
+
+| Dataset | Clip | Baseline Yaw (`deg`) | Max `|smooth_yaw|` (`deg`) | `gaze_away` Flags | Other Flags |
+|---|---|---:|---:|---:|---|
+| `v1` | `normal_1` | `+2.66` | `3.09` | **`0`** | `[]` |
+| `v1` | `normal_2` | `+4.53` | `4.92` | **`0`** | `[]` |
+| `v1` | `normal_3` | `+1.54` | `4.72` | **`0`** | `[]` |
+| `v1` | `look_sideways` | `+4.34` | `94.34` | **`4`** | `['gaze_away']` |
+| `v2` | `normal_1` | `-2.21` | `2.80` (post-3s) | **`0`** | `[]` |
+| `v2` | `normal_2` | `+1.90` | `2.90` | **`0`** | `[]` |
+| `v2` | `normal_3` | `+3.45` | `1.29` | **`0`** | `[]` |
+| `v2` | `look_sideways` | `-0.66` | `39.19` | **`5`** | `['gaze_away']` |
+| `v3` | `normal_1` | `-1.27` | `7.48` | **`0`** | `[]` |
+| `v3` | `normal_2` | `-2.88` | `13.16` | **`0`** | `[]` |
+
+### Phone Detection Speed (Before vs After Worker Thread + 2-of-3 Window + Conditional 2x Pass + `300 ms`)
+Note: `ttf_any` measures seconds from the first frame with any raw `cell phone >= 0.15` detection to the first `cell_phone` flag; `ttf_above` measures from the first above-threshold (`>= 0.30`, or `>= 0.60` when overlapping the face) detection. Recorded clips were captured at `~2.5 FPS` (`0.40 s` spacing); live capture now runs at `300 ms` (`3.3 FPS`).
+
+| Clip | Before `ttf_any` (`s`) | After `ttf_any` (`s`) | After `ttf_above` (`s`) | After Avg Latency (`ms`) | After Max Latency (`ms`) | False Alarms (Normal Clips) |
+|---|---:|---:|---:|---:|---:|---:|
+| `v1/phone` | `0.406` | `0.406` | `0.406` | `155.5` | `248.3` | `0` across all `8` normal clips |
+| `v2/phone` | `0.406` | `0.812` | `0.812` | `153.8` | `201.2` | (`v1/normal_1..3`: `176.7–192.3 ms`) |
+| `v3/phone_held` | `4.859` | **`4.453`** (`0.81s` from `t=6.55` steady hold) | `4.453` | `143.1` | `199.6` | (`v2/normal_1..3`: `170.8–173.9 ms`) |
+| `v3/phone_ear` | `5.531` | `5.531` | **`0.406`** (`9.50 -> 9.91`) | `174.6` | `203.0` | (`v3/normal_1..2`: `177.3–184.8 ms`) |
+| `v3/phone_desk` | `2.797` | `2.797` | `2.797` (`0.406s` from `t=4.81`) | `140.2` | `204.6` | — |
+| `v3/phone_lap` | `0.406` | `0.406` | `0.406` | `157.3` | `226.8` | — |
+
+- *Honest note:* Average per-frame latency dropped to **`140.2–192.3 ms`** across all clips (well under `300 ms`), with `0` false alarms across all 8 normal clips and all 6 phone clips detected (`notebook_closed` and `notebook_open` also remained detected). `phone_held`, `phone_ear`, and `phone_desk` retain `2.80–5.53 s` `ttf_any` from initial single-frame `< 0.60` face-overlapping transitions because the face-overlap guard (`conf >= 0.60`) intentionally prevents hand-on-cheek false alarms (`v3/normal_1`).
+
+### Container Verification & Forced Termination (`v1.7-final`)
+Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` **`4.84 GB`** disk usage / **`1.33 GB`** content size):
+- **Endpoints (`200 OK`):** `/health`, `/docs` (100% offline local Swagger UI), `/dashboard`, `/dashboard/session-demo`, `/dashboard/tools`.
+- **Live Forced-Termination Session (`aa14847d-a83b-4ffd-b3a9-de564e5b0535`):**
+  - `POST /session/start`: **`328.17 ms`** (`identity_verified=true`, `distance=0.0`, `threshold=0.60`).
+  - `POST /session/{id}/answer` (`DBMS-01`, borderline): **`417.28 ms`** (`refinement_status="pending"`), finalized asynchronously via host `qwen2.5:3b` (`llm_refined=True`, `subject_score_total=3.0`).
+  - `POST /session/{id}/frame` x2 (`phone.jpg`): Frame #1 `violation_count=0`; Frame #2 `cell_phone` flagged, `violation_count=1`.
+  - `POST /session/{id}/event` x4: `tab_switch` (`2/5`), `window_blur` (`3/5`, `warning_level="warn"`), `copy_paste_attempt` (`4/5`, `warning_level="final"`), `fullscreen_exit` (`5/5`, `warning_level="terminated"`, `terminated=true`).
+  - Post-termination `POST /session/{id}/event`: rejected with **`409 Conflict`** (`detail.code="terminated_violations"`).
+  - Final `GET /session/{id}/report`: `status="terminated_violations"`, `violation_count=5`, `max_violations=5`, `termination_reason="Exam ended automatically after reaching violation limit (5/5)."`, `violations` length `5`.
+- **Container RAM (`docker stats --no-stream`):** **`996.7 MiB / 7.574 GiB` (`12.85%`)** after the full forced-termination session (paired with our measured CPU-only host Ollama `2,096.5 MB` RSS, total `~3.02 GB` — and full host CPU-only benchmark `3,846.6 MB` = **`3.76 GB < 8.00 GB`** limit).

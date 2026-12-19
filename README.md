@@ -70,6 +70,7 @@ docker compose up --build
 - Exposes the API on port `8000` with persistent volumes for `data/incidents` and the SQLite database (`/app/data/db/viva_proctoring.db`).
 - Passes `OLLAMA_HOST=http://host.docker.internal:11434` so the container calls your host Ollama instance without cloud APIs.
 - Pre-caches `yolov8n.pt`, `yolov8s.pt`, `face_landmarker.task`, `buffalo_s`, `all-MiniLM-L6-v2`, and `faster-whisper` (`base`) into the image at build time for 100% offline runtime.
+- **Rehearsal / Dev Mode:** Browser lock and alert beeps are always on for students. For rehearsal only, uncomment `# - VIVA_DEV_MODE=1` in [docker-compose.yml](docker-compose.yml) (or set `$env:VIVA_DEV_MODE="1"` before running uvicorn locally). Always keep **laptop speaker volume raised** before starting a live session so the start-click `Sound check` and `1000 Hz` violation pulses are audible.
 
 ## API Endpoints
 
@@ -85,7 +86,9 @@ docker compose up --build
 | `GET` | `/sessions` | List all sessions with status and risk summaries |
 | `GET` | `/router/status` | Live `psutil` RAM/CPU metrics and last 20 routing decisions |
 | `GET` | `/dashboard` | Offline instructor dashboard UI |
-| `GET` | `/dashboard/session-demo` | Offline browser webcam/mic live proctoring demo UI |
+| `GET` | `/dashboard/tools` | Instructor-only live debug overlay & threshold configuration page |
+| `GET` | `/dashboard/session-demo` | Offline student viva UI (hidden 1x1 offscreen capture, mandatory exam lock & alerts) |
+| `GET` | `/risk/config` | Violation limits (`max_violations`, `warn_at`), `frame_interval_ms`, and strict mode state |
 
 ## Configuration Files
 
@@ -93,11 +96,11 @@ docker compose up --build
 |---|---|
 | [data/question_bank.json](data/question_bank.json) | 10 DBMS viva questions with 3–5 concepts, keywords, 3 `alt_phrases`, and 1 `followup` each |
 | [data/identity_config.json](data/identity_config.json) | InsightFace model (`buffalo_s`), `det_size`, cosine distance threshold (`0.60`), upload dir |
-| [data/monitor_config.json](data/monitor_config.json) | `YOLOv8s` `imgsz=640` + `lower_half_upscale_2x=true`, per-class conf (`phone=0.30`, `laptop=0.35`, `book=0.25`), phone face-overlap guard (`conf=0.60`, `hRatio=0.35`), `consec=2`, `multiple_faces` confirm (`2`), `no_face`/`gaze_away` `3.0s` & `15°` yaw |
+| [data/monitor_config.json](data/monitor_config.json) | `YOLOv8s` `imgsz=640` + conditional 2x lower-half pass, per-class conf (`phone=0.30`, `laptop=0.35`, `book=0.25`), `2-of-3` frame window, phone face-overlap guard (`0.60`, `hRatio=0.35`), `frame_interval_ms=300`, `multiple_faces` confirm (`2`), `no_face`/`gaze_away` `3.0s`, 3s neutral yaw baseline + 5-frame median + `20°` yaw (`5°` hysteresis) + pitch guard |
 | [data/stt_config.json](data/stt_config.json) | `faster-whisper` model size (`base` or `small`, `int8`, CPU) |
 | [data/scorer_config.json](data/scorer_config.json) | MiniLM thresholds (`0.45`/`0.60`/`0.40`/`0.50`), negation patterns (`6`-word window), `qwen2.5:3b` (`temp=0.0`), filler list |
 | [data/router_config.json](data/router_config.json) | `70%`/`85%` RAM/CPU routing bands, LRU cache size (`128`), queue wait (`2.0s`), history limit (`20`) |
-| [data/risk_config.json](data/risk_config.json) | Risk thresholds (`medium >= 1`, `high >= 3`, browser `>= 1` medium / `>= 3` or `> 30s` away high) |
+| [data/risk_config.json](data/risk_config.json) | Risk & violation thresholds (`medium >= 1`, `high >= 3`, browser `>= 1` medium / `>= 3` or `> 30s` high, `max_violations=5`, `warn_at=3`) |
 | [data/report_config.json](data/report_config.json) | Legacy risk fallback thresholds (`medium >= 1` incident, `high >= 3` incidents) |
 
 ## Running Tests

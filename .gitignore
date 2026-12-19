@@ -43,3 +43,5 @@ data/models/
 tests/assets/identity/
 data/calibration/
 data/calibration_v2/
+data/calibration_v2_new/
+data/calibration_v2_old/

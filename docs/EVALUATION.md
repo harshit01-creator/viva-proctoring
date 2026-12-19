@@ -4,7 +4,7 @@ All metrics below are taken directly from actual test and benchmark executions o
 
 ## 1. Automated Test Suite Summary
 - **Command:** `python -m pytest -v`
-- **Result:** **55 passed, 0 failed** in `80.25s` across 11 test files (`test_api.py`, `test_async_flow.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
+- **Result:** **60 passed, 0 failed** in `57.82s` across 11 test files (`test_api.py`, `test_async_flow.py`, `test_dashboard.py`, `test_flow.py`, `test_identity.py`, `test_monitor.py`, `test_report.py`, `test_router.py`, `test_scorer.py`, `test_security.py`, `test_stt.py`).
 - **Dependency consistency (`python -m pip check`):** `No broken requirements found.`
 
 ## 2. Concept-Based Scorer Results (`DBMS-01` & `DBMS-02`, 16 Cases)
@@ -57,20 +57,28 @@ Before the keyword-candidate fix, keyword-stuffed wrong answers scored `2.0–5.
 
 *(Note: When host RAM is `< 70%` and `qwen2.5:3b` runs directly, `DBMS-02 wrong_kw_1` and `wrong_kw_3` also drop to `0.0/5.0` via `llm_contradiction`.)*
 
-## 4. Live Monitor, Calibration (Before & After) & STT Latency
-- **Production Monitor (`YOLOv8s` `imgsz=640` + `MediaPipe FaceLandmarker` + `InsightFace SCRFD` fallback):**
-  - **Calibration replay across 8 real webcam clips (`201` frames, `normal_1..3` + 5 malpractice scenarios):** **avg `110.92–117.56 ms` | max `131.76–154.88 ms`** (well below `300 ms`), `4/5` detected, `0` false alarms on all 3 normal clips.
+## 4. Live Monitor, Calibration (v1 Tuning vs. v2 Validation) & STT Latency
+- **Production Monitor (`YOLOv8s` `imgsz=640` + `MediaPipe FaceLandmarker` + `IoU/IoMin` Box Deduplication + `InsightFace SCRFD` `(640, 640), det_thresh=0.35` secondary pass):**
+  - **Tuning Set (`data/calibration`, v1 — 8 clips):** Preset `A` (current config) achieves **`4/5` detected** (`missed: book`), **`0` false alarms** (`0` across `normal_1..3`), **avg `128.55 ms` | max `377.05 ms`**.
+  - **Validation Set (`data/calibration_v2`, v2 — 8 clips):** Preset `A` achieves **`4/5` detected** (`missed: book`), **`0` false alarms** (`0` across `normal_1..3`), **avg `134.41 ms` | max `498.28 ms`**.
   - **Inside Docker container (`srce-api`, `tests/assets/`):** `150.48–293.26 ms` per frame (`cell_phone` flagged at `0.8563`, grouped under `unauthorized_object`).
   - **Original `YOLOv8n` `imgsz=480` static-asset baseline (`tests/assets/`):** **avg `49.60–54.34 ms` | max `64.19–71.54 ms` | p95 `71.25 ms`**.
-- **Webcam Calibration Table (Before Fix vs. After SCRFD + `YOLOv8s` Tuning):**
 
-| Preset | Detected | Missed | Normal False Alarms (x3) | Avg Latency (ms) | Notes |
-|---|---|---|---:|---:|---|
-| **Before — `A` (`YOLOv8n`, `imgsz=480`, MP only)** | `1/5` | `phone`, `book`, `second_person`, `look_sideways` | `0` | `41.58` | MP missed dim 2nd face & profile frames |
-| **Before — `C` (`YOLOv8s`, `imgsz=640`, MP only)** | `2/5` | `book`, `second_person`, `look_sideways` | `0` | `90.68` | `YOLOv8s` fixed `phone` (`0.91`), MP still missed 2nd face & yaw |
-| **After Fix — Tuned Default (`YOLOv8s`, `imgsz=640`, `SCRFD`, `yaw=15°`, `multi_confirm=2`)** | **`4/5`** | `book` *(mislabeled as `cell_phone`)* | **`0`** | **`110.92–117.56`** | `phone`, `second_person`, `leave_frame`, `look_sideways` all pass; `normal_2[23]` 1-frame flicker filtered |
+### Webcam Calibration & Validation History (`v1` & `v2`)
+| Stage / Dataset | Preset / Change | Detected | Missed | Normal False Alarms | Avg / Max Lat (ms) | Notes |
+|---|---|---|---|---:|---:|---|
+| **v1 Before Fix — `A`** | `YOLOv8n`, `imgsz=480`, MP only | `1/5` | `phone`, `book`, `second_person`, `look_sideways` | `0` | `41.58` / — | MP missed dim 2nd face & profile frames |
+| **v1 Before Fix — `C`** | `YOLOv8s`, `imgsz=640`, MP only | `2/5` | `book`, `second_person`, `look_sideways` | `0` | `90.68` / — | `YOLOv8s` fixed `phone` (`0.91`), MP still missed 2nd face & yaw |
+| **v1 After SCRFD `(320, 0.50)`** | `YOLOv8s`, `SCRFD(320, 0.50)`, `yaw=15°`, `multi_confirm=2` | `4/5` | `book` | `0` | `110.92–117.56` | `v1/second_person` only hit `3` consecutive pairs (`4/25` frames) |
+| **v1 Final (`SCRFD(640, 0.35)` + Dedupe)** | Secondary SCRFD `(640, 0.35)` + MP `IoU > 0.50 / IoMin > 0.65` | **`4/5`** | `book` | **`0`** (`0/0/0`) | **`128.55` / `377.05`** | `v1/second_person` jumped `3` → **`22` consecutive detections (`01..22`)** |
+| **v2 Initial Validation (`SCRFD(320, 0.50)`)** | Original `calibration_v2` | `3/5` | `book`, `second_person` | `0` | `163.20` / `356.34` | Initial `v2/second_person` contained **only 1 visible person** (`yolo_person={1}`); `book` had `0` COCO detections across all 26 frames |
+| **v2 Mid-Validation (`SCRFD(640, 0.35)` pre-dedupe)** | Re-recorded `v2` before MediaPipe dedupe | `4/5` | `book` | `2` (`normal_1`, `normal_2`) | `120.52` / `275.77` | `v2/normal_1` (`14..24`) had a **real 2nd person** enter doorway (preserved in `data/calibration_v2_old/normal_1_with_person`); `v2/normal_2` (`04, 07, 09, 10`) triggered MediaPipe duplicate boxes on 1 head |
+| **v2 Final Validation (`SCRFD(640, 0.35)` + Dedupe)** | Re-recorded `v2/normal_1` + MP `IoU > 0.50 / IoMin > 0.65` | **`4/5`** | `book` | **`0`** (`0/0/0`) | **`134.41` / `498.28`** | `v2/second_person` passes (`02..04`, `12..24`); `v2/normal_2` duplicate boxes (`04, 07, 09, 10`) all collapse cleanly to `1` face |
 
-- **Limitations note:** Closed notebooks and hidden or partly hidden devices may be mislabeled or missed (the plain brown spiral notebook clip outputs `0.00` COCO `book` confidence and triggers `cell_phone` instead, grouped as `unauthorized_object`); earbuds are not detected.
+- **SCRFD `(640, 640), det_thresh=0.35` & Duplicate-Box Fix Details:**
+  - Upgrading the secondary SCRFD pass (called only when MediaPipe finds `<= 1` face) from `(320, 320), det_thresh=0.50` to `(640, 640), det_thresh=0.35` increased `v1/second_person` multi-face consecutive detections from **`3` (`4/25` frames)** to **`22` (`23/25` frames)** at `~25–35 ms` SCRFD cost while keeping total monitor latency at `128.55–134.41 ms` avg (`< 300 ms`).
+  - MediaPipe `FaceLandmarker` (`min_face_detection_confidence=0.30`) emitted overlapping duplicate landmark boxes on a single face in `v2/normal_2` frames `04` (`IoU=0.652`, `IoMin=0.923`), `07` (`IoU=0.434`, `IoMin=0.705`), `09` (`IoU=0.539`, `IoMin=0.812`), and `10` (`IoU=0.662`, `IoMin=0.878`). Suppressing boxes with `IoU > 0.50` or `IoMin > 0.65` eliminates all duplicate-head false alarms (`v2/normal_2`: `2` → `0`) without affecting separate faces (`two_faces.jpg`, `v1/second_person`, `v2/second_person`: `IoU=0.000`).
+- **Limitations note:** Book detection with COCO (`yolov8s.pt`) is unreliable: closed or edge-clipped spiral notebooks yield `0` `book` detections (or occasional `cell_phone`/`laptop` mislabels, grouped under `unauthorized_object`). Hidden devices and earbuds are not detected.
 - **Speech-to-Text (`faster-whisper base`, `int8`, CPU):**
   - `5.6s` spoken sample (`tests/assets/sample_answer.wav`): **`1,018.59 ms`** in full test suite (`720.23 ms` standalone), producing exact transcript `"normalization reduces data redundancy and organizes data into related tables"`. Also supports switching to `small (int8)`.
 

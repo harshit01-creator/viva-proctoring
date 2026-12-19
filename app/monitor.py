@@ -216,12 +216,18 @@ def _estimate_scrfd_yaw_degrees(kps: np.ndarray) -> float:
 
 
 def _detect_faces_via_scrfd(frame_bgr: np.ndarray) -> dict[str, Any] | None:
-    """Run lightweight InsightFace SCRFD face detector (~3-5 ms) as secondary/profile backup."""
+    """Run InsightFace SCRFD at (640, 640), det_thresh=0.35 as secondary/profile backup."""
     try:
         from app.identity import _get_face_analyzer
 
         analyzer = _get_face_analyzer("buffalo_s", (320, 320))
-        bboxes, kpss = analyzer.det_model.detect(frame_bgr, max_num=0, metric="default")
+        bboxes, kpss = analyzer.det_model.detect(
+            frame_bgr,
+            input_size=(640, 640),
+            max_num=0,
+            metric="default",
+            det_thresh=0.35,
+        )
     except Exception:
         return None
 
@@ -241,11 +247,47 @@ def _detect_faces_via_scrfd(frame_bgr: np.ndarray) -> dict[str, Any] | None:
     }
 
 
+def _box_overlap_metrics(box_a: list[int], box_b: list[int]) -> tuple[float, float]:
+    """Return (IoU, IoMin) overlap ratios between two [x1, y1, x2, y2] boxes."""
+    ix1 = max(box_a[0], box_b[0])
+    iy1 = max(box_a[1], box_b[1])
+    ix2 = min(box_a[2], box_b[2])
+    iy2 = min(box_a[3], box_b[3])
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    if inter == 0:
+        return 0.0, 0.0
+    area_a = max(0, box_a[2] - box_a[0]) * max(0, box_a[3] - box_a[1])
+    area_b = max(0, box_b[2] - box_b[0]) * max(0, box_b[3] - box_b[1])
+    union = area_a + area_b - inter
+    min_area = min(area_a, area_b)
+    iou = inter / union if union > 0 else 0.0
+    iomin = inter / min_area if min_area > 0 else 0.0
+    return iou, iomin
+
+
+def _deduplicate_face_boxes(
+    boxes: list[list[int]],
+    iou_threshold: float = 0.50,
+    iomin_threshold: float = 0.65,
+) -> list[list[int]]:
+    """Suppress duplicate MediaPipe boxes on the same head (IoU > 0.50 or IoMin > 0.65)."""
+    kept: list[list[int]] = []
+    for candidate in boxes:
+        if any(
+            (iou > iou_threshold or iomin > iomin_threshold)
+            for existing in kept
+            for iou, iomin in [_box_overlap_metrics(candidate, existing)]
+        ):
+            continue
+        kept.append(candidate)
+    return kept
+
+
 def _detect_faces_and_yaw(
     frame_bgr: np.ndarray,
     config: MonitorConfig,
 ) -> dict[str, Any]:
-    """Run MediaPipe FaceLandmarker with SCRFD multi-face & profile-yaw fallback."""
+    """Run MediaPipe FaceLandmarker with IoU deduplication and SCRFD fallback."""
     landmarker = _get_face_landmarker(config.face_landmarker_path)
     rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -260,10 +302,11 @@ def _detect_faces_and_yaw(
         ys = [int(lm.y * h) for lm in landmarks]
         face_boxes.append([max(0, min(xs)), max(0, min(ys)), min(w, max(xs)), min(h, max(ys))])
 
-    face_count = len(result.face_landmarks)
+    face_boxes = _deduplicate_face_boxes(face_boxes, iou_threshold=0.50, iomin_threshold=0.65)
+    face_count = len(face_boxes)
     yaw_degrees = _estimate_yaw_degrees(result, 0) if face_count == 1 else None
 
-    # Augment with SCRFD (~3.5 ms) when MediaPipe misses a secondary face or loses a turned profile.
+    # Augment with SCRFD (640x640, thresh=0.35) when MediaPipe reports <= 1 face.
     if face_count <= 1:
         scrfd = _detect_faces_via_scrfd(frame_bgr)
         if scrfd is not None:

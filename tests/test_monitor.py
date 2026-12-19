@@ -330,3 +330,32 @@ def test_calibrate_presets_and_evaluation_smoke(tmp_path: Path) -> None:
     assert len(res_list) == 2
     assert all(r.false_alarms == 0 for r in res_list)
     assert rec is not None
+
+
+@pytest.mark.parametrize(
+    ("frame_id", "boxes"),
+    [
+        ("v2_normal2_frame04", [[517, 276, 677, 460], [520, 287, 704, 501]]),
+        ("v2_normal2_frame07", [[513, 279, 673, 473], [520, 330, 710, 547]]),
+        ("v2_normal2_frame09", [[508, 282, 671, 475], [519, 307, 711, 523]]),
+        ("v2_normal2_frame10", [[507, 282, 669, 477], [515, 297, 691, 513]]),
+    ],
+)
+def test_mediapipe_duplicate_face_boxes_deduplicated(
+    frame_id: str,
+    boxes: list[list[int]],
+) -> None:
+    """Overlapping MediaPipe duplicate boxes from v2/normal_2 frames collapse to 1 face."""
+    from app.monitor import _deduplicate_face_boxes
+
+    deduped = _deduplicate_face_boxes(boxes, iou_threshold=0.50, iomin_threshold=0.65)
+    assert len(deduped) == 1, f"{frame_id} failed deduplication: {deduped}"
+
+
+def test_distinct_face_boxes_remain_two() -> None:
+    """Clearly separate face bounding boxes remain distinct (count == 2)."""
+    from app.monitor import _deduplicate_face_boxes
+
+    separate_boxes = [[120, 140, 260, 310], [520, 180, 680, 360]]
+    deduped = _deduplicate_face_boxes(separate_boxes, iou_threshold=0.50, iomin_threshold=0.65)
+    assert len(deduped) == 2

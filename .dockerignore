@@ -9,6 +9,10 @@ __pycache__/
 data/uploads/
 data/incidents/
 data/models/
+data/calibration/
+data/calibration_v2/
+data/calibration_v2_new/
+data/calibration_v2_old/
 tests/
 scripts/
 docs/

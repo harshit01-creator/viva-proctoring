@@ -130,6 +130,19 @@ Rebuilt with `docker compose up --build` preserving the existing `srce_viva_sqli
 - **Frames (`YOLOv8s`, `imgsz=640` + SCRFD):** `293.26 ms` (clean), `179.21 ms` (1st phone), `150.48 ms` (2nd phone → `cell_phone` `0.8563`, grouped under `unauthorized_object`, `overall_risk="medium"`).
 - **Container RAM (`docker stats --no-stream`):** `886.1 MiB / 7.574 GiB` (`11.42%`) after startup → **`953.1 MiB / 7.574 GiB` (`12.29%`)** after the full session.
 
+### Final Container Rebuild (`v1.3-final`, Monitor Fixes + Deduplication + SCRFD 640)
+Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` image size **`4.84 GB`** disk usage / **`1.33 GB`** content size; startup warm-up `14.95 s`):
+- **Health & UI endpoints (`GET`):** `/health`, `/docs`, `/dashboard`, and `/dashboard/session-demo` all returned HTTP `200`.
+- **`POST /session/start` (sample photos):** **`236.32 ms`** (`identity_verified=true`, `distance=0.0`, `threshold=0.60`).
+- **Answer #1 (`DBMS-01`, exact):** **`153.63 ms`** (`5.0/5.0`, `comm_score=8.66`, `refinement_status="finalized"`).
+- **Answer #2 (`DBMS-02`, 3 borderline concepts `c1, c3, c4`):** **`144.86 ms`** immediate similarity score (`3.0/5.0`, `refinement_status="pending"`), routed to `full_llm` (`RAM=19.8%`, `CPU=0.0%`), batch-judged via host `qwen2.5:3b` (`POST http://host.docker.internal:11434/api/chat` -> `200 OK`), finalized on poll `#14` (**`6,192.59 ms`** elapsed from `POST /answer #2`; `marks=4.0/5.0`, `subject_score_total=9.0`, `communication_score_avg=9.02`, `llm_refined_answers=["DBMS-02"]`).
+- **Frames (`POST /session/{id}/frame`, `confirm=2`):**
+  - Clean frame: `986.84 ms` monitor (`1,001.22 ms` roundtrip), `flags=[]`.
+  - Phone frames (`phone_1`, `phone_2`): `549.57 ms` / `453.95 ms` monitor (`560.21 ms` / `496.01 ms` roundtrip) → `cell_phone` `0.8563` (`category="unauthorized_object"`).
+  - Two-face frames (`two_faces_1`, `two_faces_2`): `360.06 ms` / `161.84 ms` monitor (`369.44 ms` / `209.34 ms` roundtrip) → `multiple_faces` `1.0`.
+  - Final report: `grouped_flags=["unauthorized_object", "multiple_faces"]`, `overall_risk="medium"`.
+- **Container RAM (`docker stats --no-stream`):** `876.1 MiB / 7.574 GiB` (`11.30%`) after startup → **`1.002 GiB / 7.574 GiB` (`13.23%`)** after the full session.
+
 ## 8. Real-Photo Identity Verification Margins (`InsightFace buffalo_s`, Threshold `0.60`)
 Executed via `tests/test_identity.py::test_real_identity_photos_and_threshold_margin` using local privacy-excluded images (`me_1.jpg`, `me_2.jpg`, `other.jpg`, excluded via `.gitignore`):
 

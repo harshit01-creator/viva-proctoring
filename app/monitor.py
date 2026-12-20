@@ -1000,7 +1000,7 @@ def process_frame_with_details(
     """Inspect a frame, save flagged frames, log Incident rows, and return (flags, details)."""
     cfg = config or load_monitor_config()
     inspection = inspect_frame(session_id, frame, timestamp_s=timestamp_s, config=cfg)
-    now_s = float(inspection["timestamp_s"])
+    now_s = float(inspection.get("timestamp_s") or (timestamp_s if timestamp_s is not None else time.monotonic()))
     refresh_pending_incident_clips(session_id, now_s)
     raw_flags = inspection["flags"]
     if not raw_flags:

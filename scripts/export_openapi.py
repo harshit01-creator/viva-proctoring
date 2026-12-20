@@ -10,8 +10,6 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-os.environ.setdefault("VIVA_SKIP_WARMUP", "1")
-os.environ.setdefault("VIVA_DEV_MODE", "1")
 
 from app.main import create_app  # noqa: E402
 
@@ -30,5 +28,7 @@ def export_openapi_specs(docs_dir: Path = Path("docs")) -> tuple[Path, Path]:
 
 
 if __name__ == "__main__":
+    os.environ.setdefault("VIVA_SKIP_WARMUP", "1")
+    os.environ.setdefault("VIVA_DEV_MODE", "1")
     jp, yp = export_openapi_specs()
     print(f"Exported {jp} and {yp}")

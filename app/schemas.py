@@ -258,6 +258,8 @@ class QuestionReportOut(BaseModel):
     refinement_status: str = "finalized"
     llm_refined: bool = False
     audio_path: str | None = None
+    comm_confidence_heuristic: float | None = None
+    comm_confidence_note: str | None = None
     copied_indicator: CopiedIndicatorOut | None = None
 
 
@@ -270,6 +272,8 @@ class SessionReportResponse(BaseModel):
     identity_verified: bool
     subject_score_total: float
     communication_score_avg: float
+    confidence_heuristic_avg: float = 0.0
+    confidence_heuristic_note: str = "Heuristic sub-score only; not validated."
     per_question: list[QuestionReportOut]
     incidents: list[IncidentOut]
     violations: list[IncidentOut] = Field(default_factory=list)
@@ -361,6 +365,9 @@ class CommunicationScoreOut(BaseModel):
     words_per_minute: float
     filler_count: int
     fillers_found: list[str]
+    confidence: float = 0.0
+    confidence_note: str = "Heuristic sub-score only; not validated."
+    confidence_details: dict[str, Any] = Field(default_factory=dict)
 
 
 class AnswerSubmitRequest(BaseModel):

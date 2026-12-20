@@ -129,6 +129,7 @@ class Answer(Base):
     comm_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     concepts_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     copied_indicator_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    comm_details_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     refinement_status: Mapped[str] = mapped_column(String(32), nullable=False, default="finalized")
     llm_refined: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     audio_path: Mapped[str | None] = mapped_column(String(256), nullable=True)

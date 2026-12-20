@@ -848,7 +848,7 @@ async def submit_session_answer(
         )
 
     subject_result, pending_items = score_answer_initial(transcript, question)
-    comm_result = communication_score(transcript, duration_seconds)
+    comm_result = communication_score(transcript, duration_seconds, speech_timing=speech_timing)
     copied_indicator = evaluate_copied_indicator(
         transcript,
         question,
@@ -869,6 +869,7 @@ async def submit_session_answer(
         comm_score=comm_result["score_out_of_10"],
         concepts_json=json.dumps(subject_result["concepts"]),
         copied_indicator_json=json.dumps(copied_indicator),
+        comm_details_json=json.dumps(comm_result.get("confidence_details") or {"confidence": comm_result.get("confidence", 0.0), "confidence_note": comm_result.get("confidence_note")}),
         refinement_status=refinement_status,
         llm_refined=False,
         audio_path=saved_answer_audio_path,

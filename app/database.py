@@ -164,6 +164,8 @@ def init_db() -> None:
             )
         if ans_cols and "audio_path" not in ans_cols:
             conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN audio_path VARCHAR(256)")
+        if ans_cols and "comm_details_json" not in ans_cols:
+            conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN comm_details_json TEXT")
 
 
 def get_db() -> Generator[Session, None, None]:

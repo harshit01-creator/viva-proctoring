@@ -315,7 +315,7 @@ def v1_session_event(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found for answer.")
 
         subj = score_answer(text, question)
-        comm = communication_score(text, duration_seconds)
+        comm = communication_score(text, duration_seconds, speech_timing=payload.get("speech_timing"))
         db.add(
             Answer(
                 session_id=session_id,
@@ -325,6 +325,7 @@ def v1_session_event(
                 max_marks=subj["max_marks"],
                 comm_score=comm["score_out_of_10"],
                 concepts_json=json.dumps(subj["concepts"]),
+                comm_details_json=json.dumps(comm.get("confidence_details") or {"confidence": comm.get("confidence", 0.0)}),
                 refinement_status="finalized",
                 llm_refined=False,
             )

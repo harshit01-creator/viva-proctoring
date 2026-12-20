@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as OrmSession
 
 from app.models import Answer, AttemptGrant, Incident, Session, Student
-from app.scorer import get_question_by_id, score_answer
+from app.scorer import communication_score, get_question_by_id, score_answer
 
 DEFAULT_RISK_CONFIG_PATH = Path("data/risk_config.json")
 DEFAULT_REPORT_CONFIG_PATH = Path("data/report_config.json")
@@ -264,6 +264,22 @@ def build_session_report(
                     copied_ind = loaded_ind
             except json.JSONDecodeError:
                 copied_ind = None
+        comm_conf: float | None = None
+        comm_note: str | None = None
+        raw_comm_json = getattr(ans, "comm_details_json", None)
+        if raw_comm_json:
+            try:
+                loaded_comm = json.loads(raw_comm_json)
+                if isinstance(loaded_comm, dict) and loaded_comm.get("confidence") is not None:
+                    comm_conf = float(loaded_comm["confidence"])
+                    comm_note = str(loaded_comm.get("confidence_note") or "Heuristic sub-score only; not validated.")
+            except json.JSONDecodeError:
+                pass
+        if comm_conf is None and ans.comm_score is not None:
+            est_dur = max(1.0, len((ans.transcript or "").split()) / 2.2) if (ans.transcript or "").strip() else 1.0
+            fb_comm = communication_score(ans.transcript or "", est_dur)
+            comm_conf = float(fb_comm["confidence"])
+            comm_note = str(fb_comm.get("confidence_note") or "Heuristic sub-score only; not validated.")
         per_question.append(
             {
                 "question_id": ans.question_id,
@@ -273,6 +289,8 @@ def build_session_report(
                 "concepts_covered": covered,
                 "concepts_missed": missed,
                 "comm_score": float(ans.comm_score or 0.0),
+                "comm_confidence_heuristic": comm_conf,
+                "comm_confidence_note": comm_note,
                 "refinement_status": ans_ref_status,
                 "llm_refined": ans_llm_refined,
                 "audio_path": getattr(ans, "audio_path", None),
@@ -286,6 +304,8 @@ def build_session_report(
     )
     comm_scores = [float(a.comm_score) for a in answers if a.comm_score is not None]
     comm_avg = round(sum(comm_scores) / len(comm_scores), 2) if comm_scores else 0.0
+    conf_scores = [float(item["comm_confidence_heuristic"]) for item in per_question if item.get("comm_confidence_heuristic") is not None]
+    conf_avg = round(sum(conf_scores) / len(conf_scores), 2) if conf_scores else 0.0
     any_pending = any(item["refinement_status"] == "pending" for item in per_question)
     llm_refined_answers = [item["question_id"] for item in per_question if item["llm_refined"]]
 
@@ -341,6 +361,8 @@ def build_session_report(
         "identity_verified": bool(session.identity_verified),
         "subject_score_total": subject_total,
         "communication_score_avg": comm_avg,
+        "confidence_heuristic_avg": conf_avg,
+        "confidence_heuristic_note": "Heuristic sub-score only; not validated.",
         "per_question": per_question,
         "transcripts": transcript_notes,
         "incidents": incident_list,
@@ -407,7 +429,7 @@ def render_report_html(report: dict[str, Any]) -> str:
             f"<td>{item['marks']:.2f}</td>"
             f"<td>{html.escape(', '.join(item['concepts_covered']) or '-')}</td>"
             f"<td>{html.escape(', '.join(item['concepts_missed']) or '-')}</td>"
-            f"<td>{item['comm_score']:.2f}</td>"
+            f"<td>{item['comm_score']:.2f}<div style='font-size:0.75rem;color:#4b5563;'>Confidence (Heuristic, not validated): {float(item.get('comm_confidence_heuristic') or 0.0):.2f}/10</div></td>"
             f"<td>{html.escape(scoring_label)}</td>"
             f"<td>{ci_cell}</td>"
             "</tr>"
@@ -518,6 +540,7 @@ def render_report_html(report: dict[str, Any]) -> str:
     <div><strong>Duration:</strong> {report['duration']:.2f}s</div>
     <div><strong>Subject Score Total:</strong> {report['subject_score_total']:.2f}</div>
     <div><strong>Communication Avg:</strong> {report['communication_score_avg']:.2f}/10</div>
+    <div><strong>Confidence (Heuristic, not validated):</strong> {float(report.get('confidence_heuristic_avg', 0.0)):.2f}/10</div>
     <div><strong>Overall Risk:</strong> <span class="badge">{risk}</span></div>
     <div><strong>Browser Integrity:</strong> {html.escape(bi_summary_text)}</div>
   </div>

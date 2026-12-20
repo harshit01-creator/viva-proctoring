@@ -62,6 +62,19 @@ class ScorerConfig(BaseModel):
     filler_words: list[str] = Field(
         default_factory=lambda: ["um", "uh", "like", "you know", "basically", "actually"]
     )
+    hedging_phrases: list[str] = Field(
+        default_factory=lambda: [
+            "maybe",
+            "i think",
+            "i guess",
+            "perhaps",
+            "probably",
+            "not sure",
+            "kind of",
+            "sort of",
+            "i suppose",
+        ]
+    )
 
 
 _model_lock = threading.Lock()
@@ -783,10 +796,83 @@ def _compute_pace_score(words_per_minute: float) -> float:
     return max(0.0, 10.0 * (240.0 - words_per_minute) / 80.0)
 
 
+def _compute_confidence_heuristic(
+    cleaned_lower: str,
+    word_count: int,
+    filler_score: float,
+    cfg: ScorerConfig,
+    speech_timing: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Compute a heuristic (unvalidated) confidence sub-score (0..10).
+
+    Formula (explicitly heuristic and NOT empirically validated):
+    - hedge_score (0..10): 10 * max(0, 1 - (hedge_count / word_count) / 0.10)
+      using hedging phrases ('maybe', 'i think', 'i guess', etc.).
+    - filler_score (0..10): existing filler-density sub-score.
+    - pause_score (0..10): 10 * max(0, 1 - (long_pause_count * 2.5 + max(0, leading_pause - 2.0) * 1.5) / 10)
+      when STT timing is provided (neutral 7.5 when text-only).
+    - pace_stability_score (0..10): 10 * max(0, 1 - max(0, wpm_cv - 0.10) / 0.45)
+      from Whisper segment pace coefficient of variation (neutral 7.5 when unavailable).
+    - acoustic_prob_score (0..10): 10 * clip((mean_word_probability - 0.40) / 0.50, 0, 1)
+      from Whisper word confidence (neutral 7.5 when unavailable).
+    - confidence = clamp(0, 10, 0.30*hedge + 0.25*filler + 0.20*pause + 0.15*pace_var + 0.10*acoustic).
+    """
+    hedges_found = _find_fillers(cleaned_lower, cfg.hedging_phrases)
+    hedge_count = len(hedges_found)
+    hedge_ratio = hedge_count / max(word_count, 1)
+    hedge_score = max(0.0, 10.0 * (1.0 - hedge_ratio / 0.10))
+
+    timing = speech_timing or {}
+    long_pauses = int(timing.get("long_pause_count") or 0)
+    leading_pause = float(timing.get("leading_pause_seconds") or 0.0)
+    if speech_timing:
+        pause_penalty = long_pauses * 2.5 + max(0.0, leading_pause - 2.0) * 1.5
+        pause_score = max(0.0, min(10.0, 10.0 * (1.0 - pause_penalty / 10.0)))
+    else:
+        pause_score = 7.5
+
+    raw_cv = timing.get("wpm_cv")
+    if raw_cv is not None:
+        pace_stability_score = max(0.0, min(10.0, 10.0 * (1.0 - max(0.0, float(raw_cv) - 0.10) / 0.45)))
+    else:
+        pace_stability_score = 7.5
+
+    raw_prob = timing.get("mean_word_probability")
+    if raw_prob is not None:
+        acoustic_prob_score = max(0.0, min(10.0, 10.0 * (float(raw_prob) - 0.40) / 0.50))
+    else:
+        acoustic_prob_score = 7.5
+
+    confidence = round(
+        max(
+            0.0,
+            min(
+                10.0,
+                0.30 * hedge_score
+                + 0.25 * filler_score
+                + 0.20 * pause_score
+                + 0.15 * pace_stability_score
+                + 0.10 * acoustic_prob_score,
+            ),
+        ),
+        2,
+    )
+    return {
+        "confidence": confidence,
+        "confidence_note": "Heuristic sub-score only; not validated.",
+        "hedge_count": hedge_count,
+        "hedges_found": hedges_found,
+        "long_pause_count": long_pauses,
+        "wpm_cv": float(raw_cv) if raw_cv is not None else None,
+        "mean_word_probability": float(raw_prob) if raw_prob is not None else None,
+    }
+
+
 def communication_score(
     transcript: str,
     duration_seconds: float,
     config: ScorerConfig | None = None,
+    speech_timing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute offline communication score and speech-delivery metrics.
 
@@ -800,6 +886,8 @@ def communication_score(
        using offline LanguageTool error count (with local heuristic fallback).
     5. fluency (0.0..1.0): 0.5 * (pace_score / 10) + 0.5 * (filler_score / 10).
     6. score_out_of_10 = 0.45 * grammar_score + 0.35 * filler_score + 0.20 * pace_score.
+    7. confidence (0..10, separate heuristic sub-score; NOT validated):
+       0.30*hedge_score + 0.25*filler_score + 0.20*pause_score + 0.15*pace_stability + 0.10*word_prob.
     """
     cfg = config or load_scorer_config()
     cleaned = transcript.strip()
@@ -814,6 +902,17 @@ def communication_score(
             "words_per_minute": 0.0,
             "filler_count": 0,
             "fillers_found": [],
+            "confidence": 0.0,
+            "confidence_note": "Heuristic sub-score only; not validated.",
+            "confidence_details": {
+                "confidence": 0.0,
+                "confidence_note": "Heuristic sub-score only; not validated.",
+                "hedge_count": 0,
+                "hedges_found": [],
+                "long_pause_count": 0,
+                "wpm_cv": None,
+                "mean_word_probability": None,
+            },
         }
 
     wpm = round((word_count / duration_seconds) * 60.0, 2)
@@ -832,6 +931,13 @@ def communication_score(
         max(0.0, min(10.0, 0.45 * grammar_score + 0.35 * filler_score + 0.20 * pace_score)),
         2,
     )
+    conf_details = _compute_confidence_heuristic(
+        cleaned_lower=cleaned.lower(),
+        word_count=word_count,
+        filler_score=filler_score,
+        cfg=cfg,
+        speech_timing=speech_timing,
+    )
 
     return {
         "score_out_of_10": total,
@@ -840,4 +946,7 @@ def communication_score(
         "words_per_minute": wpm,
         "filler_count": filler_count,
         "fillers_found": fillers_found,
+        "confidence": conf_details["confidence"],
+        "confidence_note": conf_details["confidence_note"],
+        "confidence_details": conf_details,
     }

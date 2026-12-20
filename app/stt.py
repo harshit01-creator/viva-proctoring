@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import threading
@@ -118,7 +119,14 @@ def transcribe_with_timing(audio_path: str | Path, model_size: str | None = None
     path = Path(audio_path)
     _validate_audio_path(path)
 
-    empty_timing = {"leading_pause_seconds": 0.0, "segment_count": 0, "wpm_cv": None}
+    empty_timing = {
+        "leading_pause_seconds": 0.0,
+        "segment_count": 0,
+        "wpm_cv": None,
+        "long_pause_count": 0,
+        "max_pause_seconds": 0.0,
+        "mean_word_probability": None,
+    }
     if path.stat().st_size == 0:
         return {"text": "", "duration_seconds": 0.0, "words_per_minute": 0.0, "speech_timing": empty_timing}
 
@@ -143,7 +151,15 @@ def transcribe_with_timing(audio_path: str | Path, model_size: str | None = None
         }
 
     model = _get_whisper_model(model_size=model_size)
-    segments_iter, _ = model.transcribe(waveform, language="en", vad_filter=True)
+    try:
+        segments_iter, _ = model.transcribe(
+            waveform,
+            language="en",
+            vad_filter=True,
+            word_timestamps=True,
+        )
+    except TypeError:
+        segments_iter, _ = model.transcribe(waveform, language="en", vad_filter=True)
     seg_list = [seg for seg in segments_iter if seg.text and seg.text.strip()]
     text = " ".join(seg.text.strip() for seg in seg_list).strip()
     word_count = len(re.findall(r"[A-Za-z0-9']+", text))
@@ -151,11 +167,37 @@ def transcribe_with_timing(audio_path: str | Path, model_size: str | None = None
 
     leading_pause = round(float(seg_list[0].start), 2) if seg_list else 0.0
     seg_wpms: list[float] = []
+    word_probs: list[float] = []
+    word_spans: list[tuple[float, float]] = []
     for seg in seg_list:
         seg_words = len(re.findall(r"[A-Za-z0-9']+", seg.text))
         seg_dur = max(float(seg.end) - float(seg.start), 0.25)
         if seg_words >= 3:
             seg_wpms.append((seg_words / seg_dur) * 60.0)
+        words = getattr(seg, "words", None) or []
+        for w_item in words:
+            prob = getattr(w_item, "probability", None)
+            if prob is not None:
+                word_probs.append(float(prob))
+            ws = getattr(w_item, "start", None)
+            we = getattr(w_item, "end", None)
+            if ws is not None and we is not None:
+                word_spans.append((float(ws), float(we)))
+
+    if not word_probs:
+        for seg in seg_list:
+            alp = getattr(seg, "avg_logprob", None)
+            if alp is not None:
+                word_probs.append(min(1.0, max(0.0, math.exp(float(alp)))))
+
+    if len(word_spans) >= 2:
+        gaps = [max(0.0, word_spans[i][0] - word_spans[i - 1][1]) for i in range(1, len(word_spans))]
+    else:
+        gaps = [max(0.0, float(seg_list[i].start) - float(seg_list[i - 1].end)) for i in range(1, len(seg_list))]
+
+    long_pause_count = sum(1 for g in gaps if g >= 1.5) + (1 if leading_pause >= 2.0 else 0)
+    max_pause_seconds = round(max([leading_pause, *gaps], default=0.0), 2)
+    mean_word_probability = round(float(np.mean(word_probs)), 4) if word_probs else None
 
     wpm_cv: float | None = None
     if len(seg_wpms) >= 2:
@@ -171,6 +213,9 @@ def transcribe_with_timing(audio_path: str | Path, model_size: str | None = None
             "leading_pause_seconds": leading_pause,
             "segment_count": len(seg_list),
             "wpm_cv": wpm_cv,
+            "long_pause_count": int(long_pause_count),
+            "max_pause_seconds": max_pause_seconds,
+            "mean_word_probability": mean_word_probability,
         },
     }
 

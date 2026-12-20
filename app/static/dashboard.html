@@ -67,6 +67,16 @@
     .photo-modal-card img { max-width: 85vw; max-height: 75vh; object-fit: contain; border-radius: 6px; background: #0f172a; }
     button { background: var(--primary); color: #fff; border: none; border-radius: 6px; padding: 0.35rem 0.7rem; cursor: pointer; font-size: 0.82rem; }
     .scroll-box { max-height: 280px; overflow-y: auto; }
+    .live-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+    @media (max-width: 1050px) { .live-grid { grid-template-columns: 1fr; } }
+    .alert-strip { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; border-radius: 10px; padding: 0.75rem 1rem; margin-bottom: 1rem; display: none; }
+    .alert-strip.visible { display: block; }
+    @keyframes flashNew {
+      0% { background: #fef08a; }
+      60% { background: #fde68a; }
+      100% { background: transparent; }
+    }
+    tr.row-flash td { animation: flashNew 2.4s ease-out; }
   </style>
 </head>
 <body>
@@ -84,6 +94,37 @@
   </header>
 
   <main>
+    <div id="face-locked-alert" class="alert-strip"></div>
+    <div class="live-grid">
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+          <h2 style="margin:0;">Recently Finished</h2>
+          <span class="muted">Newest first &bull; auto-refreshes every 3s</span>
+        </div>
+        <div class="scroll-box">
+          <table>
+            <thead>
+              <tr><th>Student ID</th><th>Name</th><th>Attempt</th><th>Finish Time</th><th>Score</th><th>Violations</th><th>Risk</th><th>Termination Reason</th></tr>
+            </thead>
+            <tbody id="recently-finished-body"><tr><td colspan="8" class="muted">Loading...</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
+          <h2 style="margin:0;">In Progress</h2>
+          <span class="muted">Live violation count &bull; 3s</span>
+        </div>
+        <div class="scroll-box">
+          <table>
+            <thead>
+              <tr><th>Student ID</th><th>Name</th><th>Attempt</th><th>Start Time</th><th>Violations</th><th>Score</th><th>Risk</th></tr>
+            </thead>
+            <tbody id="in-progress-body"><tr><td colspan="7" class="muted">Loading...</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
     <div class="top-grid">
       <section class="card">
         <h2>
@@ -389,7 +430,8 @@
 
         content.innerHTML = `
           <div class="detail-grid">
-            <div class="metric-box"><div class="label">Student</div><div class="val">${esc(r.student.name)}</div></div>
+            <div class="metric-box"><div class="label">Student</div><div class="val">${esc(r.student.name)} (${esc(r.student.student_id || "")})</div></div>
+            <div class="metric-box"><div class="label">Attempt</div><div class="val">#${Number(r.attempt_number || 1)} (${esc(r.question_set_id || "-")})</div></div>
             <div class="metric-box"><div class="label">Identity Verified</div><div class="val">${r.identity_verified ? "YES" : "NO"}</div></div>
             <div class="metric-box"><div class="label">Subject Total</div><div class="val">${Number(r.subject_score_total).toFixed(2)}${totalBadge}</div></div>
             <div class="metric-box"><div class="label">Communication Avg</div><div class="val">${Number(r.communication_score_avg).toFixed(2)}/10</div></div>
@@ -417,7 +459,18 @@
               </select>
             </div>
           </div>
-          <div id="incident-grid-list" class="incident-grid">${incCards}</div>`;
+          <div id="incident-grid-list" class="incident-grid">${incCards}</div>
+          <h3 style="margin:1rem 0 0.5rem;">Identity Checks &amp; Security Events (${(r.security_events || []).length})</h3>
+          <div class="incident-grid">${(r.security_events || []).map(ev => {
+            const url = ev.frame_path ? frameUrl(ev.frame_path) : "";
+            const caption = `${ev.type} at ${ev.timestamp}`;
+            const thumb = url
+              ? `<a href="${url}" target="_blank" onclick="event.preventDefault(); openPhotoModal('${esc(url)}', '${esc(caption)}');"><img src="${url}" alt="${esc(ev.type)}" /></a>`
+              : `<div class="muted" style="height:100px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border-radius:6px;margin-bottom:0.45rem;">no photo available</div>`;
+            return `<div class="incident-card">${thumb}<div><strong>${esc(ev.type)}</strong></div><div class="muted">Attempt #${Number(ev.attempt_number || 1)} &bull; ${esc(ev.timestamp)}</div><div class="muted">${esc(ev.detail || "")}</div></div>`;
+          }).join("") || '<p class="muted">No identity mismatch, reuse, or tamper events recorded.</p>'}</div>
+          <h3 style="margin:1rem 0 0.5rem;">Re-access Grants (${(r.reaccess_grants || []).length})</h3>
+          <div>${(r.reaccess_grants || []).length ? `<table><thead><tr><th>Attempt</th><th>Reason</th><th>Granted At</th></tr></thead><tbody>${r.reaccess_grants.map(g => `<tr><td>#${Number(g.attempt_number)}</td><td>${esc(g.reason)}</td><td class="muted">${esc(String(g.granted_at || "").slice(0, 19).replace("T", " "))}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No re-access grants for this student.</p>'}</div>`;
       } catch (err) {
         content.textContent = "Error loading detail: " + err;
       }
@@ -453,9 +506,92 @@
       }
     }
 
+    let liveLoadedOnce = false;
+    const knownFinishedIds = new Set();
+
+    async function unlockLockedStudent(studentId) {
+      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/unlock`, { method: "POST" });
+      if (res.ok) {
+        loadLiveTables();
+      }
+    }
+
+    async function loadLiveTables() {
+      const finBody = document.getElementById("recently-finished-body");
+      const progBody = document.getElementById("in-progress-body");
+      const alertStrip = document.getElementById("face-locked-alert");
+      try {
+        const res = await fetch("/sessions/live");
+        if (!res.ok) return;
+        const data = await res.json();
+
+        const locked = data.face_locked_students || [];
+        if (locked.length) {
+          alertStrip.classList.add("visible");
+          alertStrip.innerHTML = `<strong>Face-Locked Students (${locked.length}):</strong> ` + locked.map(st =>
+            `<span style="display:inline-flex;align-items:center;gap:0.4rem;margin-right:0.9rem;">` +
+            `<a href="/dashboard/student/${encodeURIComponent(st.student_id)}"><strong>${esc(st.student_id)}</strong> (${esc(st.name)})</a> ` +
+            `[${Number(st.failed_face_attempts || 0)} mismatches] ` +
+            `<button type="button" onclick="unlockLockedStudent('${esc(st.student_id)}')">Unlock</button></span>`
+          ).join("");
+        } else {
+          alertStrip.classList.remove("visible");
+          alertStrip.innerHTML = "";
+        }
+
+        const fin = data.recently_finished || [];
+        const newIds = new Set();
+        fin.forEach(s => {
+          if (liveLoadedOnce && !knownFinishedIds.has(s.session_id)) {
+            newIds.add(s.session_id);
+          }
+          knownFinishedIds.add(s.session_id);
+        });
+        liveLoadedOnce = true;
+
+        finBody.innerHTML = fin.map(s => {
+          const finTime = String(s.ended_at || s.started_at || "").slice(0, 19).replace("T", " ");
+          const flashCls = newIds.has(s.session_id) ? " row-flash" : "";
+          const selCls = s.session_id === selectedSessionId ? " selected" : "";
+          return `
+            <tr class="clickable${selCls}${flashCls}" onclick="selectSession('${esc(s.session_id)}')">
+              <td><a href="/dashboard/student/${encodeURIComponent(s.student_id)}" onclick="event.stopPropagation()"><strong>${esc(s.student_id)}</strong></a></td>
+              <td>${esc(s.student_name)}</td>
+              <td>#${Number(s.attempt_number || 1)}</td>
+              <td class="muted">${esc(finTime)}</td>
+              <td>${Number(s.subject_score_total || 0).toFixed(1)}</td>
+              <td>${Number(s.violation_count || 0)} / ${Number(s.max_violations || 5)}</td>
+              <td><span class="badge risk-${esc(s.overall_risk)}">${esc(s.overall_risk)}</span></td>
+              <td class="muted">${esc(s.termination_reason || "-")}</td>
+            </tr>`;
+        }).join("") || '<tr><td colspan="8" class="muted">No finished sessions yet.</td></tr>';
+
+        const prog = data.in_progress || [];
+        progBody.innerHTML = prog.map(s => {
+          const stTime = String(s.started_at || "").slice(0, 19).replace("T", " ");
+          const selCls = s.session_id === selectedSessionId ? " selected" : "";
+          return `
+            <tr class="clickable${selCls}" onclick="selectSession('${esc(s.session_id)}')">
+              <td><a href="/dashboard/student/${encodeURIComponent(s.student_id)}" onclick="event.stopPropagation()"><strong>${esc(s.student_id)}</strong></a></td>
+              <td>${esc(s.student_name)}</td>
+              <td>#${Number(s.attempt_number || 1)}</td>
+              <td class="muted">${esc(stTime)}</td>
+              <td><strong>${Number(s.violation_count || 0)}</strong> / ${Number(s.max_violations || 5)}</td>
+              <td>${Number(s.subject_score_total || 0).toFixed(1)}</td>
+              <td><span class="badge risk-${esc(s.overall_risk)}">${esc(s.overall_risk)}</span></td>
+            </tr>`;
+        }).join("") || '<tr><td colspan="7" class="muted">No active sessions right now.</td></tr>';
+      } catch (_err) {
+      }
+    }
+
+    loadLiveTables();
     loadSessions();
     loadRouterStatus();
-    setInterval(loadRouterStatus, 3000);
+    setInterval(() => {
+      loadRouterStatus();
+      loadLiveTables();
+    }, 3000);
     setInterval(() => {
       loadSessions();
       if (selectedSessionId) {

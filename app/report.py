@@ -11,7 +11,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as OrmSession
 
-from app.models import Answer, Incident, Session, Student
+from app.models import Answer, AttemptGrant, Incident, Session, Student
 from app.scorer import get_question_by_id, score_answer
 
 DEFAULT_RISK_CONFIG_PATH = Path("data/risk_config.json")
@@ -20,10 +20,14 @@ UNAUTHORIZED_OBJECT_TYPES = frozenset({"cell_phone", "laptop", "book"})
 BROWSER_INTEGRITY_TYPES = frozenset(
     {"tab_switch", "window_blur", "fullscreen_exit", "copy_paste_attempt", "devtools_shortcut"}
 )
+SECURITY_EVENT_TYPES = frozenset(
+    {"tamper_attempt", "reuse_attempt", "identity_mismatch", "different_person"}
+)
 ALLOWED_EVENT_TYPES = (
-    frozenset({"phone_detected", "gaze_away", "no_face", "multiple_faces", "unauthorized_object", "tamper_attempt"})
+    frozenset({"phone_detected", "gaze_away", "no_face", "multiple_faces", "unauthorized_object"})
     | UNAUTHORIZED_OBJECT_TYPES
     | BROWSER_INTEGRITY_TYPES
+    | SECURITY_EVENT_TYPES
 )
 
 
@@ -48,6 +52,8 @@ class ReportConfig(BaseModel):
     max_violations: int = Field(default=5, ge=1)
     warn_at: int | None = Field(default=None, ge=0)
     incident_retention_days: int = Field(default=30, ge=1)
+    face_recheck_interval_minutes: float = Field(default=5.0, ge=0.0)
+    face_recheck_consecutive_failures: int = Field(default=3, ge=1, le=10)
 
 
 def effective_warn_at(config: ReportConfig) -> int:
@@ -132,7 +138,10 @@ def compute_overall_risk(
 
 
 def _compute_duration_seconds(session: Session) -> float:
-    """Compute session duration in seconds, handling naive SQLite timestamps safely."""
+    """Compute session duration in seconds, preferring stored finalized duration_seconds."""
+    stored_dur = getattr(session, "duration_seconds", None)
+    if stored_dur is not None and session.status in ("completed", "terminated_violations", "blocked"):
+        return round(max(0.0, float(stored_dur)), 2)
     start = session.started_at
     end = session.ended_at or datetime.now(timezone.utc)
     if start.tzinfo is None:
@@ -140,6 +149,51 @@ def _compute_duration_seconds(session: Session) -> float:
     if end.tzinfo is None:
         end = end.replace(tzinfo=timezone.utc)
     return round(max(0.0, (end - start).total_seconds()), 2)
+
+
+def _serialize_incident(inc: Incident) -> dict[str, Any]:
+    """Convert an Incident ORM row into a unified report/timeline dictionary."""
+    raw_data_json = getattr(inc, "data_json", None)
+    parsed_data: dict[str, Any] | None = None
+    if raw_data_json:
+        try:
+            loaded = json.loads(raw_data_json)
+            if isinstance(loaded, dict):
+                parsed_data = loaded
+        except json.JSONDecodeError:
+            parsed_data = None
+    return {
+        "type": inc.type,
+        "category": get_incident_category(inc.type),
+        "timestamp": inc.timestamp,
+        "confidence": inc.confidence,
+        "frame_path": inc.frame_path,
+        "latency_ms": inc.latency_ms,
+        "seconds_away": _extract_seconds_away(inc),
+        "data": parsed_data,
+    }
+
+
+def finalize_session_record(
+    db: OrmSession,
+    session: Session,
+    config: ReportConfig | None = None,
+) -> dict[str, Any]:
+    """Finalize ended_at, duration_seconds, and consolidated report_json immediately."""
+    cfg = config or load_report_config()
+    if session.ended_at is None:
+        session.ended_at = datetime.now(timezone.utc)
+    start = session.started_at
+    end = session.ended_at
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    session.duration_seconds = round(max(0.0, (end - start).total_seconds()), 2)
+    db.flush()
+    report_data = build_session_report(db, session.id, config=cfg)
+    session.report_json = json.dumps(report_data)
+    return report_data
 
 
 def _extract_concept_lists(answer: Answer, question: dict[str, Any] | None) -> tuple[list[str], list[str]]:
@@ -223,29 +277,39 @@ def build_session_report(
     any_pending = any(item["refinement_status"] == "pending" for item in per_question)
     llm_refined_answers = [item["question_id"] for item in per_question if item["llm_refined"]]
 
-    incident_list = []
-    for inc in incidents:
-        raw_data_json = getattr(inc, "data_json", None)
-        parsed_data: dict[str, Any] | None = None
-        if raw_data_json:
-            try:
-                loaded = json.loads(raw_data_json)
-                if isinstance(loaded, dict):
-                    parsed_data = loaded
-            except json.JSONDecodeError:
-                parsed_data = None
-        incident_list.append(
-            {
-                "type": inc.type,
-                "category": get_incident_category(inc.type),
-                "timestamp": inc.timestamp,
-                "confidence": inc.confidence,
-                "frame_path": inc.frame_path,
-                "latency_ms": inc.latency_ms,
-                "seconds_away": _extract_seconds_away(inc),
-                "data": parsed_data,
-            }
+    incident_list = [_serialize_incident(inc) for inc in incidents]
+    prestart_security = (
+        db.query(Incident)
+        .filter(
+            Incident.session_id.is_(None),
+            Incident.student_id == session.student_id,
         )
+        .order_by(Incident.id.asc())
+        .all()
+    )
+    attempt_num = int(getattr(session, "attempt_number", 1) or 1)
+    security_events = [
+        _serialize_incident(inc)
+        for inc in prestart_security
+        if inc.attempt_number is None or int(inc.attempt_number) == attempt_num
+    ] + [
+        item for item in incident_list if str(item["type"]) in SECURITY_EVENT_TYPES
+    ]
+    grants = (
+        db.query(AttemptGrant)
+        .filter(AttemptGrant.student_id == session.student_id)
+        .order_by(AttemptGrant.attempt_number.asc())
+        .all()
+    )
+    grants_list = [
+        {
+            "attempt_number": g.attempt_number,
+            "reason": g.reason,
+            "granted_at": g.granted_at.isoformat() if g.granted_at else "",
+        }
+        for g in grants
+    ]
+
     grouped_flags = list(dict.fromkeys(item["category"] for item in incident_list))
     browser_summary = summarize_browser_integrity(incident_list)
     max_violations = int(cfg.max_violations)
@@ -260,12 +324,16 @@ def build_session_report(
             "name": student.name if student else f"Student {session.student_id}",
             "enrollment_photo_path": student.enrollment_photo_path if student else None,
         },
+        "attempt_number": attempt_num,
+        "question_set_id": session.question_set_id,
         "identity_verified": bool(session.identity_verified),
         "subject_score_total": subject_total,
         "communication_score_avg": comm_avg,
         "per_question": per_question,
         "incidents": incident_list,
         "violations": incident_list,
+        "security_events": security_events,
+        "reaccess_grants": grants_list,
         "violation_count": violation_count,
         "max_violations": max_violations,
         "warn_at": warn_at,
@@ -362,6 +430,28 @@ def render_report_html(report: dict[str, Any]) -> str:
     type_options = "".join(
         f"<option value='{html.escape(t)}'>{html.escape(t)}</option>" for t in incident_types_seen
     )
+    sec_rows = []
+    for sec in (report.get("security_events") or []):
+        s_path = sec.get("frame_path")
+        if s_path:
+            sfname = Path(str(s_path).replace("\\", "/")).name
+            surl = f"/incidents/{html.escape(sfname)}"
+            sphoto = (
+                f"<a href='{surl}' target='_blank'>"
+                f"<img src='{surl}' alt='{html.escape(str(sec['type']))}' "
+                f"style='width:95px;height:65px;object-fit:cover;border-radius:4px;border:1px solid #d1d5db;' /></a>"
+            )
+        else:
+            sphoto = "<span style='color:#6b7280;'>no photo available</span>"
+        sconf = f"{sec['confidence']:.2f}" if sec.get("confidence") is not None else "-"
+        sec_rows.append(
+            f"<tr><td>{html.escape(str(sec['type']))}</td>"
+            f"<td>{html.escape(str(sec['timestamp']))}</td>"
+            f"<td>{sconf}</td>"
+            f"<td>{html.escape(str(sec.get('data') or '-'))}</td>"
+            f"<td>{sphoto}</td></tr>"
+        )
+    sec_table_body = "".join(sec_rows) or "<tr><td colspan='5'>No identity mismatch, tamper, or reuse events.</td></tr>"
     bi = report.get("browser_integrity") or {}
     bi_counts = ", ".join(f"{k}: {v}" for k, v in (bi.get("counts_by_type") or {}).items()) or "None"
     bi_summary_text = f"{bi.get('total_count', 0)} ({bi_counts}; {float(bi.get('total_seconds_away', 0.0)):.2f}s away)"
@@ -390,6 +480,7 @@ def render_report_html(report: dict[str, Any]) -> str:
   </div>
   <div class="meta">
     <div><strong>Student:</strong> {html.escape(str(student['name']))} ({html.escape(str(student['id']))})</div>
+    <div><strong>Attempt:</strong> #{int(report.get('attempt_number', 1))}</div>
     <div><strong>Identity Verified:</strong> {html.escape(str(report['identity_verified']))}</div>
     <div><strong>Status:</strong> {html.escape(str(report['status']))}</div>
     <div><strong>Violations:</strong> {int(report.get('violation_count', len(report['incidents'])))} / {int(report.get('max_violations', 5))}</div>
@@ -422,6 +513,13 @@ def render_report_html(report: dict[str, Any]) -> str:
       <tr><th>Type</th><th>Timestamp</th><th>Confidence</th><th>Time Away</th><th>Photo</th></tr>
     </thead>
     <tbody id="incident-tbody">{inc_table_body}</tbody>
+  </table>
+  <h2>Identity Checks &amp; Security Events ({len(report.get('security_events') or [])})</h2>
+  <table>
+    <thead>
+      <tr><th>Event</th><th>Timestamp</th><th>Distance</th><th>Details</th><th>Photo</th></tr>
+    </thead>
+    <tbody>{sec_table_body}</tbody>
   </table>
 </body>
 </html>

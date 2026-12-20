@@ -262,12 +262,16 @@ class SessionReportResponse(BaseModel):
     """Consolidated report payload for a viva session."""
 
     student: StudentReportOut
+    attempt_number: int = 1
+    question_set_id: str = ""
     identity_verified: bool
     subject_score_total: float
     communication_score_avg: float
     per_question: list[QuestionReportOut]
     incidents: list[IncidentOut]
     violations: list[IncidentOut] = Field(default_factory=list)
+    security_events: list[IncidentOut] = Field(default_factory=list)
+    reaccess_grants: list[dict[str, Any]] = Field(default_factory=list)
     violation_count: int = 0
     max_violations: int = 5
     warn_at: int = 3
@@ -289,10 +293,12 @@ class SessionSummaryOut(BaseModel):
     student_id: str
     student_name: str
     question_set_id: str
+    attempt_number: int = 1
     status: str
     identity_verified: bool
     started_at: str
     ended_at: str | None = None
+    duration_seconds: float | None = None
     subject_score_total: float
     communication_score_avg: float
     incident_count: int
@@ -318,11 +324,18 @@ class SessionPageResponse(BaseModel):
 
 
 class StudentDetailResponse(BaseModel):
-    """Per-student roster and session history response."""
+    """Per-student roster, lock state, re-access grants, security events, and attempt history."""
 
     student_id: str
     name: str
     enrollment_photo_path: str | None = None
+    question_set_id: str = "dbms-quick"
+    max_attempts: int = 2
+    current_attempt_number: int = 1
+    failed_face_attempts: int = 0
+    face_locked: bool = False
+    reaccess_grants: list[dict[str, Any]] = Field(default_factory=list)
+    security_events: list[IncidentOut] = Field(default_factory=list)
     sessions: list[SessionSummaryOut]
 
 

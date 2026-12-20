@@ -90,6 +90,8 @@ class SessionMonitorState:
     baseline_pitch_degrees: float | None = None
     yaw_history: deque[float] = field(default_factory=lambda: deque(maxlen=5))
     gaze_hysteresis_active: bool = False
+    last_identity_recheck_at: float | None = None
+    identity_recheck_failures: int = 0
 
 
 _model_lock = threading.Lock()
@@ -97,7 +99,7 @@ _yolo_cache: dict[str, Any] = {}
 _yolo_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="yolo-worker")
 _landmarker_lock = threading.Lock()
 _landmarker_cache: dict[str, vision.FaceLandmarker] = {}
-_state_lock = threading.Lock()
+_state_lock = threading.RLock()
 _session_states: dict[str, SessionMonitorState] = {}
 
 PHONE_LIKE_CLASSES = frozenset({"cell phone", "remote"})
@@ -847,6 +849,105 @@ def process_frame_with_details(
             episode_rows.append(flag)
     _persist_incidents(db, session_id, episode_rows)
     return emitted_flags, inspection
+
+
+def evaluate_periodic_identity_recheck(
+    session_id: str,
+    frame_bgr: np.ndarray,
+    enrollment_photo_path: str | None,
+    *,
+    student_id: str | None = None,
+    attempt_number: int | None = None,
+    interval_minutes: float = 5.0,
+    consecutive_required: int = 3,
+    now_s: float | None = None,
+    db: OrmSession | None = None,
+    config: MonitorConfig | None = None,
+) -> dict[str, Any]:
+    """Compare live frame against reference photo periodically; emit 'different_person' on N misses."""
+    if not enrollment_photo_path or not Path(enrollment_photo_path).is_file():
+        return {"checked": False, "flagged": False, "flag": None, "episode_increment": 0}
+
+    now = now_s if now_s is not None else time.monotonic()
+    interval_sec = max(0.0, float(interval_minutes) * 60.0)
+    with _state_lock:
+        state = _get_session_state(session_id)
+        if state.last_identity_recheck_at is None:
+            # Anchor timer at start of monitoring so checks run every N minutes.
+            state.last_identity_recheck_at = now
+            if interval_sec > 0.0:
+                return {"checked": False, "flagged": False, "flag": None, "episode_increment": 0}
+        in_streak = state.identity_recheck_failures > 0
+        elapsed = now - state.last_identity_recheck_at
+        if not in_streak and elapsed < interval_sec:
+            return {"checked": False, "flagged": False, "flag": None, "episode_increment": 0}
+
+    from app.identity import verify_identity
+
+    res = verify_identity(frame_bgr, enrollment_photo_path)
+    matched = bool(res.get("verified"))
+    distance = float(res.get("distance", 1.0))
+    reason = str(res.get("reason") or "")
+
+    with _state_lock:
+        state = _get_session_state(session_id)
+        if matched:
+            state.last_identity_recheck_at = now
+            state.identity_recheck_failures = 0
+            return {"checked": True, "verified": True, "distance": distance, "flagged": False, "flag": None, "episode_increment": 0}
+        if reason in ("no_face", "unreadable_image", "enrollment_no_face", "enrollment_multiple_faces"):
+            # Do not count empty/absent frame as a different_person swap or reset the timer; retry on next face frame.
+            return {"checked": False, "verified": False, "distance": distance, "flagged": False, "flag": None, "episode_increment": 0}
+        state.last_identity_recheck_at = now
+        state.identity_recheck_failures += 1
+        fail_count = state.identity_recheck_failures
+        if fail_count < max(1, int(consecutive_required)):
+            return {"checked": True, "verified": False, "distance": distance, "failures": fail_count, "flagged": False, "flag": None, "episode_increment": 0}
+        state.identity_recheck_failures = 0
+        raw_flag = {"type": "different_person", "confidence": distance}
+        new_eps = _record_monitor_episodes(state, [raw_flag], now)
+
+    cfg = config or load_monitor_config()
+    frame_path = _save_incident_frame(frame_bgr, session_id, cfg.incidents_dir)
+    iso_ts = datetime.now(timezone.utc).isoformat()
+    emitted = {
+        "type": "different_person",
+        "timestamp": iso_ts,
+        "confidence": distance,
+        "frame_path": frame_path,
+        "latency_ms": 0.0,
+    }
+    if new_eps:
+        owns_session = db is None
+        session_db = db or SessionLocal()
+        try:
+            session_db.add(
+                Incident(
+                    session_id=session_id,
+                    student_id=student_id,
+                    attempt_number=attempt_number,
+                    type="different_person",
+                    timestamp=iso_ts,
+                    frame_path=frame_path,
+                    confidence=distance,
+                    latency_ms=0.0,
+                    data_json=json.dumps({"consecutive_failures": fail_count, "reason": res.get("reason")}),
+                )
+            )
+            session_db.commit()
+        finally:
+            if owns_session:
+                session_db.close()
+
+    return {
+        "checked": True,
+        "verified": False,
+        "distance": distance,
+        "failures": fail_count,
+        "flagged": True,
+        "flag": emitted,
+        "episode_increment": len(new_eps),
+    }
 
 
 def process_frame(

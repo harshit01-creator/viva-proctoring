@@ -31,6 +31,7 @@ from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
 from app.monitor import (
     _save_incident_frame,
+    evaluate_periodic_identity_recheck,
     load_monitor_config,
     process_frame_with_details,
     should_debounce_browser_event,
@@ -41,6 +42,7 @@ from app.report import (
     build_session_report,
     compute_warning_level,
     effective_warn_at,
+    finalize_session_record,
     load_report_config,
     render_report_html,
 )
@@ -185,8 +187,7 @@ def _apply_violation_increment(
             f"Exam ended automatically after reaching violation limit ({count}/{max_violations})."
         )
         terminated = True
-        db.flush()
-        session.report_json = json.dumps(build_session_report(db, session.id, config=risk_cfg))
+        finalize_session_record(db, session, config=risk_cfg)
     elif session.status == "terminated_violations":
         terminated = True
 
@@ -659,8 +660,28 @@ async def process_session_frame(
         logger.warning("Low JPEG quality (%.2f < 0.85) received for session=%s", jpeg_quality, session_id)
 
     cfg = load_monitor_config()
+    risk_cfg = load_report_config()
     flags, inspection = process_frame_with_details(session_id, frame_bgr, db=db, config=cfg)
     episode_inc = int(inspection.get("episode_increment", 0))
+
+    if inspection["face_info"].get("face_count", 0) >= 1:
+        student_row = db.get(Student, session.student_id)
+        if student_row and student_row.enrollment_photo_path:
+            recheck = evaluate_periodic_identity_recheck(
+                session_id,
+                frame_bgr,
+                student_row.enrollment_photo_path,
+                student_id=session.student_id,
+                attempt_number=int(getattr(session, "attempt_number", 1) or 1),
+                interval_minutes=risk_cfg.face_recheck_interval_minutes,
+                consecutive_required=risk_cfg.face_recheck_consecutive_failures,
+                db=db,
+                config=cfg,
+            )
+            if recheck.get("flagged") and recheck.get("flag"):
+                flags.append(recheck["flag"])
+                episode_inc += int(recheck.get("episode_increment", 0))
+
     vcount, max_v, warn_at, warn_lvl, terminated, reason = _apply_violation_increment(
         db, session, episode_inc
     )
@@ -844,6 +865,7 @@ async def submit_session_answer(
     if flow_res["finished"]:
         session.status = "completed"
         session.ended_at = datetime.now(timezone.utc)
+        finalize_session_record(db, session)
     db.commit()
     db.refresh(answer_row)
 
@@ -892,6 +914,7 @@ def end_session(
     if session.status not in ("completed", "terminated_violations"):
         session.status = "completed"
         session.ended_at = datetime.now(timezone.utc)
+        finalize_session_record(db, session)
         db.commit()
     return SessionEndResponse(status="ended")
 

@@ -6,5 +6,7 @@
   "browser_high_seconds_away": 30.0,
   "max_violations": 5,
   "warn_at": 3,
-  "incident_retention_days": 30
+  "incident_retention_days": 30,
+  "face_recheck_interval_minutes": 5.0,
+  "face_recheck_consecutive_failures": 3
 }

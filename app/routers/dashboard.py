@@ -19,9 +19,12 @@ from app.assignments import prepare_access_code
 from app.auth import require_instructor
 from app.database import get_db
 from app.flow import init_session_flow
-from app.models import Answer, Incident, Session, Student
+from app.models import Answer, AttemptGrant, Incident, Session, Student
 from app.monitor import load_monitor_config
 from app.report import (
+    SECURITY_EVENT_TYPES,
+    _compute_duration_seconds,
+    _serialize_incident,
     compute_overall_risk,
     get_incident_category,
     load_report_config,
@@ -128,10 +131,12 @@ def _build_filtered_session_summaries(
                 student_id=sess.student_id,
                 student_name=stu_name,
                 question_set_id=sess.question_set_id,
+                attempt_number=int(getattr(sess, "attempt_number", 1) or 1),
                 status=sess.status,
                 identity_verified=bool(sess.identity_verified),
                 started_at=sess.started_at.isoformat(),
                 ended_at=sess.ended_at.isoformat() if sess.ended_at else None,
+                duration_seconds=_compute_duration_seconds(sess),
                 subject_score_total=subject_total,
                 communication_score_avg=comm_avg,
                 incident_count=incident_count,
@@ -155,7 +160,37 @@ def _build_filtered_session_summaries(
                 -s.incident_count,
             )
         )
+    elif sort_by == "ended_desc":
+        summaries.sort(
+            key=lambda s: s.ended_at or s.started_at,
+            reverse=True,
+        )
     return summaries
+
+
+@router.get("/sessions/live", dependencies=[Depends(require_instructor)])
+def get_live_dashboard_feed(db: OrmSession = Depends(get_db)) -> dict[str, object]:
+    """Return Recently finished (newest first), In progress sessions, and face-locked alerts."""
+    all_rows = _build_filtered_session_summaries(db, sort_by="newest")
+    recently_finished = [
+        r for r in all_rows if r.status in ("completed", "terminated_violations")
+    ]
+    recently_finished.sort(key=lambda r: r.ended_at or r.started_at, reverse=True)
+    in_progress = [r for r in all_rows if r.status == "active"]
+    locked_students = [
+        {
+            "student_id": stu.id,
+            "name": stu.name,
+            "failed_face_attempts": int(getattr(stu, "failed_face_attempts", 0) or 0),
+            "current_attempt_number": int(getattr(stu, "current_attempt_number", 1) or 1),
+        }
+        for stu in db.query(Student).filter(Student.face_locked.is_(True)).order_by(Student.id.asc()).all()
+    ]
+    return {
+        "recently_finished": [r.model_dump() for r in recently_finished[:50]],
+        "in_progress": [r.model_dump() for r in in_progress],
+        "face_locked_students": locked_students,
+    }
 
 
 @router.get("/sessions", response_model=list[SessionSummaryOut], dependencies=[Depends(require_instructor)])
@@ -258,7 +293,7 @@ def export_sessions_csv(
 
 @router.get("/students/{student_id}", response_model=StudentDetailResponse, dependencies=[Depends(require_instructor)])
 def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> StudentDetailResponse:
-    """Return roster metadata and all sessions for a specific student ID."""
+    """Return roster metadata, face-lock state, re-access grants, security events, and all attempts."""
     student = db.get(Student, student_id)
     sessions = _build_filtered_session_summaries(db, sort_by="newest", student_id_exact=student_id)
     if student is None and not sessions:
@@ -266,10 +301,41 @@ def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> Stu
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Student '{student_id}' not found.",
         )
+    sess_ids = [s.session_id for s in sessions]
+    sec_query = db.query(Incident).filter(Incident.student_id == student_id)
+    if sess_ids:
+        sec_query = db.query(Incident).filter(
+            (Incident.student_id == student_id) | (Incident.session_id.in_(sess_ids))
+        )
+    sec_incidents = [
+        _serialize_incident(inc)
+        for inc in sec_query.order_by(Incident.id.asc()).all()
+        if inc.type in SECURITY_EVENT_TYPES or inc.session_id in sess_ids
+    ]
+    grants = (
+        db.query(AttemptGrant)
+        .filter(AttemptGrant.student_id == student_id)
+        .order_by(AttemptGrant.attempt_number.asc())
+        .all()
+    )
     return StudentDetailResponse(
         student_id=student_id,
         name=student.name if student else f"Student {student_id}",
         enrollment_photo_path=student.enrollment_photo_path if student else None,
+        question_set_id=student.question_set_id if student else "dbms-quick",
+        max_attempts=int(getattr(student, "max_attempts", 2) or 2) if student else 2,
+        current_attempt_number=int(getattr(student, "current_attempt_number", 1) or 1) if student else 1,
+        failed_face_attempts=int(getattr(student, "failed_face_attempts", 0) or 0) if student else 0,
+        face_locked=bool(getattr(student, "face_locked", False)) if student else False,
+        reaccess_grants=[
+            {
+                "attempt_number": g.attempt_number,
+                "reason": g.reason,
+                "granted_at": g.granted_at.isoformat() if g.granted_at else "",
+            }
+            for g in grants
+        ],
+        security_events=sec_incidents,
         sessions=sessions,
     )
 

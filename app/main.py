@@ -110,7 +110,6 @@ def create_app() -> FastAPI:
 
     incidents_dir = Path("data/incidents")
     incidents_dir.mkdir(parents=True, exist_ok=True)
-    application.mount("/incidents", StaticFiles(directory=str(incidents_dir)), name="incidents")
 
     @application.get("/docs", include_in_schema=False)
     def offline_swagger_ui() -> HTMLResponse:

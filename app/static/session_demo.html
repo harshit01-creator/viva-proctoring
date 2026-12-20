@@ -161,6 +161,7 @@
     let warnAt = 3;
     let strictMode = true;
     let hiddenStartedAt = null;
+    let hiddenSnapshotPromise = null;
     let pendingBlurTimer = null;
     let wasInFullscreen = false;
     let mediaPromptActive = false;
@@ -372,7 +373,20 @@
       } catch (_) {}
     }
 
-    async function reportBrowserEvent(eventType, data = {}) {
+    async function captureSnapshotBlobSafe() {
+      try {
+        const video = document.getElementById("webcam");
+        if (!mediaStream || !video || !video.videoWidth || !video.videoHeight || video.readyState < 2) {
+          return null;
+        }
+        const captured = await captureFrameBlob();
+        return captured && captured.blob ? captured.blob : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    async function reportBrowserEvent(eventType, data = {}, preCapturedBlobPromise = null) {
       if (!isBrowserIntegrityActive()) return false;
       const now = Date.now();
       if (now - (lastEventSentAt[eventType] || 0) < EVENT_DEBOUNCE_MS) {
@@ -381,14 +395,20 @@
       lastEventSentAt[eventType] = now;
       triggerViolationAlert();
       try {
+        let snapBlob = preCapturedBlobPromise ? await preCapturedBlobPromise.catch(() => null) : null;
+        if (!snapBlob) {
+          snapBlob = await captureSnapshotBlobSafe();
+        }
+        const form = new FormData();
+        form.append("type", eventType);
+        form.append("timestamp", new Date(now).toISOString());
+        form.append("data", JSON.stringify(data || {}));
+        if (snapBlob) {
+          form.append("snapshot", snapBlob, `${eventType}.jpg`);
+        }
         const res = await fetch(`/session/${encodeURIComponent(sessionId)}/event`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            type: eventType,
-            timestamp: new Date(now).toISOString(),
-            data,
-          }),
+          body: form,
         });
         if (res.status === 409) {
           const errData = await res.json().catch(() => ({}));
@@ -509,6 +529,7 @@
       sessionId = data.session_id;
       violationCount = 0;
       hiddenStartedAt = null;
+      hiddenSnapshotPromise = null;
       lastGlobalBeepAt = 0;
       raisedMonitorFlags = {};
       currentQuestionId = "DBMS-01";
@@ -548,6 +569,7 @@
         pendingBlurTimer = null;
       }
       hiddenStartedAt = null;
+      hiddenSnapshotPromise = null;
       raisedMonitorFlags = {};
       const calibEl = document.getElementById("gaze-calibrating-banner");
       const previewBox = document.getElementById("self-preview-box");
@@ -771,11 +793,14 @@
         }
         if (hiddenStartedAt === null) {
           hiddenStartedAt = Date.now();
+          hiddenSnapshotPromise = captureSnapshotBlobSafe();
         }
       } else if (document.visibilityState === "visible" && hiddenStartedAt !== null) {
         const secondsAway = Number(((Date.now() - hiddenStartedAt) / 1000).toFixed(2));
+        const snapPromise = hiddenSnapshotPromise;
         hiddenStartedAt = null;
-        reportBrowserEvent("tab_switch", { seconds_away: secondsAway });
+        hiddenSnapshotPromise = null;
+        reportBrowserEvent("tab_switch", { seconds_away: secondsAway }, snapPromise);
       }
     }
 

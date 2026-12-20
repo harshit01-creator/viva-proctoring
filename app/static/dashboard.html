@@ -59,8 +59,12 @@
     .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.7rem; margin-bottom: 1rem; }
     .incident-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.8rem; }
     .incident-card { border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem; background: #fff; }
-    .incident-card img { width: 100%; height: 130px; object-fit: cover; border-radius: 6px; background: #e2e8f0; display: block; margin-bottom: 0.45rem; }
+    .incident-card img { width: 100%; height: 130px; object-fit: cover; border-radius: 6px; background: #e2e8f0; display: block; margin-bottom: 0.45rem; cursor: zoom-in; }
     .muted { color: var(--muted); font-size: 0.85rem; }
+    .photo-modal { position: fixed; inset: 0; z-index: 9999; background: rgba(15, 23, 42, 0.88); display: none; align-items: center; justify-content: center; padding: 1.5rem; }
+    .photo-modal.open { display: flex; }
+    .photo-modal-card { background: #fff; border-radius: 10px; max-width: 92vw; max-height: 92vh; padding: 1rem; display: flex; flex-direction: column; gap: 0.6rem; }
+    .photo-modal-card img { max-width: 85vw; max-height: 75vh; object-fit: contain; border-radius: 6px; background: #0f172a; }
     button { background: var(--primary); color: #fff; border: none; border-radius: 6px; padding: 0.35rem 0.7rem; cursor: pointer; font-size: 0.82rem; }
     .scroll-box { max-height: 280px; overflow-y: auto; }
   </style>
@@ -165,10 +169,24 @@
     </section>
   </main>
 
+  <div id="photo-modal" class="photo-modal" onclick="if (event.target === this) closePhotoModal()">
+    <div class="photo-modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;">
+        <strong id="photo-modal-caption">Incident Photo</strong>
+        <div style="display:flex;gap:0.5rem;">
+          <a id="photo-modal-link" href="#" target="_blank"><button type="button">Open Original</button></a>
+          <button type="button" onclick="closePhotoModal()" style="background:#475569;">Close</button>
+        </div>
+      </div>
+      <img id="photo-modal-img" src="" alt="Full incident photo" />
+    </div>
+  </div>
+
   <script>
     let selectedSessionId = null;
     let currentPage = 1;
     let totalPages = 1;
+    let selectedIncidentTypeFilter = "all";
     const PAGE_SIZE = 50;
 
     function esc(value) {
@@ -183,6 +201,27 @@
       if (!framePath) return "";
       const parts = String(framePath).replace(/\\/g, "/").split("/");
       return "/incidents/" + encodeURIComponent(parts[parts.length - 1]);
+    }
+
+    function openPhotoModal(url, caption) {
+      document.getElementById("photo-modal-img").src = url;
+      document.getElementById("photo-modal-link").href = url;
+      document.getElementById("photo-modal-caption").textContent = caption || "Incident Photo";
+      document.getElementById("photo-modal").classList.add("open");
+    }
+
+    function closePhotoModal() {
+      document.getElementById("photo-modal").classList.remove("open");
+      document.getElementById("photo-modal-img").src = "";
+    }
+
+    function onIncidentTypeFilterChange(val) {
+      selectedIncidentTypeFilter = val || "all";
+      const cards = document.querySelectorAll("#incident-grid-list .incident-card");
+      cards.forEach(card => {
+        const t = card.getAttribute("data-inc-type") || "";
+        card.style.display = (selectedIncidentTypeFilter === "all" || t === selectedIncidentTypeFilter) ? "" : "none";
+      });
     }
 
     function buildFilterParams(includePage = true) {
@@ -302,20 +341,34 @@
           </tr>`;
         }).join("") || '<tr><td colspan="7" class="muted">No answers recorded yet.</td></tr>';
 
-        const incCards = (r.incidents || []).map(inc => {
-          const thumb = inc.frame_path
-            ? `<img src="${frameUrl(inc.frame_path)}" alt="${esc(inc.type)}" />`
-            : `<div class="muted" style="height:130px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border-radius:6px;">No image</div>`;
+        const allIncidents = r.incidents || [];
+        const incTypes = Array.from(new Set(allIncidents.map(i => String(i.type || "")).filter(Boolean)));
+        if (selectedIncidentTypeFilter !== "all" && !incTypes.includes(selectedIncidentTypeFilter)) {
+          incTypes.push(selectedIncidentTypeFilter);
+        }
+        const incFilterOpts = ['<option value="all">All types</option>']
+          .concat(incTypes.map(t => `<option value="${esc(t)}" ${t === selectedIncidentTypeFilter ? "selected" : ""}>${esc(t)}</option>`))
+          .join("");
+
+        const incCards = allIncidents.map(inc => {
+          const url = inc.frame_path ? frameUrl(inc.frame_path) : "";
+          const caption = `${inc.type} at ${inc.timestamp}`;
+          const thumb = url
+            ? `<a href="${url}" target="_blank" onclick="event.preventDefault(); openPhotoModal('${esc(url)}', '${esc(caption)}');"><img src="${url}" alt="${esc(inc.type)}" title="Click to open full photo" /></a>`
+            : `<div class="muted" style="height:130px;display:flex;align-items:center;justify-content:center;background:#f1f5f9;border-radius:6px;margin-bottom:0.45rem;">no photo available</div>`;
           const cat = inc.category || inc.type;
           const catLabel = cat !== inc.type ? `${esc(cat)} (${esc(inc.type)})` : esc(inc.type);
-          const secLine = inc.seconds_away != null ? `<div class="muted">Time away: ${Number(inc.seconds_away).toFixed(2)}s</div>` : "";
+          const metricLine = inc.seconds_away != null
+            ? `<div class="muted">Time away: ${Number(inc.seconds_away).toFixed(2)}s</div>`
+            : `<div class="muted">Confidence: ${inc.confidence != null ? Number(inc.confidence).toFixed(2) : "-"}</div>`;
+          const hiddenStyle = (selectedIncidentTypeFilter !== "all" && inc.type !== selectedIncidentTypeFilter) ? ' style="display:none;"' : "";
           return `
-            <div class="incident-card">
+            <div class="incident-card" data-inc-type="${esc(inc.type)}"${hiddenStyle}>
               ${thumb}
               <div><strong>${catLabel}</strong></div>
               <div class="muted">${esc(inc.timestamp)}</div>
-              <div class="muted">Confidence: ${inc.confidence != null ? Number(inc.confidence).toFixed(2) : "-"}</div>
-              ${secLine}
+              <div class="muted">Category: ${esc(cat)}</div>
+              ${metricLine}
             </div>`;
         }).join("") || '<p class="muted">No malpractice incidents logged.</p>';
 
@@ -351,8 +404,16 @@
             </thead>
             <tbody>${qRows}</tbody>
           </table>
-          <h3>Incident Timeline (${(r.incidents || []).length})</h3>
-          <div class="incident-grid">${incCards}</div>`;
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin:1rem 0 0.6rem;">
+            <h3 style="margin:0;">Incident Timeline (${allIncidents.length})</h3>
+            <div>
+              <label for="incident-type-filter" class="muted" style="margin-right:0.35rem;">Filter by type:</label>
+              <select id="incident-type-filter" onchange="onIncidentTypeFilterChange(this.value)" style="padding:0.3rem;border:1px solid #cbd5e1;border-radius:6px;">
+                ${incFilterOpts}
+              </select>
+            </div>
+          </div>
+          <div id="incident-grid-list" class="incident-grid">${incCards}</div>`;
       } catch (err) {
         content.textContent = "Error loading detail: " + err;
       }

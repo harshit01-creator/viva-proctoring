@@ -9,11 +9,12 @@ import math
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session as OrmSession
 
 from app.database import get_db
 from app.models import Answer, Incident, Session, Student
+from app.monitor import load_monitor_config
 from app.report import (
     compute_overall_risk,
     get_incident_category,
@@ -294,3 +295,16 @@ def instructor_tools_page() -> HTMLResponse:
     """Serve the instructor-only debug overlay and live threshold configuration page."""
     html_text = (STATIC_DIR / "tools.html").read_text(encoding="utf-8")
     return HTMLResponse(content=html_text)
+
+
+@router.get("/incidents/{filename}")
+def get_incident_photo(filename: str) -> FileResponse:
+    """Serve a saved incident frame photo safely (instructor-only once auth is enabled)."""
+    safe_name = Path(filename).name
+    if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid incident filename.")
+    incidents_dir = Path(load_monitor_config().incidents_dir).resolve()
+    target = (incidents_dir / safe_name).resolve()
+    if target.parent != incidents_dir or not target.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident photo not found.")
+    return FileResponse(target, media_type="image/jpeg")

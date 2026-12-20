@@ -49,6 +49,7 @@ class SessionEventResponse(BaseModel):
     """Response payload confirming an event was logged or debounced."""
 
     status: str
+    frame_path: str | None = None
     violation_count: int = 0
     max_violations: int = 5
     warn_at: int = 3

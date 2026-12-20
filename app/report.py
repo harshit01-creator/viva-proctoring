@@ -21,7 +21,7 @@ BROWSER_INTEGRITY_TYPES = frozenset(
     {"tab_switch", "window_blur", "fullscreen_exit", "copy_paste_attempt", "devtools_shortcut"}
 )
 ALLOWED_EVENT_TYPES = (
-    frozenset({"phone_detected", "gaze_away", "no_face", "multiple_faces", "unauthorized_object"})
+    frozenset({"phone_detected", "gaze_away", "no_face", "multiple_faces", "unauthorized_object", "tamper_attempt"})
     | UNAUTHORIZED_OBJECT_TYPES
     | BROWSER_INTEGRITY_TYPES
 )
@@ -47,6 +47,7 @@ class ReportConfig(BaseModel):
     browser_high_seconds_away: float = Field(default=30.0, gt=0.0)
     max_violations: int = Field(default=5, ge=1)
     warn_at: int | None = Field(default=None, ge=0)
+    incident_retention_days: int = Field(default=30, ge=1)
 
 
 def effective_warn_at(config: ReportConfig) -> int:
@@ -327,21 +328,40 @@ def render_report_html(report: dict[str, Any]) -> str:
     q_table_body = "".join(question_rows) or "<tr><td colspan='8'>No answers recorded.</td></tr>"
 
     incident_rows = []
+    incident_types_seen: list[str] = []
     for inc in report["incidents"]:
         conf = f"{inc['confidence']:.2f}" if inc["confidence"] is not None else "-"
         sec_away = f"{inc['seconds_away']:.2f}s" if inc.get("seconds_away") is not None else "-"
-        cat = str(inc.get("category") or get_incident_category(str(inc["type"])))
-        label = f"{cat} ({inc['type']})" if cat != inc["type"] else str(inc["type"])
+        raw_type = str(inc["type"])
+        if raw_type not in incident_types_seen:
+            incident_types_seen.append(raw_type)
+        cat = str(inc.get("category") or get_incident_category(raw_type))
+        label = f"{cat} ({raw_type})" if cat != raw_type else raw_type
+        frame_path = inc.get("frame_path")
+        if frame_path:
+            fname = Path(str(frame_path).replace("\\", "/")).name
+            img_url = f"/incidents/{html.escape(fname)}"
+            photo_cell = (
+                f"<a href='{img_url}' target='_blank' title='Open full incident photo'>"
+                f"<img src='{img_url}' alt='{html.escape(raw_type)}' "
+                f"style='width:110px;height:75px;object-fit:cover;border-radius:4px;border:1px solid #d1d5db;display:block;' />"
+                f"</a>"
+            )
+        else:
+            photo_cell = "<span style='color:#6b7280;'>no photo available</span>"
         incident_rows.append(
-            "<tr>"
+            f"<tr data-inc-type='{html.escape(raw_type)}'>"
             f"<td>{html.escape(label)}</td>"
             f"<td>{html.escape(str(inc['timestamp']))}</td>"
             f"<td>{conf}</td>"
             f"<td>{sec_away}</td>"
-            f"<td>{html.escape(str(inc.get('frame_path') or '-'))}</td>"
+            f"<td>{photo_cell}</td>"
             "</tr>"
         )
     inc_table_body = "".join(incident_rows) or "<tr><td colspan='5'>No malpractice incidents logged.</td></tr>"
+    type_options = "".join(
+        f"<option value='{html.escape(t)}'>{html.escape(t)}</option>" for t in incident_types_seen
+    )
     bi = report.get("browser_integrity") or {}
     bi_counts = ", ".join(f"{k}: {v}" for k, v in (bi.get("counts_by_type") or {}).items()) or "None"
     bi_summary_text = f"{bi.get('total_count', 0)} ({bi_counts}; {float(bi.get('total_seconds_away', 0.0)):.2f}s away)"
@@ -385,11 +405,18 @@ def render_report_html(report: dict[str, Any]) -> str:
     <tbody>{q_table_body}</tbody>
   </table>
   <h2>Malpractice Incidents ({len(report['incidents'])})</h2>
+  <div style="margin-bottom:0.6rem;">
+    <label for="report-type-filter"><strong>Filter by type:</strong></label>
+    <select id="report-type-filter" onchange="var v=this.value,rows=document.querySelectorAll('#incident-tbody tr[data-inc-type]');for(var i=0;i<rows.length;i++){{rows[i].style.display=(v==='all'||rows[i].getAttribute('data-inc-type')===v)?'':'none';}}" style="margin-left:0.4rem;padding:0.25rem 0.5rem;">
+      <option value="all">All types</option>
+      {type_options}
+    </select>
+  </div>
   <table>
     <thead>
-      <tr><th>Type</th><th>Timestamp</th><th>Confidence</th><th>Time Away</th><th>Frame Path</th></tr>
+      <tr><th>Type</th><th>Timestamp</th><th>Confidence</th><th>Time Away</th><th>Photo</th></tr>
     </thead>
-    <tbody>{inc_table_body}</tbody>
+    <tbody id="incident-tbody">{inc_table_body}</tbody>
   </table>
 </body>
 </html>

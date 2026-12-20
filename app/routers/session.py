@@ -20,6 +20,7 @@ from app.flow import advance_flow, init_session_flow
 from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
 from app.monitor import (
+    _save_incident_frame,
     load_monitor_config,
     process_frame_with_details,
     should_debounce_browser_event,
@@ -418,27 +419,66 @@ async def start_session(
 
 
 @router.post("/{session_id}/event", response_model=SessionEventResponse)
-def log_session_event(
+async def log_session_event(
     session_id: str,
-    request: SessionEventRequest,
+    http_request: Request,
     db: OrmSession = Depends(get_db),
 ) -> SessionEventResponse:
-    """Persist a validated proctoring incident event for an active viva session."""
+    """Persist a proctoring incident event (JSON or multipart with camera snapshot)."""
     session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
 
-    normalized_type = request.type.strip().lower()
+    content_type = http_request.headers.get("content-type", "").lower()
+    snapshot_bgr: np.ndarray | None = None
+    if "multipart/form-data" in content_type:
+        form = await http_request.form()
+        raw_type = str(form.get("type") or "").strip()
+        raw_ts = str(form.get("timestamp") or "").strip() or datetime.now(timezone.utc).isoformat()
+        raw_data_field = form.get("data")
+        parsed_data: dict[str, object] = {}
+        if isinstance(raw_data_field, str) and raw_data_field.strip():
+            try:
+                loaded_data = json.loads(raw_data_field)
+                if isinstance(loaded_data, dict):
+                    parsed_data = loaded_data
+            except json.JSONDecodeError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid JSON in multipart 'data' field.",
+                ) from exc
+        snap_upload = form.get("snapshot") or form.get("frame")
+        if isinstance(snap_upload, StarletteUploadFile):
+            snap_bytes = await _read_bounded_upload(snap_upload)
+            if snap_bytes:
+                snapshot_bgr = _validate_image_upload(snap_upload, snap_bytes)
+        try:
+            event_req = SessionEventRequest(type=raw_type, timestamp=raw_ts, data=parsed_data)
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=json.loads(exc.json()),
+            ) from exc
+    else:
+        try:
+            event_req = SessionEventRequest.model_validate(await http_request.json())
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=json.loads(exc.json()),
+            ) from exc
+
+    normalized_type = event_req.type.strip().lower()
     if normalized_type not in ALLOWED_EVENT_TYPES:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Unsupported event type: '{request.type}'.",
+            detail=f"Unsupported event type: '{event_req.type}'.",
         )
 
-    raw_confidence = request.data.get("confidence")
+    raw_confidence = event_req.data.get("confidence")
     confidence = float(raw_confidence) if raw_confidence is not None else None
-    raw_frame_path = request.data.get("frame_path")
+    raw_frame_path = event_req.data.get("frame_path")
     frame_path = str(raw_frame_path) if raw_frame_path is not None else None
-    raw_seconds_away = request.data.get("seconds_away")
+    raw_seconds_away = event_req.data.get("seconds_away")
     seconds_away: float | None = None
     if raw_seconds_away is not None:
         try:
@@ -454,11 +494,12 @@ def log_session_event(
                 detail="seconds_away must be >= 0.",
             )
 
-    event_ts_s = _parse_event_timestamp_seconds(request.timestamp)
+    event_ts_s = _parse_event_timestamp_seconds(event_req.timestamp)
     if should_debounce_browser_event(session_id, normalized_type, event_ts_s, debounce_seconds=1.5):
         vcount, max_v, warn_at, warn_lvl, terminated, reason = _apply_violation_increment(db, session, 0)
         return SessionEventResponse(
             status="debounced",
+            frame_path=None,
             violation_count=vcount,
             max_violations=max_v,
             warn_at=warn_at,
@@ -467,11 +508,15 @@ def log_session_event(
             termination_reason=reason,
         )
 
-    data_json = json.dumps(request.data) if request.data else None
+    if snapshot_bgr is not None:
+        mon_cfg = load_monitor_config()
+        frame_path = _save_incident_frame(snapshot_bgr, session_id, mon_cfg.incidents_dir)
+
+    data_json = json.dumps(event_req.data) if event_req.data else None
     incident = Incident(
         session_id=session_id,
         type=normalized_type,
-        timestamp=request.timestamp,
+        timestamp=event_req.timestamp,
         frame_path=frame_path,
         confidence=confidence,
         seconds_away=seconds_away,
@@ -483,6 +528,7 @@ def log_session_event(
     db.commit()
     return SessionEventResponse(
         status="logged",
+        frame_path=frame_path,
         violation_count=vcount,
         max_violations=max_v,
         warn_at=warn_at,

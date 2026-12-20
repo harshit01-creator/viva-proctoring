@@ -285,7 +285,7 @@ def v1_session_event(
         req_qid = str(payload.get("question_id") or "").strip()
 
         if req_qid:
-            question = get_question_by_id(req_qid)
+            question = get_question_by_id(req_qid, db=db, question_set_id=session.question_set_id)
         else:
             prior_qids = [
                 row.question_id
@@ -294,11 +294,12 @@ def v1_session_event(
                 .order_by(Answer.id.asc())
                 .all()
             ]
-            set_questions = load_questions_for_set(session.question_set_id)
+            set_questions = load_questions_for_set(session.question_set_id, db=db)
             ordered = [q["q_id"] for q in set_questions]
-            restore_session_flow(session_id, session.question_set_id, ordered, prior_qids)
-            next_qid, _ = get_expected_question_id(session_id, session.question_set_id)
-            question = get_question_by_id(next_qid or (ordered[0] if ordered else "DBMS-01"))
+            restore_session_flow(session_id, session.question_set_id, ordered, prior_qids, db=db)
+            next_qid, _ = get_expected_question_id(session_id, session.question_set_id, db=db)
+            target_qid = next_qid or (ordered[0] if ordered else "")
+            question = get_question_by_id(target_qid, db=db, question_set_id=session.question_set_id) if target_qid else None
 
         if question is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found for answer.")

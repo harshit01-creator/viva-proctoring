@@ -107,9 +107,9 @@ def instructor_students_page() -> HTMLResponse:
 
 
 @router.get("/api/question-sets", response_model=list[QuestionSetOut])
-def list_question_sets() -> list[QuestionSetOut]:
+def list_question_sets(db: OrmSession = Depends(get_db)) -> list[QuestionSetOut]:
     """Return available question sets for assignment dropdowns."""
-    return [QuestionSetOut.model_validate(item) for item in get_available_question_sets()]
+    return [QuestionSetOut.model_validate(item) for item in get_available_question_sets(db=db)]
 
 
 @router.get("/api/students", response_model=list[StudentAssignmentOut])
@@ -151,17 +151,19 @@ async def create_student_assignment(
     form = await request.form()
     student_id = str(form.get("student_id") or "").strip()
     name = str(form.get("name") or "").strip()
-    question_set_id = str(form.get("question_set_id") or "dbms-quick").strip() or "dbms-quick"
+    question_set_id = str(form.get("question_set_id") or "").strip()
+    if not student_id or not name or not question_set_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="student_id, name, and question_set_id are required.",
+        )
     window_start_raw = str(form.get("window_start") or "")
     window_end_raw = str(form.get("window_end") or "")
     raw_max_attempts = str(form.get("max_attempts") or "2").strip()
     photo_upload = form.get("enrollment_photo")
 
     if not student_id or not name:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Both student_id and name are required.",
-        )
+        pass  # checked above
     if db.get(Student, student_id) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

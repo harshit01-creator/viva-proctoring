@@ -10,7 +10,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base, get_db
 from app.main import create_app
-from tests.conftest import assign_student_code, login_instructor, start_assigned_session
+from tests.conftest import (
+    ASSETS_DIR,
+    assign_student_code,
+    login_instructor,
+    seed_fixture_question_bank,
+    start_assigned_session,
+)
 
 
 @pytest.fixture()
@@ -25,6 +31,8 @@ def sec_client(tmp_path: Path) -> Generator[TestClient, None, None]:
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()
@@ -43,7 +51,7 @@ def sec_client(tmp_path: Path) -> Generator[TestClient, None, None]:
 def test_unknown_session_ids_return_404(sec_client: TestClient) -> None:
     """All session endpoints reject unknown session IDs with HTTP 404."""
     unknown = "non-existent-session-999"
-    face_bytes = Path("tests/assets/normal_face.jpg").read_bytes()
+    face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
 
     r_event = sec_client.post(
         f"/session/{unknown}/event",
@@ -70,7 +78,7 @@ def test_unknown_session_ids_return_404(sec_client: TestClient) -> None:
 def test_oversized_uploads_return_413(sec_client: TestClient) -> None:
     """Uploads exceeding 10 MB return HTTP 413 on start, frame, and answer endpoints."""
     oversized = b"\x00" * (10 * 1024 * 1024 + 1024)
-    face_bytes = Path("tests/assets/normal_face.jpg").read_bytes()
+    face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
 
     assign_student_code(sec_client, "stu-big", "dbms-quick")
     r_start = sec_client.post(
@@ -101,7 +109,7 @@ def test_oversized_uploads_return_413(sec_client: TestClient) -> None:
 
 def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> None:
     """Non-image and non-audio uploads (by MIME, ext, or spoofed bytes) return HTTP 415."""
-    face_bytes = Path("tests/assets/normal_face.jpg").read_bytes()
+    face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
     txt_bytes = b"this is plain text, not media"
 
     # Non-image on /session/start

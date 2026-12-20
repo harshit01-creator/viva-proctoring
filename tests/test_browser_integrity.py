@@ -15,7 +15,7 @@ from app.report import (
     compute_overall_risk,
     load_report_config,
 )
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
 
 
 @pytest.fixture()
@@ -30,6 +30,8 @@ def integrity_client(tmp_path: Path) -> Generator[TestClient, None, None]:
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()
@@ -253,12 +255,12 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
         "class=\"self-preview\"",
         'id="enroll-file"',
         '<select id="question-set"',
+        'id="access-code"',
     ):
         assert removed not in html
 
     for readonly_hook in (
         'id="student-id"',
-        'id="access-code"',
         'id="assigned-student-name"',
         'id="assigned-question-set"',
         'id="assigned-attempt"',

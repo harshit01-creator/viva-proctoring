@@ -25,7 +25,9 @@ from scripts.export_openapi import export_openapi_specs
 from scripts.router_benchmark import run_benchmark
 from scripts.simulate_conditions import apply_scenario, build_scenario_config
 
-ASSETS_DIR = Path("tests/assets")
+from tests.conftest import seed_fixture_question_bank
+
+ASSETS_DIR = Path("tests/fixtures/assets")
 
 
 @pytest.fixture()
@@ -44,6 +46,8 @@ def v1_client(
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

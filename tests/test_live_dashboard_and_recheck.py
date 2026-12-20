@@ -20,9 +20,9 @@ from app.main import create_app
 from app.models import Incident, Session as SessionModel, Student
 from app.monitor import MonitorConfig, evaluate_periodic_identity_recheck, reset_session_state
 from app.report import ReportConfig
-from tests.conftest import login_instructor
+from tests.conftest import login_instructor, seed_fixture_question_bank
 
-ASSETS_DIR = Path("tests/assets")
+ASSETS_DIR = Path("tests/fixtures/assets")
 
 
 @pytest.fixture()
@@ -41,6 +41,8 @@ def live_client(
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

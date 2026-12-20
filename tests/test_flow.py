@@ -13,8 +13,15 @@ from app.database import Base, get_db
 from app.flow import advance_flow, init_session_flow, load_questions_for_set, reset_flow_state
 from app.identity import IdentityConfig
 from app.main import create_app
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import FIXTURES_DIR, login_instructor, seed_fixture_question_bank, start_assigned_session
 from app.scorer import load_question_bank
+
+
+@pytest.fixture(autouse=True)
+def _fixture_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.scorer.DEFAULT_QUESTION_BANK_PATH", FIXTURES_DIR / "question_bank.json")
+    monkeypatch.setattr("app.flow.DEFAULT_QUESTION_BANK_PATH", FIXTURES_DIR / "question_bank.json")
+    monkeypatch.setattr("app.flow.DEFAULT_QUESTION_SETS_PATH", FIXTURES_DIR / "question_sets.json")
 
 
 def test_every_concept_has_followup_prompt() -> None:
@@ -89,6 +96,8 @@ def flow_client(tmp_path: Path) -> Generator[TestClient, None, None]:
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()
@@ -127,7 +136,7 @@ def test_post_answer_audio_and_followup_flow(flow_client: TestClient, tmp_path: 
     assert weak_body["next_question_id"] == "DBMS-01"
 
     # 2. Submit sample_answer.wav as multipart audio upload -> STT transcribes & advances to DBMS-02
-    wav_bytes = Path("tests/assets/sample_answer.wav").read_bytes()
+    wav_bytes = Path("tests/fixtures/assets/sample_answer.wav").read_bytes()
     cfg = IdentityConfig(uploads_dir=str(tmp_path / "uploads"))
     with patch("app.routers.session.load_identity_config", return_value=cfg):
         audio_resp = flow_client.post(

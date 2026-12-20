@@ -15,9 +15,9 @@ from app.auth import INSTRUCTOR_COOKIE_NAME, SESSION_EXPIRY_SECONDS
 from app.database import Base, get_db
 from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
-from tests.conftest import TEST_INSTRUCTOR_PASSWORD, login_instructor
+from tests.conftest import TEST_INSTRUCTOR_PASSWORD, login_instructor, seed_fixture_question_bank
 
-ASSETS_DIR = Path("tests/assets")
+ASSETS_DIR = Path("tests/fixtures/assets")
 
 
 @pytest.fixture()
@@ -35,6 +35,8 @@ def auth_app(
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

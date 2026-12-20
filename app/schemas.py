@@ -40,7 +40,7 @@ class SessionStartResponse(BaseModel):
     max_attempts: int = 2
     identity_verified: bool
     first_question: str
-    first_question_id: str = "DBMS-01"
+    first_question_id: str = ""
     distance: float | None = None
     threshold: float | None = None
     status: str = "active"

@@ -61,7 +61,7 @@ def init_db() -> None:
         stu_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(students)").fetchall()]
         if stu_cols and "question_set_id" not in stu_cols:
             conn.exec_driver_sql(
-                "ALTER TABLE students ADD COLUMN question_set_id VARCHAR(64) NOT NULL DEFAULT 'dbms-quick'"
+                "ALTER TABLE students ADD COLUMN question_set_id VARCHAR(64) NOT NULL DEFAULT ''"
             )
         if stu_cols and "attempt_used" not in stu_cols:
             conn.exec_driver_sql(

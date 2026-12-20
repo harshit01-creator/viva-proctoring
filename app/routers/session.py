@@ -68,7 +68,6 @@ from app.stt import SUPPORTED_AUDIO_FORMATS, save_answer_wav, transcribe_with_ti
 router = APIRouter(prefix="/session", tags=["session"])
 logger = logging.getLogger(__name__)
 
-STUB_FIRST_QUESTION = "Explain the difference between a process and a thread."
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 ALLOWED_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp"})
@@ -312,7 +311,7 @@ def lookup_assignment_by_id(
     student = resolve_student_for_session_start(
         db, payload.student_id, log_failures=False
     )
-    questions = load_questions_for_set(student.question_set_id)
+    questions = load_questions_for_set(student.question_set_id, db=db)
     return StudentLookupResponse(
         student_id=student.id,
         name=student.name,
@@ -460,7 +459,7 @@ async def start_session(
 
     session_id = str(uuid4())
     session_token = secrets.token_urlsafe(32)
-    first_q = init_session_flow(session_id, student.question_set_id)
+    first_q = init_session_flow(session_id, student.question_set_id, db=db)
     ordered_ids = get_session_question_order(session_id)
 
     session = Session(
@@ -503,8 +502,8 @@ async def start_session(
         attempt_number=attempt_num,
         max_attempts=int(getattr(student, "max_attempts", 2) or 2),
         identity_verified=True,
-        first_question=first_q["question"] if first_q else STUB_FIRST_QUESTION,
-        first_question_id=first_q["q_id"] if first_q else "DBMS-01",
+        first_question=first_q["question"] if first_q else "",
+        first_question_id=first_q["q_id"] if first_q else "",
         distance=verify_res["distance"],
         threshold=verify_res["threshold"],
         status="active",
@@ -825,9 +824,9 @@ async def submit_session_answer(
                 .order_by(Answer.id.asc())
                 .all()
             ]
-            restore_session_flow(session_id, session.question_set_id, ordered_qids, prior_qids)
+            restore_session_flow(session_id, session.question_set_id, ordered_qids, prior_qids, db=db)
 
-    expected_qid, flow_done = get_expected_question_id(session_id, session.question_set_id)
+    expected_qid, flow_done = get_expected_question_id(session_id, session.question_set_id, db=db)
     if flow_done or (expected_qid is not None and question_id != expected_qid):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -838,7 +837,7 @@ async def submit_session_answer(
             },
         )
 
-    question = get_question_by_id(question_id)
+    question = get_question_by_id(question_id, db=db, question_set_id=session.question_set_id)
     if question is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -879,6 +878,7 @@ async def submit_session_answer(
         question_id=question_id,
         score_result=subject_result,
         question_set_id=session.question_set_id,
+        db=db,
     )
     if flow_res["finished"]:
         session.status = "completed"

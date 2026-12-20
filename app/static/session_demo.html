@@ -148,7 +148,7 @@
     let sessionId = null;
     let sessionToken = "";
     let loadedAssignment = null;
-    let currentQuestionId = "DBMS-01";
+    let currentQuestionId = "";
     let frameTimer = null;
     let mediaRecorder = null;
     let audioChunks = [];
@@ -569,7 +569,7 @@
       hiddenSnapshotPromise = null;
       lastGlobalBeepAt = 0;
       raisedMonitorFlags = {};
-      currentQuestionId = data.first_question_id || "DBMS-01";
+      currentQuestionId = data.first_question_id || "";
       setSessionState("active");
       attachExamLockListeners();
       updateViolationUI();

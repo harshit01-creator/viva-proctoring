@@ -19,9 +19,9 @@ from app.monitor import (
     process_frame_with_details,
     reset_session_state,
 )
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
 
-ASSETS_DIR = Path("tests/assets")
+ASSETS_DIR = Path("tests/fixtures/assets")
 
 
 @pytest.fixture()
@@ -162,13 +162,15 @@ def monitor_client(
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
-
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()
         try:
             yield db
         finally:
             db.close()
+
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     cfg = MonitorConfig(incidents_dir=str(tmp_path / "incidents"))
     test_app = create_app()

@@ -1,4 +1,4 @@
-"""Adaptive viva question flow manager with fixed paper ordering, optional seeded shuffle, and follow-up support."""
+"""Adaptive viva question flow manager backed by instructor-uploaded question sets (zero sample seed)."""
 
 from __future__ import annotations
 
@@ -9,18 +9,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.scorer import DEFAULT_QUESTION_BANK_PATH, get_question_by_id, load_question_bank
+from app.scorer import DEFAULT_QUESTION_BANK_PATH, _row_to_question_dict, get_question_by_id, load_question_bank
 
 DEFAULT_QUESTION_SETS_PATH = Path("data/question_sets.json")
-
-QUESTION_SETS: dict[str, list[str] | None] = {
-    "dbms": None,
-    "all": None,
-    "default": None,
-    "dbms-quick": ["DBMS-01", "DBMS-02"],
-    "dbms-set-1": ["DBMS-01", "DBMS-02", "DBMS-03"],
-    "dbms-core": ["DBMS-01", "DBMS-02", "DBMS-03", "DBMS-04", "DBMS-05"],
-}
 
 
 @dataclass
@@ -48,15 +39,13 @@ def reset_flow_state(session_id: str | None = None) -> None:
 
 
 def load_question_set_definitions(
-    sets_path: Path = DEFAULT_QUESTION_SETS_PATH,
+    sets_path: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Load question set definitions including optional per-set shuffle flag (default off)."""
-    defs: dict[str, dict[str, Any]] = {
-        k: {"label": k, "questions": v, "shuffle": False}
-        for k, v in QUESTION_SETS.items()
-    }
-    if sets_path.is_file():
-        raw = json.loads(sets_path.read_text(encoding="utf-8"))
+    """Load optional JSON question-set definitions when explicitly present (tests/fixtures)."""
+    resolved_sets = sets_path if sets_path is not None else DEFAULT_QUESTION_SETS_PATH
+    defs: dict[str, dict[str, Any]] = {}
+    if resolved_sets.is_file():
+        raw = json.loads(resolved_sets.read_text(encoding="utf-8"))
         if isinstance(raw, dict):
             for key, item in raw.items():
                 if isinstance(item, dict):
@@ -69,65 +58,138 @@ def load_question_set_definitions(
 
 
 def get_available_question_sets(
-    sets_path: Path = DEFAULT_QUESTION_SETS_PATH,
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    sets_path: Path | None = None,
+    bank_path: Path | None = None,
+    db: Any = None,
 ) -> list[dict[str, Any]]:
-    """List question sets available for instructor assignment."""
-    defs = load_question_set_definitions(sets_path)
-    bank = load_question_bank(bank_path)
-    total_bank = len(bank)
-    seen_canonical = {"dbms-quick", "dbms-set-1", "dbms-core", "dbms"}
-    items: list[dict[str, Any]] = []
-    for set_id, cfg in defs.items():
-        if set_id in ("all", "default") and set_id not in seen_canonical:
-            continue
-        q_list = cfg.get("questions")
-        count = len(q_list) if isinstance(q_list, list) else total_bank
-        items.append(
-            {
-                "id": set_id,
-                "label": cfg.get("label", set_id),
-                "count": count,
-                "shuffle": bool(cfg.get("shuffle", False)),
-            }
-        )
-    return items
+    """List question sets from SQLite (or explicit JSON fixture files)."""
+    resolved_sets = sets_path if sets_path is not None else DEFAULT_QUESTION_SETS_PATH
+    resolved_bank = bank_path if bank_path is not None else DEFAULT_QUESTION_BANK_PATH
+    if resolved_sets.is_file() and resolved_bank.is_file():
+        defs = load_question_set_definitions(resolved_sets)
+        total_bank = len(load_question_bank(resolved_bank))
+        items: list[dict[str, Any]] = []
+        for set_id, cfg in defs.items():
+            q_list = cfg.get("questions")
+            count = len(q_list) if isinstance(q_list, list) else total_bank
+            items.append(
+                {
+                    "id": set_id,
+                    "label": cfg.get("label", set_id),
+                    "count": count,
+                    "shuffle": bool(cfg.get("shuffle", False)),
+                }
+            )
+        return items
+
+    from app.database import SessionLocal
+    from app.models import Question, QuestionSet
+
+    owns = db is None
+    session_db = db or SessionLocal()
+    try:
+        sets = session_db.query(QuestionSet).order_by(QuestionSet.created_at.desc(), QuestionSet.id.asc()).all()
+        items = []
+        for qs in sets:
+            cnt = session_db.query(Question.id).filter(Question.question_set_id == qs.id).count()
+            items.append(
+                {
+                    "id": qs.id,
+                    "label": qs.label,
+                    "count": int(cnt),
+                    "shuffle": bool(qs.shuffle),
+                }
+            )
+        return items
+    except Exception:
+        return []
+    finally:
+        if owns:
+            session_db.close()
 
 
 def load_questions_for_set(
     question_set_id: str,
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    bank_path: Path | None = None,
     *,
     shuffle: bool | None = None,
     seed: str | None = None,
-    sets_path: Path = DEFAULT_QUESTION_SETS_PATH,
+    sets_path: Path | None = None,
+    db: Any = None,
 ) -> list[dict[str, Any]]:
-    """Load and order questions matching a question_set_id, optionally seeded-shuffled."""
-    bank = load_question_bank(bank_path)
-    if not bank:
-        return []
-
-    defs = load_question_set_definitions(sets_path)
+    """Load and order questions matching question_set_id from DB (or explicit fixture files)."""
+    resolved_bank = bank_path if bank_path is not None else DEFAULT_QUESTION_BANK_PATH
+    resolved_sets = sets_path if sets_path is not None else DEFAULT_QUESTION_SETS_PATH
     key = question_set_id.strip().lower()
-    ordered: list[dict[str, Any]]
+    ordered: list[dict[str, Any]] = []
     set_shuffle = False
 
-    if key in defs:
-        cfg = defs[key]
-        allowed = cfg.get("questions")
-        set_shuffle = bool(cfg.get("shuffle", False))
-        if allowed is None:
-            ordered = list(bank)
-        else:
+    if resolved_bank.is_file():
+        bank = load_question_bank(resolved_bank)
+        if not bank:
+            return []
+        defs = load_question_set_definitions(resolved_sets)
+        if key in defs:
+            cfg = defs[key]
+            allowed = cfg.get("questions")
+            set_shuffle = bool(cfg.get("shuffle", False))
+            if allowed is None:
+                ordered = list(bank)
+            else:
+                by_id = {q["q_id"]: q for q in bank}
+                ordered = [by_id[qid] for qid in allowed if qid in by_id]
+        elif "," in question_set_id:
+            requested = [part.strip() for part in question_set_id.split(",") if part.strip()]
             by_id = {q["q_id"]: q for q in bank}
-            ordered = [by_id[qid] for qid in allowed if qid in by_id]
-    elif "," in question_set_id:
-        requested = [part.strip() for part in question_set_id.split(",") if part.strip()]
-        by_id = {q["q_id"]: q for q in bank}
-        matched = [by_id[qid] for qid in requested if qid in by_id]
-        ordered = matched if matched else list(bank)
+            matched = [by_id[qid] for qid in requested if qid in by_id]
+            ordered = matched if matched else list(bank)
+        else:
+            ordered = list(bank)
     else:
-        ordered = list(bank)
+        from app.database import SessionLocal
+        from app.models import Question, QuestionSet
+
+        owns = db is None
+        session_db = db or SessionLocal()
+        try:
+            qs_rows = session_db.query(QuestionSet).all()
+            matched_qs = next((s for s in qs_rows if s.id.lower() == key), None)
+            if matched_qs is not None:
+                set_shuffle = bool(matched_qs.shuffle)
+                q_rows = (
+                    session_db.query(Question)
+                    .filter(Question.question_set_id == matched_qs.id)
+                    .order_by(Question.order_index.asc(), Question.id.asc())
+                    .all()
+                )
+                ordered = [_row_to_question_dict(r) for r in q_rows]
+            elif "," in question_set_id:
+                requested = [part.strip() for part in question_set_id.split(",") if part.strip()]
+                q_rows = (
+                    session_db.query(Question)
+                    .filter(Question.q_id.in_(requested))
+                    .order_by(Question.id.asc())
+                    .all()
+                )
+                by_qid: dict[str, dict[str, Any]] = {}
+                for row in q_rows:
+                    if row.q_id not in by_qid:
+                        by_qid[row.q_id] = _row_to_question_dict(row)
+                ordered = [by_qid[qid] for qid in requested if qid in by_qid]
+            elif key in ("all", "default"):
+                q_rows = session_db.query(Question).order_by(Question.order_index.asc(), Question.id.asc()).all()
+                seen_qids: set[str] = set()
+                for row in q_rows:
+                    if row.q_id not in seen_qids:
+                        seen_qids.add(row.q_id)
+                        ordered.append(_row_to_question_dict(row))
+            else:
+                ordered = []
+        except Exception:
+            ordered = []
+        finally:
+            if owns:
+                session_db.close()
 
     should_shuffle = set_shuffle if shuffle is None else bool(shuffle)
     if should_shuffle and ordered:
@@ -140,10 +202,11 @@ def load_questions_for_set(
 def init_session_flow(
     session_id: str,
     question_set_id: str,
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    bank_path: Path | None = None,
     *,
     shuffle: bool | None = None,
-    sets_path: Path = DEFAULT_QUESTION_SETS_PATH,
+    sets_path: Path | None = None,
+    db: Any = None,
 ) -> dict[str, Any] | None:
     """Initialize flow state for a session using fixed/seeded paper order and return first question."""
     questions = load_questions_for_set(
@@ -152,6 +215,7 @@ def init_session_flow(
         shuffle=shuffle,
         seed=session_id,
         sets_path=sets_path,
+        db=db,
     )
     with _flow_lock:
         _flow_states[session_id] = SessionFlowState(
@@ -177,14 +241,15 @@ def restore_session_flow(
     question_set_id: str,
     ordered_q_ids: list[str],
     answered_q_ids: list[str] | None = None,
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    bank_path: Path | None = None,
+    db: Any = None,
 ) -> SessionFlowState:
     """Rebuild in-memory flow state deterministically from stored question order and answers."""
-    bank = load_question_bank(bank_path)
+    bank = load_question_bank(bank_path, db=db)
     by_id = {q["q_id"]: q for q in bank}
     questions = [by_id[qid] for qid in ordered_q_ids if qid in by_id]
     if not questions:
-        questions = load_questions_for_set(question_set_id, bank_path=bank_path, seed=session_id)
+        questions = load_questions_for_set(question_set_id, bank_path=bank_path, seed=session_id, db=db)
 
     answered = list(answered_q_ids or [])
     followup_used: set[str] = set()
@@ -216,11 +281,12 @@ def restore_session_flow(
 def _get_or_init_state(
     session_id: str,
     question_set_id: str,
-    bank_path: Path,
+    bank_path: Path | None,
+    db: Any = None,
 ) -> SessionFlowState:
     """Return existing session flow state or initialize it lazily."""
     if session_id not in _flow_states:
-        questions = load_questions_for_set(question_set_id, bank_path=bank_path, seed=session_id)
+        questions = load_questions_for_set(question_set_id, bank_path=bank_path, seed=session_id, db=db)
         _flow_states[session_id] = SessionFlowState(
             question_set_id=question_set_id,
             questions=questions,
@@ -232,12 +298,13 @@ def _get_or_init_state(
 
 def get_expected_question_id(
     session_id: str,
-    question_set_id: str = "dbms",
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    question_set_id: str = "",
+    bank_path: Path | None = None,
+    db: Any = None,
 ) -> tuple[str | None, bool]:
     """Return (expected_question_id, is_finished) enforcing fixed paper progression."""
     with _flow_lock:
-        state = _get_or_init_state(session_id, question_set_id, bank_path)
+        state = _get_or_init_state(session_id, question_set_id, bank_path, db=db)
         if state.finished or state.current_index >= len(state.questions):
             return None, True
         return str(state.questions[state.current_index]["q_id"]), False
@@ -262,16 +329,17 @@ def advance_flow(
     session_id: str,
     question_id: str,
     score_result: dict[str, Any],
-    question_set_id: str = "dbms",
-    bank_path: Path = DEFAULT_QUESTION_BANK_PATH,
+    question_set_id: str = "",
+    bank_path: Path | None = None,
+    db: Any = None,
 ) -> dict[str, Any]:
     """Determine next question or follow-up after scoring an answer."""
     with _flow_lock:
-        state = _get_or_init_state(session_id, question_set_id, bank_path)
+        state = _get_or_init_state(session_id, question_set_id, bank_path, db=db)
         question = next(
             (q for q in state.questions if q.get("q_id") == question_id),
             None,
-        ) or get_question_by_id(question_id, path=bank_path)
+        ) or get_question_by_id(question_id, path=bank_path, db=db, question_set_id=question_set_id)
 
         max_marks = float(score_result.get("max_marks", 0))
         subject_score = float(score_result.get("subject_score", 0))

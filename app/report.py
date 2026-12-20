@@ -251,7 +251,7 @@ def build_session_report(
                 }
             )
             continue
-        question = get_question_by_id(ans.question_id)
+        question = get_question_by_id(ans.question_id, db=db, question_set_id=session.question_set_id)
         q_text = question["question"] if question is not None else ans.question_id
         covered, missed = _extract_concept_lists(ans, question)
         ans_llm_refined = bool(getattr(ans, "llm_refined", False))

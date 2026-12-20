@@ -17,7 +17,7 @@ from app.flow import reset_flow_state
 from app.main import create_app
 from app.models import Answer as AnswerModel, Session as SessionModel
 from app.refinement import wait_for_refinements
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
 from app.scorer import _get_language_tool, _get_minilm_model
 
 
@@ -37,6 +37,8 @@ def async_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker], N
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

@@ -16,7 +16,7 @@ from uuid import uuid4
 import httpx
 import psutil
 
-ASSETS_DIR = Path("tests/assets")
+ASSETS_DIR = Path("tests/fixtures/assets")
 
 SAMPLE_ANSWERS: list[tuple[str, str]] = [
     (

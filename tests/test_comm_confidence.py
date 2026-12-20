@@ -113,8 +113,11 @@ def test_confidence_heuristic_displayed_separately_in_report_and_dashboard(tmp_p
     engine = create_engine(f"sqlite:///{db_file.as_posix()}", connect_args={"check_same_thread": False})
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     import app.models  # noqa: F401
+    from tests.conftest import seed_fixture_question_bank
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

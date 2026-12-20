@@ -93,22 +93,85 @@ def load_scorer_config(config_path: Path = DEFAULT_SCORER_CONFIG_PATH) -> Scorer
     return ScorerConfig.model_validate(raw)
 
 
-def load_question_bank(path: Path = DEFAULT_QUESTION_BANK_PATH) -> list[dict[str, Any]]:
-    """Load all questions from the JSON question bank."""
-    if not path.exists():
+def _row_to_question_dict(row: Any) -> dict[str, Any]:
+    """Serialize a Question ORM row into the runtime scorer question format."""
+    concepts_raw = getattr(row, "concepts_json", "[]") or "[]"
+    try:
+        concepts = json.loads(concepts_raw)
+        if not isinstance(concepts, list):
+            concepts = []
+    except json.JSONDecodeError:
+        concepts = []
+    return {
+        "q_id": row.q_id,
+        "question_set_id": row.question_set_id,
+        "question": row.question,
+        "max_marks": float(row.max_marks or 0.0),
+        "model_answer": getattr(row, "model_answer", None),
+        "concepts": concepts,
+    }
+
+
+def load_question_bank(
+    path: Path | None = None,
+    db: Any = None,
+) -> list[dict[str, Any]]:
+    """Load questions from an explicit JSON file (tests) or SQLite (empty on fresh install)."""
+    resolved_path = path if path is not None else DEFAULT_QUESTION_BANK_PATH
+    if resolved_path is not None and resolved_path.is_file():
+        return json.loads(resolved_path.read_text(encoding="utf-8"))
+
+    from app.database import SessionLocal
+    from app.models import Question
+
+    owns = db is None
+    session_db = db or SessionLocal()
+    try:
+        rows = (
+            session_db.query(Question)
+            .order_by(Question.question_set_id.asc(), Question.order_index.asc(), Question.id.asc())
+            .all()
+        )
+        return [_row_to_question_dict(r) for r in rows]
+    except Exception:
         return []
-    return json.loads(path.read_text(encoding="utf-8"))
+    finally:
+        if owns:
+            session_db.close()
 
 
 def get_question_by_id(
     question_id: str,
-    path: Path = DEFAULT_QUESTION_BANK_PATH,
+    path: Path | None = None,
+    db: Any = None,
+    question_set_id: str | None = None,
 ) -> dict[str, Any] | None:
-    """Look up a single question dictionary by q_id."""
-    for item in load_question_bank(path):
-        if item.get("q_id") == question_id:
-            return item
-    return None
+    """Look up a single question dictionary by q_id (optional question_set_id scope)."""
+    resolved_path = path if path is not None else DEFAULT_QUESTION_BANK_PATH
+    if resolved_path is not None and resolved_path.is_file():
+        for item in load_question_bank(resolved_path):
+            if item.get("q_id") == question_id:
+                return item
+        return None
+
+    from app.database import SessionLocal
+    from app.models import Question
+
+    owns = db is None
+    session_db = db or SessionLocal()
+    try:
+        query = session_db.query(Question).filter(Question.q_id == question_id)
+        if question_set_id:
+            scoped = query.filter(Question.question_set_id == question_set_id).first()
+            if scoped is not None:
+                return _row_to_question_dict(scoped)
+        row = query.first()
+        return _row_to_question_dict(row) if row is not None else None
+    except Exception:
+        return None
+    finally:
+        if owns:
+            session_db.close()
 
 
 def _get_minilm_model(model_name: str) -> Any:

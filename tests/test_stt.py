@@ -10,7 +10,7 @@ import pytest
 
 from app.stt import transcribe
 
-SAMPLE_WAV = Path("tests/assets/sample_answer.wav")
+SAMPLE_WAV = Path("tests/fixtures/assets/sample_answer.wav")
 
 
 def _write_silent_wav(dest: Path, seconds: float = 2.0, sample_rate: int = 16000) -> None:

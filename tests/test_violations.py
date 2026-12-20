@@ -13,9 +13,9 @@ from app.database import Base, get_db
 from app.main import create_app
 from app.models import Session as SessionModel
 from app.monitor import MonitorConfig, reset_session_state
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
 
-ASSETS_DIR = Path("tests/assets")
+ASSETS_DIR = Path("tests/fixtures/assets")
 
 
 @pytest.fixture()
@@ -31,6 +31,8 @@ def violation_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

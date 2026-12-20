@@ -372,23 +372,26 @@ def instructor_tools_page() -> HTMLResponse:
 def start_instructor_debug_session(db: OrmSession = Depends(get_db)) -> dict[str, str]:
     """Start a temporary instructor-only debug calibration session returning session_id and token."""
     sid = f"debug-tools-{uuid4().hex[:8]}"
+    sets = get_available_question_sets(db=db) if "get_available_question_sets" in globals() else []
+    qset_id = sets[0]["id"] if sets else ""
     db.add(
         Student(
             id=sid,
             name=f"Debug Preview {sid}",
-            question_set_id="dbms-quick",
+            question_set_id=qset_id,
             attempt_used=True,
             created_at=datetime.now(timezone.utc),
         )
     )
     session_id = str(uuid4())
     session_token = secrets.token_urlsafe(32)
-    init_session_flow(session_id, "dbms-quick")
+    if qset_id:
+        init_session_flow(session_id, qset_id, db=db)
     db.add(
         Session(
             id=session_id,
             student_id=sid,
-            question_set_id="dbms-quick",
+            question_set_id=qset_id,
             session_token=session_token,
             status="active",
             started_at=datetime.now(timezone.utc),

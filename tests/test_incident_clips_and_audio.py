@@ -26,9 +26,9 @@ from app.main import create_app
 from app.models import Answer, Incident
 from app.monitor import MonitorConfig, get_ring_buffer_stats, process_frame_with_details, reset_session_state
 from scripts.purge_incidents import purge_old_incident_photos
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
 
-ASSETS_DIR = Path("tests/assets")
+ASSETS_DIR = Path("tests/fixtures/assets")
 
 
 @pytest.fixture()
@@ -47,6 +47,8 @@ def media_client(
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

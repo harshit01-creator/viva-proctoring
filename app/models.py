@@ -16,7 +16,7 @@ class Student(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     enrollment_photo_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    question_set_id: Mapped[str] = mapped_column(String(64), nullable=False, default="dbms-quick")
+    question_set_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     attempt_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     current_attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -130,3 +130,41 @@ class Answer(Base):
     audio_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
 
     session: Mapped[Session] = relationship(back_populates="answers")
+
+
+class QuestionSet(Base):
+    """Instructor-uploaded viva question set."""
+
+    __tablename__ = "question_sets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    label: Mapped[str] = mapped_column(String(128), nullable=False)
+    shuffle: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    questions: Mapped[list["Question"]] = relationship(
+        back_populates="question_set",
+        cascade="all, delete-orphan",
+    )
+
+
+class Question(Base):
+    """Question definition and concept rubric belonging to a QuestionSet."""
+
+    __tablename__ = "questions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    q_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    question_set_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("question_sets.id"),
+        nullable=False,
+        index=True,
+    )
+    order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    max_marks: Mapped[float] = mapped_column(Float, nullable=False, default=5.0)
+    model_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    concepts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+
+    question_set: Mapped[QuestionSet] = relationship(back_populates="questions")

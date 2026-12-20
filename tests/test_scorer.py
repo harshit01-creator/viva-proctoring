@@ -21,7 +21,14 @@ from app.scorer import (
     load_question_bank,
     score_answer,
 )
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import FIXTURES_DIR, login_instructor, seed_fixture_question_bank, start_assigned_session
+
+
+@pytest.fixture(autouse=True)
+def _fixture_bank_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.scorer.DEFAULT_QUESTION_BANK_PATH", FIXTURES_DIR / "question_bank.json")
+    monkeypatch.setattr("app.flow.DEFAULT_QUESTION_BANK_PATH", FIXTURES_DIR / "question_bank.json")
+    monkeypatch.setattr("app.flow.DEFAULT_QUESTION_SETS_PATH", FIXTURES_DIR / "question_sets.json")
 
 SAMPLE_CASES = [
     # Question 1: DBMS-01 (Normalization, max_marks=5)
@@ -428,6 +435,8 @@ def scorer_client(tmp_path: Path) -> Generator[TestClient, None, None]:
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

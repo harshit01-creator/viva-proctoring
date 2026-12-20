@@ -2,17 +2,64 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from app.auth import reset_login_rate_limiter
+from app.models import Question, QuestionSet
 
 TEST_INSTRUCTOR_PASSWORD = "test-instructor-password"
-DEFAULT_FACE_BYTES = Path("tests/assets/normal_face.jpg").read_bytes()
+FIXTURES_DIR = Path("tests/fixtures")
+ASSETS_DIR = FIXTURES_DIR / "assets"
+DEFAULT_FACE_BYTES = (ASSETS_DIR / "normal_face.jpg").read_bytes()
+
+
+def seed_fixture_question_bank(db: Session) -> None:
+    """Populate SQLite QuestionSet and Question tables from tests/fixtures/ for test suites."""
+    bank = json.loads((FIXTURES_DIR / "question_bank.json").read_text(encoding="utf-8"))
+    sets_cfg = json.loads((FIXTURES_DIR / "question_sets.json").read_text(encoding="utf-8"))
+    by_qid = {str(item["q_id"]): item for item in bank}
+    now = datetime.now(timezone.utc)
+
+    for set_id, meta in sets_cfg.items():
+        if db.get(QuestionSet, set_id) is None:
+            db.add(
+                QuestionSet(
+                    id=set_id,
+                    label=str(meta.get("label") or set_id),
+                    shuffle=bool(meta.get("shuffle", False)),
+                    created_at=now,
+                )
+            )
+            db.flush()
+        existing = {
+            r.q_id
+            for r in db.query(Question).filter(Question.question_set_id == set_id).all()
+        }
+        qids = meta.get("questions") or [str(item["q_id"]) for item in bank]
+        for idx, qid in enumerate(qids):
+            if qid in existing or qid not in by_qid:
+                continue
+            item = by_qid[qid]
+            db.add(
+                Question(
+                    q_id=qid,
+                    question_set_id=set_id,
+                    order_index=idx,
+                    question=str(item["question"]),
+                    max_marks=float(item.get("max_marks", 5.0)),
+                    model_answer=item.get("model_answer"),
+                    concepts_json=json.dumps(item.get("concepts") or []),
+                )
+            )
+    db.commit()
 
 
 @pytest.fixture(autouse=True)

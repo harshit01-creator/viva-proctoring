@@ -225,7 +225,9 @@
       if (res.status === 401) { window.location.href = "/login?next=/dashboard/students"; return; }
       if (!res.ok) return;
       const sets = await res.json();
-      const opts = sets.map(s => `<option value="${esc(s.id)}">${esc(s.id)} — ${esc(s.label)}</option>`).join("");
+      const opts = sets.length
+        ? sets.map(s => `<option value="${esc(s.id)}">${esc(s.id)} — ${esc(s.label)}</option>`).join("")
+        : '<option value="">-- Upload a question paper PDF first --</option>';
       document.getElementById("stu-qset").innerHTML = opts;
       document.getElementById("edit-qset").innerHTML = opts;
     }
@@ -240,7 +242,7 @@
       }
       studentsCache = await res.json();
       if (!studentsCache.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="muted">No students assigned yet. Add one above (with clear face photo) or import CSV.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">No students yet. Upload a student list PDF.</td></tr>';
         return;
       }
       tbody.innerHTML = studentsCache.map(s => {

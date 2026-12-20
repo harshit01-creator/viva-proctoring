@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.database import Base, get_db
 from app.identity import IdentityConfig, verify_identity
 from app.main import create_app
-from tests.conftest import assign_student_code, login_instructor
+from tests.conftest import assign_student_code, login_instructor, seed_fixture_question_bank
 from app.models import Session as SessionModel
 
 
@@ -110,6 +110,8 @@ def identity_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker]
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

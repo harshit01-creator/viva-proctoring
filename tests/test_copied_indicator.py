@@ -20,7 +20,14 @@ from app.main import create_app
 from app.monitor import reset_session_state
 from app.refinement import wait_for_refinements
 from app.scorer import communication_score, get_question_by_id
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import FIXTURES_DIR, login_instructor, seed_fixture_question_bank, start_assigned_session
+
+
+@pytest.fixture(autouse=True)
+def _fixture_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.scorer.DEFAULT_QUESTION_BANK_PATH", FIXTURES_DIR / "question_bank.json")
+    monkeypatch.setattr("app.flow.DEFAULT_QUESTION_BANK_PATH", FIXTURES_DIR / "question_bank.json")
+    monkeypatch.setattr("app.flow.DEFAULT_QUESTION_SETS_PATH", FIXTURES_DIR / "question_sets.json")
 
 
 @pytest.fixture()
@@ -37,6 +44,8 @@ def indicator_client(tmp_path: Path) -> Generator[TestClient, None, None]:
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

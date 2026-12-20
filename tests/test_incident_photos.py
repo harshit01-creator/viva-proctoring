@@ -18,9 +18,9 @@ from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import BROWSER_INTEGRITY_TYPES, load_report_config
 from scripts.purge_incidents import purge_old_incident_photos
-from tests.conftest import login_instructor, start_assigned_session
+from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
 
-ASSETS_DIR = Path("tests/assets")
+ASSETS_DIR = Path("tests/fixtures/assets")
 
 
 @pytest.fixture()
@@ -36,6 +36,8 @@ def photo_client(tmp_path: Path) -> Generator[tuple[TestClient, MonitorConfig], 
     import app.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        seed_fixture_question_bank(db)
 
     def override_get_db() -> Generator[Session, None, None]:
         db = TestingSessionLocal()

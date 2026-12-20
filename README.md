@@ -87,7 +87,7 @@ docker compose up --build
 | `GET` | `/router/status` | Live `psutil` RAM/CPU metrics and last 20 routing decisions |
 | `GET` | `/dashboard` | Offline instructor dashboard UI |
 | `GET` | `/dashboard/tools` | Instructor-only live debug overlay & threshold configuration page |
-| `GET` | `/dashboard/session-demo` | Offline student viva UI (hidden 1x1 offscreen capture, mandatory exam lock & alerts) |
+| `GET` | `/dashboard/session-demo` | Offline student viva UI (corner `240x180 px` mirrored self-preview with `"Camera active"` dot, `3 s` centering guide, mandatory exam lock & alerts) |
 | `GET` | `/risk/config` | Violation limits (`max_violations`, `warn_at`), `frame_interval_ms`, and strict mode state |
 
 ## Configuration Files

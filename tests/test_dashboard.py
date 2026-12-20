@@ -70,6 +70,8 @@ def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) 
     dash_html = dash_resp.text
     assert "https://cdn" not in dash_html.lower()
     assert "http://cdn" not in dash_html.lower()
+    assert "<video" not in dash_html.lower()
+    assert "getUserMedia" not in dash_html
     assert "/sessions" in dash_html
     assert "/router/status" in dash_html
     assert "/incidents/" in dash_html
@@ -82,13 +84,16 @@ def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) 
     assert "text/html" in demo_resp.headers["content-type"]
     demo_html = demo_resp.text
     assert "https://cdn" not in demo_html.lower()
-    assert "getUserMedia" in demo_html
+    assert demo_html.count("getUserMedia") == 1
+    assert 'id="self-preview-box"' in demo_html
+    assert "240px" in demo_html
     assert "/frame" in demo_html
     assert "/answer" in demo_html
     assert "/risk/config" in demo_html
     assert "2000" in demo_html
     assert "refining..." in demo_html
     assert "debug-toggle" not in demo_html
+    assert "debug-overlay" not in demo_html
     assert "cfg-conf-phone" not in demo_html
 
     tools_resp = dashboard_client.get("/dashboard/tools")

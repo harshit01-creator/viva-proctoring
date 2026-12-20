@@ -13,11 +13,12 @@ from sqlalchemy.orm import Session as OrmSession
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.database import SessionLocal, init_db  # noqa: E402
-from app.models import Incident  # noqa: E402
+from app.models import Answer, Incident  # noqa: E402
 from app.monitor import load_monitor_config  # noqa: E402
 from app.report import load_report_config  # noqa: E402
 
-IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp"})
+INCIDENT_MEDIA_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".mp4", ".wav"})
+IMAGE_EXTENSIONS = INCIDENT_MEDIA_EXTENSIONS
 
 
 def purge_old_incident_photos(
@@ -39,7 +40,7 @@ def purge_old_incident_photos(
     kept = 0
 
     for entry in sorted(target_dir.iterdir()):
-        if not entry.is_file() or entry.suffix.lower() not in IMAGE_EXTENSIONS:
+        if not entry.is_file() or entry.suffix.lower() not in INCIDENT_MEDIA_EXTENSIONS:
             continue
         if entry.stat().st_mtime < cutoff:
             deleted_names.append(entry.name)
@@ -53,6 +54,12 @@ def purge_old_incident_photos(
         for inc in db.query(Incident).filter(Incident.frame_path.isnot(None)).all():
             if Path(str(inc.frame_path).replace("\\", "/")).name in deleted_set:
                 inc.frame_path = None
+        for inc in db.query(Incident).filter(Incident.clip_path.isnot(None)).all():
+            if Path(str(inc.clip_path).replace("\\", "/")).name in deleted_set:
+                inc.clip_path = None
+        for ans in db.query(Answer).filter(Answer.audio_path.isnot(None)).all():
+            if Path(str(ans.audio_path).replace("\\", "/")).name in deleted_set:
+                ans.audio_path = None
         db.commit()
 
     return {"deleted": deleted_names, "kept": kept, "retention_days": days}

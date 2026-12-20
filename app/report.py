@@ -169,6 +169,7 @@ def _serialize_incident(inc: Incident) -> dict[str, Any]:
         "timestamp": inc.timestamp,
         "confidence": inc.confidence,
         "frame_path": inc.frame_path,
+        "clip_path": getattr(inc, "clip_path", None),
         "latency_ms": inc.latency_ms,
         "seconds_away": _extract_seconds_away(inc),
         "data": parsed_data,
@@ -274,6 +275,7 @@ def build_session_report(
                 "comm_score": float(ans.comm_score or 0.0),
                 "refinement_status": ans_ref_status,
                 "llm_refined": ans_llm_refined,
+                "audio_path": getattr(ans, "audio_path", None),
                 "copied_indicator": copied_ind,
             }
         )
@@ -392,10 +394,16 @@ def render_report_html(report: dict[str, Any]) -> str:
             )
         else:
             ci_cell = "-"
+        audio_path = item.get("audio_path")
+        audio_cell = ""
+        if audio_path:
+            afname = Path(str(audio_path).replace("\\", "/")).name
+            aurl = f"/incidents/{html.escape(afname)}"
+            audio_cell = f"<div style='margin-top:0.35rem;'><audio controls preload='none' src='{aurl}' style='height:28px;max-width:210px;'></audio></div>"
         question_rows.append(
             "<tr>"
             f"<td>{html.escape(str(item['question']))}</td>"
-            f"<td>{html.escape(str(item['transcript']))}</td>"
+            f"<td>{html.escape(str(item['transcript']))}{audio_cell}</td>"
             f"<td>{item['marks']:.2f}</td>"
             f"<td>{html.escape(', '.join(item['concepts_covered']) or '-')}</td>"
             f"<td>{html.escape(', '.join(item['concepts_missed']) or '-')}</td>"
@@ -428,6 +436,15 @@ def render_report_html(report: dict[str, Any]) -> str:
             )
         else:
             photo_cell = "<span style='color:#6b7280;'>no photo available</span>"
+        clip_path = inc.get("clip_path")
+        if clip_path:
+            cname = Path(str(clip_path).replace("\\", "/")).name
+            curl = f"/incidents/{html.escape(cname)}"
+            photo_cell += (
+                f"<div style='margin-top:0.35rem;'>"
+                f"<a href='{curl}' target='_blank' style='font-size:0.8rem;font-weight:600;color:#1d4ed8;'>Play 5s Clip</a>"
+                f"</div>"
+            )
         incident_rows.append(
             f"<tr data-inc-type='{html.escape(raw_type)}'>"
             f"<td>{html.escape(label)}</td>"

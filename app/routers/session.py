@@ -34,6 +34,8 @@ from app.monitor import (
     evaluate_periodic_identity_recheck,
     load_monitor_config,
     process_frame_with_details,
+    record_event_snapshot_clip,
+    refresh_pending_incident_clips,
     should_debounce_browser_event,
 )
 from app.refinement import enqueue_answer_refinement
@@ -61,7 +63,7 @@ from app.schemas import (
     SessionStudentStatusResponse,
 )
 from app.scorer import communication_score, get_question_by_id, score_answer_initial
-from app.stt import SUPPORTED_AUDIO_FORMATS, transcribe_with_timing
+from app.stt import SUPPORTED_AUDIO_FORMATS, save_answer_wav, transcribe_with_timing
 
 router = APIRouter(prefix="/session", tags=["session"])
 logger = logging.getLogger(__name__)
@@ -601,9 +603,15 @@ async def log_session_event(
             termination_reason=reason,
         )
 
+    clip_path: str | None = None
+    mon_cfg = load_monitor_config()
     if snapshot_bgr is not None:
-        mon_cfg = load_monitor_config()
         frame_path = _save_incident_frame(snapshot_bgr, session_id, mon_cfg.incidents_dir)
+    clip_path = record_event_snapshot_clip(
+        session_id,
+        snapshot_bgr,
+        mon_cfg.incidents_dir,
+    ) or None
 
     data_json = json.dumps(event_req.data) if event_req.data else None
     incident = Incident(
@@ -611,6 +619,7 @@ async def log_session_event(
         type=normalized_type,
         timestamp=event_req.timestamp,
         frame_path=frame_path,
+        clip_path=clip_path,
         confidence=confidence,
         seconds_away=seconds_away,
         data_json=data_json,
@@ -737,6 +746,7 @@ async def submit_session_answer(
     _ensure_session_not_blocked(session)
 
     speech_timing: dict[str, Any] | None = None
+    saved_answer_audio_path: str | None = None
     content_type = request.headers.get("content-type", "").lower()
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -753,6 +763,14 @@ async def submit_session_answer(
             _validate_audio_upload(audio_upload, audio_bytes)
 
             cfg = load_identity_config()
+            mon_cfg = load_monitor_config()
+            audio_stem = f"{session_id}_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{uuid4().hex[:6]}_ans"
+            saved_answer_audio_path = save_answer_wav(
+                audio_bytes,
+                audio_upload.filename,
+                Path(mon_cfg.incidents_dir),
+                audio_stem,
+            )
             audio_path = _save_upload_bytes(
                 audio_bytes,
                 audio_upload.filename,
@@ -853,6 +871,7 @@ async def submit_session_answer(
         copied_indicator_json=json.dumps(copied_indicator),
         refinement_status=refinement_status,
         llm_refined=False,
+        audio_path=saved_answer_audio_path,
     )
     db.add(answer_row)
 
@@ -912,6 +931,7 @@ def end_session(
             detail=f"Session '{session.id}' is blocked due to failed identity verification.",
         )
     if session.status not in ("completed", "terminated_violations"):
+        refresh_pending_incident_clips(session_id, time.monotonic() + 3.0)
         session.status = "completed"
         session.ended_at = datetime.now(timezone.utc)
         finalize_session_record(db, session)

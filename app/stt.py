@@ -6,6 +6,7 @@ import json
 import os
 import re
 import threading
+import wave
 from pathlib import Path
 from typing import Any, Literal
 
@@ -172,3 +173,50 @@ def transcribe_with_timing(audio_path: str | Path, model_size: str | None = None
             "wpm_cv": wpm_cv,
         },
     }
+
+
+def save_answer_wav(
+    raw_audio_bytes: bytes,
+    source_filename: str | None,
+    dest_dir: str | Path,
+    file_stem: str,
+) -> str:
+    """Persist spoken answer audio as 16 kHz mono PCM WAV in dest_dir and return its POSIX path."""
+    target_dir = Path(dest_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    wav_dest = target_dir / f"{file_stem}.wav"
+
+    suffix = Path(source_filename or "audio.wav").suffix.lower()
+    if suffix not in SUPPORTED_AUDIO_FORMATS:
+        suffix = ".wav"
+
+    # Write temporary source bytes so faster-whisper's PyAV decoder handles .webm/.mp3/.wav uniformly.
+    tmp_src = target_dir / f".tmp_{file_stem}{suffix}"
+    try:
+        tmp_src.write_bytes(raw_audio_bytes)
+        from faster_whisper.audio import decode_audio
+
+        waveform = decode_audio(str(tmp_src), sampling_rate=SAMPLE_RATE_HZ)
+        if waveform is not None and len(waveform) > 0:
+            pcm = (np.clip(waveform, -1.0, 1.0) * 32767.0).astype(np.int16)
+            with wave.open(str(wav_dest), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(SAMPLE_RATE_HZ)
+                wf.writeframes(pcm.tobytes())
+            return wav_dest.as_posix()
+    except Exception:
+        pass
+    finally:
+        tmp_src.unlink(missing_ok=True)
+
+    # Fallback: preserve RIFF WAV bytes directly or emit an empty valid WAV header.
+    if raw_audio_bytes.startswith(b"RIFF"):
+        wav_dest.write_bytes(raw_audio_bytes)
+    else:
+        with wave.open(str(wav_dest), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(SAMPLE_RATE_HZ)
+            wf.writeframes(b"")
+    return wav_dest.as_posix()

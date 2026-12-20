@@ -374,10 +374,13 @@
               `<div class="muted">${esc((ci.evidence || []).join("; ") || "No strong signals")}</div>` +
               `<div class="muted" style="font-size:0.72rem;">${esc(ci.disclaimer || "Experimental, not validated. Indicator only, not proof. Students who memorised a source may match.")}</div>`
             : "-";
+          const audioHtml = q.audio_path
+            ? `<div style="margin-top:0.35rem;"><audio controls preload="none" src="${esc(frameUrl(q.audio_path))}" style="height:28px;max-width:210px;"></audio></div>`
+            : "";
           return `
           <tr>
             <td>${esc(q.question)}</td>
-            <td>${esc(q.transcript)}</td>
+            <td>${esc(q.transcript)}${audioHtml}</td>
             <td><strong>${Number(q.marks).toFixed(2)}</strong>${qBadge}</td>
             <td>${esc((q.concepts_covered || []).join(", ") || "-")}</td>
             <td>${esc((q.concepts_missed || []).join(", ") || "-")}</td>
@@ -407,6 +410,10 @@
             ? `<div class="muted">Time away: ${Number(inc.seconds_away).toFixed(2)}s</div>`
             : `<div class="muted">Confidence: ${inc.confidence != null ? Number(inc.confidence).toFixed(2) : "-"}</div>`;
           const hiddenStyle = (selectedIncidentTypeFilter !== "all" && inc.type !== selectedIncidentTypeFilter) ? ' style="display:none;"' : "";
+          const clipUrl = inc.clip_path ? frameUrl(inc.clip_path) : "";
+          const clipBtn = clipUrl
+            ? `<div style="margin-top:0.35rem;"><button type="button" onclick="openPhotoModal('${esc(clipUrl)}', '${esc(caption)} (5s Clip)');">Play 5s Clip</button> <a href="${clipUrl}" target="_blank" style="font-size:0.78rem;margin-left:0.35rem;">Open clip</a></div>`
+            : "";
           return `
             <div class="incident-card" data-inc-type="${esc(inc.type)}"${hiddenStyle}>
               ${thumb}
@@ -414,6 +421,7 @@
               <div class="muted">${esc(inc.timestamp)}</div>
               <div class="muted">Category: ${esc(cat)}</div>
               ${metricLine}
+              ${clipBtn}
             </div>`;
         }).join("") || '<p class="muted">No malpractice incidents logged.</p>';
 

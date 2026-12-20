@@ -12,6 +12,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 import statistics
 from typing import Any
@@ -22,6 +23,7 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks import python as mp_tasks
 from mediapipe.tasks.python import vision
+from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as OrmSession
 
@@ -92,6 +94,8 @@ class SessionMonitorState:
     gaze_hysteresis_active: bool = False
     last_identity_recheck_at: float | None = None
     identity_recheck_failures: int = 0
+    frame_ring: deque[tuple[float, bytes]] = field(default_factory=lambda: deque(maxlen=30))
+    pending_clips: list[dict[str, Any]] = field(default_factory=list)
 
 
 _model_lock = threading.Lock()
@@ -750,11 +754,13 @@ def inspect_frame(
         face_flags, seconds_since_last_face = _evaluate_face_flags(state, face_info, now_s, cfg)
         raw_flags.extend(face_flags)
         new_episode_flags = _record_monitor_episodes(state, raw_flags, now_s, cooldown_seconds=5.0)
+        _append_frame_to_ring_locked(state, frame_bgr, now_s)
 
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     h, w = frame_bgr.shape[:2]
     return {
         "frame_bgr": frame_bgr,
+        "timestamp_s": now_s,
         "frame_width": int(w),
         "frame_height": int(h),
         "flags": raw_flags,
@@ -765,6 +771,183 @@ def inspect_frame(
         "seconds_since_last_face": seconds_since_last_face,
         "latency_ms": latency_ms,
     }
+
+
+RING_BUFFER_WINDOW_SECONDS = 5.0
+CLIP_PRE_SECONDS = 3.0
+CLIP_POST_SECONDS = 2.0
+
+
+def _encode_ring_frame(frame_bgr: np.ndarray, max_width: int = 480) -> bytes:
+    """Encode frame as compact JPEG bytes for bounded in-memory 5-second ring buffer."""
+    h, w = frame_bgr.shape[:2]
+    img = frame_bgr
+    if w > max_width and w > 0:
+        new_h = max(1, int(round(h * (max_width / float(w)))))
+        img = cv2.resize(frame_bgr, (max_width, new_h), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+    if not ok:
+        return b""
+    return bytes(buf)
+
+
+def _append_frame_to_ring_locked(
+    state: SessionMonitorState,
+    frame_bgr: np.ndarray,
+    now_s: float,
+) -> None:
+    """Append frame JPEG to session 5-second ring buffer and prune expired frames."""
+    encoded = _encode_ring_frame(frame_bgr)
+    if encoded:
+        state.frame_ring.append((float(now_s), encoded))
+    cutoff = float(now_s) - RING_BUFFER_WINDOW_SECONDS
+    while len(state.frame_ring) > 1 and state.frame_ring[0][0] < cutoff:
+        state.frame_ring.popleft()
+
+
+def get_ring_buffer_stats(session_id: str) -> dict[str, int]:
+    """Return current ring buffer frame count and compressed memory footprint in bytes."""
+    state = _get_session_state(session_id)
+    with _state_lock:
+        frame_count = len(state.frame_ring)
+        total_bytes = sum(len(item[1]) for item in state.frame_ring)
+    return {"frame_count": frame_count, "memory_bytes": total_bytes}
+
+
+def _write_animated_webp(frames: list[tuple[float, bytes]], dest: Path) -> bool:
+    """Encode timestamped JPEG ring frames into a looping animated WebP clip."""
+    if not frames:
+        return False
+    pil_frames: list[Image.Image] = []
+    for _, raw in frames:
+        try:
+            with Image.open(BytesIO(raw)) as im:
+                pil_frames.append(im.convert("RGB"))
+        except Exception:
+            continue
+    if not pil_frames:
+        return False
+
+    durations: list[int] = []
+    for idx in range(len(frames)):
+        if idx + 1 < len(frames):
+            delta_ms = int(round((frames[idx + 1][0] - frames[idx][0]) * 1000.0))
+            durations.append(max(120, min(1000, delta_ms)))
+        else:
+            durations.append(300)
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if len(pil_frames) == 1:
+        pil_frames[0].save(str(dest), format="WEBP", quality=72, method=0)
+    else:
+        target_size = pil_frames[0].size
+        normalized_frames = [
+            frame if frame.size == target_size else frame.resize(target_size, Image.Resampling.BILINEAR)
+            for frame in pil_frames
+        ]
+        normalized_frames[0].save(
+            str(dest),
+            format="WEBP",
+            save_all=True,
+            append_images=normalized_frames[1:],
+            duration=durations,
+            loop=0,
+            quality=72,
+            method=0,
+        )
+    return True
+
+
+def _start_or_refresh_incident_clip(
+    session_id: str,
+    trigger_ts: float,
+    incidents_dir: str,
+    fallback_frame_bgr: np.ndarray | None = None,
+) -> str:
+    """Save an animated WebP clip spanning [trigger_ts - 3s, trigger_ts] and queue +2s updates."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    clip_dest = Path(incidents_dir) / f"{session_id}_{stamp}_{uuid4().hex[:6]}_clip.webp"
+    pre_start = float(trigger_ts) - CLIP_PRE_SECONDS
+    post_end = float(trigger_ts) + CLIP_POST_SECONDS
+
+    state = _get_session_state(session_id)
+    with _state_lock:
+        selected = [
+            item
+            for item in state.frame_ring
+            if pre_start <= item[0] <= float(trigger_ts) + 0.05
+        ]
+        if not selected and fallback_frame_bgr is not None:
+            enc = _encode_ring_frame(fallback_frame_bgr)
+            if enc:
+                selected = [(float(trigger_ts), enc)]
+
+    if not _write_animated_webp(selected, clip_dest):
+        return ""
+
+    with _state_lock:
+        state.pending_clips.append(
+            {
+                "pre_start": pre_start,
+                "end_ts": post_end,
+                "clip_path": clip_dest.as_posix(),
+                "last_len": len(selected),
+            }
+        )
+    return clip_dest.as_posix()
+
+
+def refresh_pending_incident_clips(session_id: str, now_s: float) -> list[str]:
+    """Extend active incident clips with post-trigger frames up to +2 s after the trigger."""
+    state = _get_session_state(session_id)
+    work: list[tuple[Path, list[tuple[float, bytes]]]] = []
+    with _state_lock:
+        if not state.pending_clips:
+            return []
+        remaining: list[dict[str, Any]] = []
+        for entry in state.pending_clips:
+            pre_start = float(entry["pre_start"])
+            end_ts = float(entry["end_ts"])
+            frames = [
+                item
+                for item in state.frame_ring
+                if pre_start <= item[0] <= end_ts + 0.05
+            ]
+            if len(frames) > int(entry["last_len"]):
+                entry["last_len"] = len(frames)
+                work.append((Path(str(entry["clip_path"])), frames))
+            if float(now_s) < end_ts:
+                remaining.append(entry)
+        state.pending_clips = remaining
+
+    updated_paths: list[str] = []
+    for dest, frames in work:
+        if _write_animated_webp(frames, dest):
+            updated_paths.append(dest.as_posix())
+    return updated_paths
+
+
+def record_event_snapshot_clip(
+    session_id: str,
+    frame_bgr: np.ndarray | None,
+    incidents_dir: str,
+    timestamp_s: float | None = None,
+) -> str:
+    """Append a browser/event snapshot to the ring buffer and build a 5s incident clip."""
+    now_s = timestamp_s if timestamp_s is not None else time.monotonic()
+    state = _get_session_state(session_id)
+    with _state_lock:
+        if frame_bgr is not None:
+            _append_frame_to_ring_locked(state, frame_bgr, now_s)
+        has_frames = len(state.frame_ring) > 0
+    if not has_frames and frame_bgr is None:
+        return ""
+    return _start_or_refresh_incident_clip(
+        session_id=session_id,
+        trigger_ts=now_s,
+        incidents_dir=incidents_dir,
+        fallback_frame_bgr=frame_bgr,
+    )
 
 
 def _save_incident_frame(frame_bgr: np.ndarray, session_id: str, incidents_dir: str) -> str:
@@ -796,6 +979,7 @@ def _persist_incidents(
                     type=flag["type"],
                     timestamp=flag["timestamp"],
                     frame_path=flag["frame_path"],
+                    clip_path=flag.get("clip_path") or None,
                     confidence=flag["confidence"],
                     latency_ms=flag["latency_ms"],
                 )
@@ -816,6 +1000,8 @@ def process_frame_with_details(
     """Inspect a frame, save flagged frames, log Incident rows, and return (flags, details)."""
     cfg = config or load_monitor_config()
     inspection = inspect_frame(session_id, frame, timestamp_s=timestamp_s, config=cfg)
+    now_s = float(inspection["timestamp_s"])
+    refresh_pending_incident_clips(session_id, now_s)
     raw_flags = inspection["flags"]
     if not raw_flags:
         return [], inspection
@@ -827,6 +1013,16 @@ def process_frame_with_details(
         if new_episode_flags
         else ""
     )
+    clip_path = (
+        _start_or_refresh_incident_clip(
+            session_id,
+            trigger_ts=now_s,
+            incidents_dir=cfg.incidents_dir,
+            fallback_frame_bgr=inspection["frame_bgr"],
+        )
+        if new_episode_flags
+        else ""
+    )
     latency_ms = inspection["latency_ms"]
 
     emitted_flags = [
@@ -835,6 +1031,7 @@ def process_frame_with_details(
             "timestamp": iso_ts,
             "confidence": float(item["confidence"]),
             "frame_path": frame_path,
+            "clip_path": clip_path or None,
             "latency_ms": latency_ms,
         }
         for item in raw_flags
@@ -909,12 +1106,14 @@ def evaluate_periodic_identity_recheck(
 
     cfg = config or load_monitor_config()
     frame_path = _save_incident_frame(frame_bgr, session_id, cfg.incidents_dir)
+    clip_path = record_event_snapshot_clip(session_id, frame_bgr, cfg.incidents_dir, timestamp_s=now)
     iso_ts = datetime.now(timezone.utc).isoformat()
     emitted = {
         "type": "different_person",
         "timestamp": iso_ts,
         "confidence": distance,
         "frame_path": frame_path,
+        "clip_path": clip_path or None,
         "latency_ms": 0.0,
     }
     if new_eps:
@@ -929,6 +1128,7 @@ def evaluate_periodic_identity_recheck(
                     type="different_person",
                     timestamp=iso_ts,
                     frame_path=frame_path,
+                    clip_path=clip_path or None,
                     confidence=distance,
                     latency_ms=0.0,
                     data_json=json.dumps({"consecutive_failures": fail_count, "reason": res.get("reason")}),

@@ -17,9 +17,9 @@ from sqlalchemy.orm import Session as OrmSession
 from app.assignments import resolve_student_and_access_code
 from app.database import get_db
 from app.flow import get_expected_question_id, load_questions_for_set, restore_session_flow
-from app.identity import load_identity_config, validate_reference_face, verify_identity
+from app.identity import decode_image, load_identity_config, validate_reference_face, verify_identity
 from app.models import Answer, Incident, Session as SessionModel, Student
-from app.monitor import load_monitor_config
+from app.monitor import load_monitor_config, record_event_snapshot_clip
 from app.report import build_session_report, finalize_session_record, load_report_config
 from app.router_v1 import (
     ContractRouteTarget,
@@ -252,16 +252,22 @@ def v1_session_event(
         raw_conf = payload.get("confidence")
         conf = float(raw_conf) if raw_conf is not None else None
         frame_path: str | None = None
+        clip_path: str | None = None
+        mon_cfg = load_monitor_config()
         raw_img = payload.get("image") or payload.get("frame")
         if isinstance(raw_img, str) and raw_img.strip():
             img_bytes = _decode_base64_image(raw_img)
-            mon_cfg = load_monitor_config()
             inc_dir = Path(mon_cfg.incidents_dir)
             inc_dir.mkdir(parents=True, exist_ok=True)
             fname = f"{session_id}_{uuid.uuid4().hex[:8]}.jpg"
             target = inc_dir / fname
             target.write_bytes(img_bytes)
             frame_path = f"{inc_dir.as_posix()}/{fname}"
+            frame_bgr = decode_image(img_bytes)
+            if frame_bgr is not None:
+                clip_path = record_event_snapshot_clip(session_id, frame_bgr, mon_cfg.incidents_dir) or None
+        else:
+            clip_path = record_event_snapshot_clip(session_id, None, mon_cfg.incidents_dir) or None
 
         inc = Incident(
             session_id=session_id,
@@ -270,6 +276,7 @@ def v1_session_event(
             type=kind,
             timestamp=ts,
             frame_path=frame_path,
+            clip_path=clip_path,
             confidence=conf,
             data_json=json.dumps(payload),
         )

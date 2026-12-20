@@ -406,12 +406,21 @@ def start_instructor_debug_session(db: OrmSession = Depends(get_db)) -> dict[str
 
 @router.get("/incidents/{filename}", dependencies=[Depends(require_instructor)])
 def get_incident_photo(filename: str) -> FileResponse:
-    """Serve a saved incident frame photo safely (instructor-only once auth is enabled)."""
+    """Serve a saved incident photo, 5s clip, or answer WAV audio safely (instructor-only)."""
     safe_name = Path(filename).name
     if safe_name != filename or ".." in filename or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid incident filename.")
     incidents_dir = Path(load_monitor_config().incidents_dir).resolve()
     target = (incidents_dir / safe_name).resolve()
     if target.parent != incidents_dir or not target.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident photo not found.")
-    return FileResponse(target, media_type="image/jpeg")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident file not found.")
+    ext = target.suffix.lower()
+    media_map = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".mp4": "video/mp4",
+        ".wav": "audio/wav",
+    }
+    return FileResponse(target, media_type=media_map.get(ext, "application/octet-stream"))

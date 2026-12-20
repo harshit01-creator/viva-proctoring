@@ -168,6 +168,7 @@ class IncidentOut(BaseModel):
     timestamp: str
     confidence: float | None = None
     frame_path: str | None = None
+    clip_path: str | None = None
     latency_ms: float | None = None
     seconds_away: float | None = None
     data: dict[str, Any] | None = None
@@ -180,6 +181,7 @@ class MonitorFlagOut(BaseModel):
     timestamp: str
     confidence: float
     frame_path: str
+    clip_path: str | None = None
     latency_ms: float
 
 
@@ -255,6 +257,7 @@ class QuestionReportOut(BaseModel):
     comm_score: float
     refinement_status: str = "finalized"
     llm_refined: bool = False
+    audio_path: str | None = None
     copied_indicator: CopiedIndicatorOut | None = None
 
 

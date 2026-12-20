@@ -101,6 +101,7 @@ class Incident(Base):
     type: Mapped[str] = mapped_column(String(64), nullable=False)
     timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
     frame_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    clip_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     seconds_away: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -130,5 +131,6 @@ class Answer(Base):
     copied_indicator_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     refinement_status: Mapped[str] = mapped_column(String(32), nullable=False, default="finalized")
     llm_refined: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    audio_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
 
     session: Mapped[Session] = relationship(back_populates="answers")

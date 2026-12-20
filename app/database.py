@@ -107,6 +107,8 @@ def init_db() -> None:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN student_id VARCHAR(64)")
         if inc_cols and "attempt_number" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN attempt_number INTEGER")
+        if inc_cols and "clip_path" not in inc_cols:
+            conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN clip_path VARCHAR(256)")
 
         # Rebuild legacy incidents table if session_id was NOT NULL so pre-start mismatch events work cleanly.
         session_id_notnull = next((row[3] for row in inc_info if row[1] == "session_id"), 0)
@@ -160,6 +162,8 @@ def init_db() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE answers ADD COLUMN llm_refined BOOLEAN NOT NULL DEFAULT 0"
             )
+        if ans_cols and "audio_path" not in ans_cols:
+            conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN audio_path VARCHAR(256)")
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -87,6 +87,32 @@
       <button id="btn-save-cfg" type="button" onclick="saveLiveConfig()">Save Config to disk</button>
       <span id="cfg-save-status" style="margin-left:0.5rem;font-size:0.85rem;color:#0f766e;"></span>
     </section>
+
+    <section class="card" style="grid-column: 1 / -1;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;">
+        <h2 style="margin:0;">Student Deletion Audit Log (Privacy-Safe &mdash; No PII)</h2>
+        <button type="button" style="margin-top:0;" onclick="loadDeletionAuditLog()">Refresh Audit Log</button>
+      </div>
+      <p style="color:#64748b;font-size:0.84rem;margin:0.4rem 0 0.75rem;">Records timestamp, instructor, student ID, counts of deleted sessions/incidents/files, and any termination reason. Names, photos, transcripts, and audio are permanently purged.</p>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:0.86rem;">
+          <thead>
+            <tr style="border-bottom:1px solid #e2e8f0;color:#64748b;text-align:left;">
+              <th style="padding:0.45rem;">Timestamp (UTC)</th>
+              <th style="padding:0.45rem;">Instructor</th>
+              <th style="padding:0.45rem;">Student ID</th>
+              <th style="padding:0.45rem;">Sessions Deleted</th>
+              <th style="padding:0.45rem;">Incidents Deleted</th>
+              <th style="padding:0.45rem;">Files Deleted</th>
+              <th style="padding:0.45rem;">Termination Reason</th>
+            </tr>
+          </thead>
+          <tbody id="audit-deletions-body">
+            <tr><td colspan="7" style="padding:0.5rem;color:#64748b;">Loading audit log...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -306,8 +332,33 @@
       document.getElementById("live-flags").innerHTML = `<span class="ok-pill">Preview stopped</span>`;
     }
 
+    async function loadDeletionAuditLog() {
+      const tbody = document.getElementById("audit-deletions-body");
+      try {
+        const res = await fetch("/api/audit/deletions");
+        if (!res.ok) return;
+        const rows = await res.json();
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="7" style="padding:0.5rem;color:#64748b;">No deletion audit records yet.</td></tr>';
+          return;
+        }
+        const esc = v => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        tbody.innerHTML = rows.map(r => `
+          <tr style="border-bottom:1px solid #e2e8f0;">
+            <td style="padding:0.45rem;">${esc(r.timestamp)}</td>
+            <td style="padding:0.45rem;">${esc(r.instructor)}</td>
+            <td style="padding:0.45rem;"><code>${esc(r.student_id)}</code></td>
+            <td style="padding:0.45rem;">${Number(r.sessions_deleted)}</td>
+            <td style="padding:0.45rem;">${Number(r.incidents_deleted)}</td>
+            <td style="padding:0.45rem;">${Number(r.files_deleted)}</td>
+            <td style="padding:0.45rem;">${esc(r.termination_reason || "-")}</td>
+          </tr>`).join("");
+      } catch (_) {}
+    }
+
     initMedia();
     loadLiveConfig();
+    loadDeletionAuditLog();
   </script>
 </body>
 </html>

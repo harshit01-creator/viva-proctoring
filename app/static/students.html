@@ -165,6 +165,7 @@
         <div class="no-print" style="display:flex;gap:0.5rem;flex-wrap:wrap;">
           <button type="button" class="secondary" onclick="previewBulkAssign('single', 'set-1')">Assign Set 1 to all selected</button>
           <button type="button" style="background:#0f766e;" onclick="previewBulkAssign('distribute')">Distribute evenly across Set 1..N</button>
+          <button type="button" class="danger" onclick="openBulkDeleteModal()">Delete selected students</button>
           <button type="button" class="secondary" onclick="window.print()">Print Page</button>
           <button type="button" onclick="loadStudents()">Refresh</button>
         </div>
@@ -239,6 +240,30 @@
       <div style="margin-top:0.9rem;display:flex;justify-content:flex-end;gap:0.5rem;">
         <button type="button" class="secondary" onclick="closeReaccessModal()">Cancel</button>
         <button type="button" onclick="submitGrantReaccess()">Grant Re-Access</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="delete-modal" class="modal no-print" onclick="if (event.target === this) closeDeleteModal()">
+    <div class="modal-card" style="max-width:580px;">
+      <h2 id="del-modal-title" style="margin-top:0;color:#b91c1c;">Delete Student</h2>
+      <div id="del-active-warning" style="display:none;background:#fef2f2;border:1px solid #fecaca;padding:0.75rem;border-radius:8px;margin-bottom:0.75rem;">
+        <strong style="color:#991b1b;">Session in progress. End it first.</strong>
+        <div id="del-active-list" style="margin-top:0.45rem;display:grid;gap:0.35rem;"></div>
+      </div>
+      <div id="del-summary-box" style="background:#f8fafc;border:1px solid #e2e8f0;padding:0.75rem;border-radius:8px;margin-bottom:0.75rem;font-size:0.86rem;"></div>
+      <div id="del-download-box" style="display:none;margin-bottom:0.75rem;">
+        <strong>Download report first:</strong>
+        <div id="del-download-links" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.35rem;"></div>
+      </div>
+      <div>
+        <label id="del-confirm-label" for="del-confirm-input">Type Student ID to confirm permanent deletion:</label>
+        <input id="del-confirm-input" autocomplete="off" placeholder="Enter exact Student ID" />
+      </div>
+      <div id="del-status" class="muted" style="margin-top:0.5rem;color:#b91c1c;"></div>
+      <div style="margin-top:0.9rem;display:flex;justify-content:flex-end;gap:0.5rem;">
+        <button type="button" class="secondary" onclick="closeDeleteModal()">Cancel</button>
+        <button id="btn-confirm-delete" type="button" class="danger" onclick="submitHardDelete()">Permanently Delete</button>
       </div>
     </div>
   </div>
@@ -365,7 +390,7 @@
                 <button type="button" class="secondary" onclick="openEditModal('${esc(s.student_id)}')">Edit</button>
                 <button type="button" style="background:#0f766e;" onclick="openReaccessModal('${esc(s.student_id)}')" ${canReaccess ? "" : "disabled"}>Grant Re-Access</button>
                 ${s.face_locked ? `<button type="button" class="danger" onclick="unlockFace('${esc(s.student_id)}')">Unlock Face</button>` : ""}
-                <button type="button" class="danger" onclick="deleteStudent('${esc(s.student_id)}')" ${s.locked ? "disabled" : ""}>Delete</button>
+                <button type="button" class="danger" onclick="openDeleteModal(['${esc(s.student_id)}'])">Delete student</button>
               </div>
             </td>
           </tr>`;
@@ -742,9 +767,141 @@
       }
     }
 
-    async function deleteStudent(studentId) {
-      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}`, { method: "DELETE" });
-      if (res.ok) await loadStudents();
+    let deleteTargetIds = [];
+
+    function closeDeleteModal() {
+      deleteTargetIds = [];
+      document.getElementById("delete-modal").classList.remove("open");
+    }
+
+    async function refreshDeleteModalContents() {
+      const warnBox = document.getElementById("del-active-warning");
+      const warnList = document.getElementById("del-active-list");
+      const sumBox = document.getElementById("del-summary-box");
+      const dlBox = document.getElementById("del-download-box");
+      const dlLinks = document.getElementById("del-download-links");
+      const confirmBtn = document.getElementById("btn-confirm-delete");
+      document.getElementById("del-status").textContent = "";
+
+      const summaries = await Promise.all(
+        deleteTargetIds.map(async sid => {
+          const r = await fetch(`/api/students/${encodeURIComponent(sid)}/delete-summary`);
+          return r.ok ? r.json() : null;
+        })
+      );
+      const valid = summaries.filter(Boolean);
+      const activeItems = valid.filter(x => !x.can_delete);
+      if (activeItems.length) {
+        warnBox.style.display = "block";
+        warnList.innerHTML = activeItems.map(x =>
+          `<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">` +
+          `<span>Student <strong>${esc(x.student_id)}</strong> has an active session.</span>` +
+          `<button type="button" class="warn" onclick="endStudentSessionFromModal('${esc(x.student_id)}')">End session</button>` +
+          `</div>`
+        ).join("");
+        confirmBtn.disabled = true;
+      } else {
+        warnBox.style.display = "none";
+        warnList.innerHTML = "";
+        confirmBtn.disabled = false;
+      }
+
+      const totSess = valid.reduce((a, b) => a + (b.sessions_count || 0), 0);
+      const totAns = valid.reduce((a, b) => a + (b.answers_count || 0), 0);
+      const totAud = valid.reduce((a, b) => a + (b.audio_count || 0), 0);
+      const totInc = valid.reduce((a, b) => a + (b.incidents_count || 0), 0);
+      const totFiles = valid.reduce((a, b) => a + (b.files_count || 0), 0);
+      sumBox.innerHTML =
+        `<strong>This will permanently remove (no hidden copies):</strong>` +
+        `<ul style="margin:0.4rem 0 0 1.2rem;padding:0;">` +
+        `<li>Student record(s): <strong>${esc(deleteTargetIds.join(", "))}</strong></li>` +
+        `<li>Reference photo(s) &amp; stored media files (${totFiles} total)</li>` +
+        `<li>Sessions and attempts (${totSess})</li>` +
+        `<li>Answers and audio recordings (${totAns} answers, ${totAud} audio files)</li>` +
+        `<li>Incident photos, 5s clips, and violation records (${totInc} incidents)</li>` +
+        `</ul>`;
+
+      const withReports = valid.filter(x => x.sessions_count > 0);
+      if (withReports.length) {
+        dlBox.style.display = "block";
+        dlLinks.innerHTML = withReports.map(x => {
+          const csvLink = `<a href="${esc(x.csv_report_url)}" target="_blank"><button type="button" class="secondary">Download CSV (${esc(x.student_id)})</button></a>`;
+          const htmlLink = x.html_report_url
+            ? `<a href="${esc(x.html_report_url)}" target="_blank"><button type="button" class="secondary">Download HTML Report (${esc(x.student_id)})</button></a>`
+            : "";
+          return csvLink + htmlLink;
+        }).join(" ");
+      } else {
+        dlBox.style.display = "none";
+        dlLinks.innerHTML = "";
+      }
+    }
+
+    async function openDeleteModal(studentIds) {
+      deleteTargetIds = [...studentIds];
+      const isBulk = deleteTargetIds.length > 1;
+      document.getElementById("del-modal-title").textContent = isBulk
+        ? `Delete ${deleteTargetIds.length} Selected Students`
+        : `Delete Student '${deleteTargetIds[0]}'`;
+      document.getElementById("del-confirm-label").textContent = isBulk
+        ? `Type all selected Student IDs separated by commas (${deleteTargetIds.join(", ")}) to confirm:`
+        : `Type "${deleteTargetIds[0]}" to confirm permanent deletion:`;
+      document.getElementById("del-confirm-input").value = "";
+      document.getElementById("delete-modal").classList.add("open");
+      await refreshDeleteModalContents();
+    }
+
+    function openBulkDeleteModal() {
+      const sids = Array.from(selectedStudentIds);
+      if (!sids.length) {
+        window.alert("Select at least one student checkbox first.");
+        return;
+      }
+      openDeleteModal(sids);
+    }
+
+    async function endStudentSessionFromModal(studentId) {
+      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/end-active-session`, { method: "POST" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        document.getElementById("del-status").textContent = d.detail || "Could not end active session.";
+        return;
+      }
+      await loadStudents();
+      await refreshDeleteModalContents();
+    }
+
+    async function submitHardDelete() {
+      if (!deleteTargetIds.length) return;
+      const typed = document.getElementById("del-confirm-input").value.trim();
+      const st = document.getElementById("del-status");
+      let res;
+      if (deleteTargetIds.length === 1) {
+        const sid = deleteTargetIds[0];
+        res = await fetch(`/api/students/${encodeURIComponent(sid)}`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_student_id: typed }),
+        });
+      } else {
+        res = await fetch("/api/students/bulk-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ student_ids: deleteTargetIds, confirm_text: typed }),
+        });
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const d = data.detail || data;
+        st.textContent = d.message || d || "Deletion failed.";
+        if (d && d.code === "session_in_progress") {
+          await refreshDeleteModalContents();
+        }
+        return;
+      }
+      deleteTargetIds.forEach(id => selectedStudentIds.delete(id));
+      closeDeleteModal();
+      await loadStudents();
     }
 
     loadQuestionSets().then(loadStudents);

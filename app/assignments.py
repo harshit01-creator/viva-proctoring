@@ -12,8 +12,18 @@ from typing import Any, TextIO
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session as OrmSession
 
+from app.flow import reset_flow_state
 from app.identity import validate_reference_face
-from app.models import AttemptGrant, Incident, QuestionSet, Session, Student
+from app.models import (
+    Answer,
+    AttemptGrant,
+    DeletionAuditLog,
+    Incident,
+    QuestionSet,
+    Session,
+    Student,
+)
+from app.monitor import reset_session_state
 from app.question_sets import format_set_display, resolve_question_set
 
 
@@ -385,3 +395,256 @@ def import_roster_csv(csv_path: Path, db: OrmSession) -> dict[str, int]:
 def import_roster_csv_text(csv_text: str, db: OrmSession) -> dict[str, Any]:
     """Upsert Student assignments from uploaded CSV text."""
     return import_roster_csv_stream(io.StringIO(csv_text.lstrip("\ufeff"), newline=""), db)
+
+
+_FIXTURES_ROOT = (Path(__file__).resolve().parent.parent / "tests" / "fixtures").resolve()
+
+
+def _safe_candidate_file(path_str: str | None) -> Path | None:
+    """Resolve an uploaded/incident path if it exists and is not a shared test fixture asset."""
+    if not path_str or not str(path_str).strip():
+        return None
+    p = Path(str(path_str).strip()).resolve()
+    if not p.is_file():
+        return None
+    if _FIXTURES_ROOT == p or _FIXTURES_ROOT in p.parents:
+        return None
+    return p
+
+
+def _collect_student_files(
+    db: OrmSession,
+    student: Student,
+    sessions: list[Session],
+    answers: list[Answer],
+    incidents: list[Incident],
+    *,
+    uploads_dir: Path,
+    incidents_dir: Path,
+) -> list[Path]:
+    """Gather all stored files (reference photo, answer audio, incident frames/clips) for a student."""
+    _ = db
+    paths: dict[Path, Path] = {}
+
+    def _add(p: Path | None) -> None:
+        if p is not None:
+            paths[p] = p
+
+    _add(_safe_candidate_file(student.enrollment_photo_path))
+    for ans in answers:
+        _add(_safe_candidate_file(getattr(ans, "audio_path", None)))
+    for inc in incidents:
+        _add(_safe_candidate_file(getattr(inc, "frame_path", None)))
+        _add(_safe_candidate_file(getattr(inc, "clip_path", None)))
+
+    session_prefixes = [f"{s.id}_" for s in sessions]
+    student_prefixes = [f"{student.id}_att", f"{student.id}_"]
+
+    if incidents_dir.is_dir():
+        for entry in incidents_dir.iterdir():
+            if not entry.is_file():
+                continue
+            name = entry.name
+            if any(name.startswith(pref) for pref in session_prefixes) or any(
+                name.startswith(pref) for pref in student_prefixes
+            ):
+                _add(_safe_candidate_file(str(entry)))
+
+    if uploads_dir.is_dir():
+        for entry in uploads_dir.iterdir():
+            if not entry.is_file():
+                continue
+            name = entry.name
+            if any(name.startswith(pref) for pref in session_prefixes):
+                _add(_safe_candidate_file(str(entry)))
+
+    return list(paths.values())
+
+
+def get_student_delete_summary(
+    db: OrmSession,
+    student_id: str,
+    *,
+    uploads_dir: Path,
+    incidents_dir: Path,
+) -> dict[str, Any]:
+    """Return pre-delete counts, active session status, termination reasons, and report links."""
+    student = db.get(Student, student_id)
+    if student is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
+
+    sessions = (
+        db.query(Session)
+        .filter(Session.student_id == student_id)
+        .order_by(Session.started_at.desc())
+        .all()
+    )
+    session_ids = [s.id for s in sessions]
+    active_sess = next((s for s in sessions if s.status == "active"), None)
+    latest_sess = sessions[0] if sessions else None
+
+    answers = (
+        db.query(Answer).filter(Answer.session_id.in_(session_ids)).all()
+        if session_ids
+        else []
+    )
+    if session_ids:
+        incidents = (
+            db.query(Incident)
+            .filter((Incident.session_id.in_(session_ids)) | (Incident.student_id == student_id))
+            .all()
+        )
+    else:
+        incidents = db.query(Incident).filter(Incident.student_id == student_id).all()
+
+    grants_count = db.query(AttemptGrant.id).filter(AttemptGrant.student_id == student_id).count()
+    files = _collect_student_files(
+        db,
+        student,
+        sessions,
+        answers,
+        incidents,
+        uploads_dir=uploads_dir,
+        incidents_dir=incidents_dir,
+    )
+    term_reasons = list(
+        dict.fromkeys(
+            str(s.termination_reason).strip()
+            for s in sessions
+            if getattr(s, "termination_reason", None) and str(s.termination_reason).strip()
+        )
+    )
+    return {
+        "student_id": student.id,
+        "locked": has_student_started_session(db, student.id),
+        "can_delete": active_sess is None,
+        "active_session_id": active_sess.id if active_sess else None,
+        "latest_session_id": latest_sess.id if latest_sess else None,
+        "sessions_count": len(sessions),
+        "attempts_count": max(len(sessions), grants_count),
+        "answers_count": len(answers),
+        "audio_count": sum(1 for a in answers if getattr(a, "audio_path", None)),
+        "incidents_count": len(incidents),
+        "files_count": len(files),
+        "termination_reasons": term_reasons,
+        "csv_report_url": f"/sessions/export.csv?student_id={student.id}" if sessions else None,
+        "html_report_url": f"/session/{latest_sess.id}/report.html" if latest_sess else None,
+    }
+
+
+def hard_delete_student(
+    db: OrmSession,
+    student_id: str,
+    *,
+    instructor: str = "instructor",
+    uploads_dir: Path,
+    incidents_dir: Path,
+) -> dict[str, Any]:
+    """Hard-delete a student, all sessions/attempts/answers/incidents, and stored files, logging non-PII audit."""
+    student = db.get(Student, student_id)
+    if student is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
+
+    sessions = (
+        db.query(Session)
+        .filter(Session.student_id == student_id)
+        .order_by(Session.started_at.desc())
+        .all()
+    )
+    active_sess = next((s for s in sessions if s.status == "active"), None)
+    if active_sess is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "session_in_progress",
+                "message": "Session in progress. End it first.",
+                "student_id": student_id,
+                "active_session_id": active_sess.id,
+            },
+        )
+
+    session_ids = [s.id for s in sessions]
+    answers = (
+        db.query(Answer).filter(Answer.session_id.in_(session_ids)).all()
+        if session_ids
+        else []
+    )
+    if session_ids:
+        incidents = (
+            db.query(Incident)
+            .filter((Incident.session_id.in_(session_ids)) | (Incident.student_id == student_id))
+            .all()
+        )
+    else:
+        incidents = db.query(Incident).filter(Incident.student_id == student_id).all()
+
+    term_reasons = list(
+        dict.fromkeys(
+            str(s.termination_reason).strip()
+            for s in sessions
+            if getattr(s, "termination_reason", None) and str(s.termination_reason).strip()
+        )
+    )
+    termination_summary = "; ".join(term_reasons)[:256] if term_reasons else None
+
+    files_to_remove = _collect_student_files(
+        db,
+        student,
+        sessions,
+        answers,
+        incidents,
+        uploads_dir=uploads_dir,
+        incidents_dir=incidents_dir,
+    )
+    files_deleted = 0
+    for fpath in files_to_remove:
+        try:
+            if fpath.is_file():
+                fpath.unlink()
+                files_deleted += 1
+        except OSError:
+            pass
+
+    incidents_deleted = len(incidents)
+    sessions_deleted = len(sessions)
+
+    if session_ids:
+        db.query(Incident).filter(
+            (Incident.session_id.in_(session_ids)) | (Incident.student_id == student_id)
+        ).delete(synchronize_session=False)
+        db.query(Answer).filter(Answer.session_id.in_(session_ids)).delete(synchronize_session=False)
+    else:
+        db.query(Incident).filter(Incident.student_id == student_id).delete(synchronize_session=False)
+
+    db.query(AttemptGrant).filter(AttemptGrant.student_id == student_id).delete(synchronize_session=False)
+    db.query(Session).filter(Session.student_id == student_id).delete(synchronize_session=False)
+    db.delete(student)
+
+    now = datetime.now(timezone.utc)
+    audit = DeletionAuditLog(
+        timestamp=now,
+        instructor=(instructor or "instructor").strip()[:64] or "instructor",
+        student_id=student_id,
+        sessions_deleted=sessions_deleted,
+        incidents_deleted=incidents_deleted,
+        files_deleted=files_deleted,
+        termination_reason=termination_summary,
+    )
+    db.add(audit)
+    db.commit()
+    db.refresh(audit)
+
+    for sid in session_ids:
+        reset_flow_state(sid)
+        reset_session_state(sid)
+
+    return {
+        "status": "deleted",
+        "student_id": student_id,
+        "sessions_deleted": sessions_deleted,
+        "incidents_deleted": incidents_deleted,
+        "files_deleted": files_deleted,
+        "termination_reason": termination_summary,
+        "audit_id": audit.id,
+        "timestamp": now.isoformat(),
+    }

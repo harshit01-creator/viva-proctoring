@@ -13,8 +13,10 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session as OrmSession
 
 from app.assignments import (
+    get_student_delete_summary,
     get_student_session_summary,
     grant_student_reaccess,
+    hard_delete_student,
     has_student_started_session,
     import_roster_csv_text,
 )
@@ -22,7 +24,8 @@ from app.auth import require_instructor
 from app.database import get_db
 from app.flow import get_available_question_sets
 from app.identity import decode_image, load_identity_config, validate_reference_face
-from app.models import QuestionSet, Session, Student
+from app.models import DeletionAuditLog, QuestionSet, Session, Student
+from app.monitor import load_monitor_config
 from app.pdf_importer import MAX_PDF_BYTES, PdfValidationError, parse_student_list_pdf
 from app.question_sets import (
     compute_even_set_distribution,
@@ -30,6 +33,7 @@ from app.question_sets import (
     normalize_set_alias_token,
     resolve_question_set,
 )
+from app.report import finalize_session_record
 from app.schemas import QuestionSetOut, StudentAssignmentOut
 
 router = APIRouter(tags=["students"], dependencies=[Depends(require_instructor)])
@@ -338,20 +342,194 @@ async def update_student_assignment(
     return StudentAssignmentOut.model_validate(get_student_session_summary(db, student))
 
 
-@router.delete("/api/students/{student_id}")
-def delete_student_assignment(student_id: str, db: OrmSession = Depends(get_db)) -> dict[str, str]:
-    """Delete a student assignment if no non-blocked sessions have started."""
+@router.get("/api/students/{student_id}/delete-summary")
+def get_delete_student_summary(
+    student_id: str,
+    db: OrmSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Return deletion preview counts, active session status, and downloadable report URLs."""
+    return get_student_delete_summary(
+        db,
+        student_id,
+        uploads_dir=Path(load_identity_config().uploads_dir),
+        incidents_dir=Path(load_monitor_config().incidents_dir),
+    )
+
+
+@router.post("/api/students/{student_id}/end-active-session")
+def force_end_student_active_session(
+    student_id: str,
+    db: OrmSession = Depends(get_db),
+) -> dict[str, str]:
+    """Instructor action to immediately end an in-progress session for a student."""
     student = db.get(Student, student_id)
     if student is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
-    if has_student_started_session(db, student_id):
+    active = (
+        db.query(Session)
+        .filter(Session.student_id == student_id, Session.status == "active")
+        .order_by(Session.started_at.desc())
+        .all()
+    )
+    if not active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active session in progress.")
+    now = datetime.now(timezone.utc)
+    ended_ids: list[str] = []
+    for sess in active:
+        sess.status = "completed"
+        sess.ended_at = now
+        finalize_session_record(db, sess)
+        ended_ids.append(sess.id)
+    db.commit()
+    return {"status": "ended", "student_id": student_id, "session_id": ended_ids[0]}
+
+
+@router.delete("/api/students/{student_id}")
+async def delete_student_assignment(
+    student_id: str,
+    request: Request,
+    db: OrmSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Hard-delete a student (including locked students), all sessions/files, and log non-PII audit."""
+    if db.get(Student, student_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
+
+    confirm_id = str(request.query_params.get("confirm_student_id") or "").strip()
+    if not confirm_id:
+        try:
+            body_raw = await request.body()
+            if body_raw:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    confirm_id = str(parsed.get("confirm_student_id") or "").strip()
+        except Exception:
+            confirm_id = ""
+
+    if confirm_id != student_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "confirmation_mismatch",
+                "message": f"Type exact Student ID '{student_id}' to confirm permanent deletion.",
+            },
+        )
+
+    return hard_delete_student(
+        db,
+        student_id,
+        instructor="instructor",
+        uploads_dir=Path(load_identity_config().uploads_dir),
+        incidents_dir=Path(load_monitor_config().incidents_dir),
+    )
+
+
+@router.post("/api/students/bulk-delete")
+async def bulk_delete_students(
+    request: Request,
+    db: OrmSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Hard-delete multiple selected students atomically after typed ID confirmation."""
+    payload = await request.json()
+    raw_sids = payload.get("student_ids")
+    if not isinstance(raw_sids, list) or not raw_sids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="student_ids list is required.",
+        )
+    student_ids = list(dict.fromkeys(str(s).strip() for s in raw_sids if str(s).strip()))
+    if not student_ids:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="student_ids cannot be empty.")
+
+    raw_confirm_ids = payload.get("confirm_student_ids")
+    if isinstance(raw_confirm_ids, list):
+        typed_ids = [str(s).strip() for s in raw_confirm_ids if str(s).strip()]
+    else:
+        confirm_text = str(payload.get("confirm_text") or "")
+        import re as _re
+
+        typed_ids = [tok.strip() for tok in _re.split(r"[\s,;]+", confirm_text) if tok.strip()]
+
+    if set(typed_ids) != set(student_ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "confirmation_mismatch",
+                "message": f"Type all selected Student IDs to confirm bulk deletion: {', '.join(student_ids)}",
+            },
+        )
+
+    # Validate existence and ensure NO student has an in-progress session before deleting any.
+    active_conflicts: list[dict[str, str]] = []
+    for sid in student_ids:
+        if db.get(Student, sid) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{sid}' not found.")
+        active = (
+            db.query(Session)
+            .filter(Session.student_id == sid, Session.status == "active")
+            .first()
+        )
+        if active is not None:
+            active_conflicts.append({"student_id": sid, "active_session_id": active.id})
+
+    if active_conflicts:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Cannot delete a student after a session has started (audit logs exist).",
+            detail={
+                "code": "session_in_progress",
+                "message": "Session in progress. End it first.",
+                "active_students": active_conflicts,
+            },
         )
-    db.delete(student)
-    db.commit()
-    return {"status": "deleted", "student_id": student_id}
+
+    uploads_dir = Path(load_identity_config().uploads_dir)
+    incidents_dir = Path(load_monitor_config().incidents_dir)
+    deleted_results = [
+        hard_delete_student(
+            db,
+            sid,
+            instructor="instructor",
+            uploads_dir=uploads_dir,
+            incidents_dir=incidents_dir,
+        )
+        for sid in student_ids
+    ]
+    return {
+        "status": "deleted",
+        "deleted_count": len(deleted_results),
+        "student_ids": student_ids,
+        "sessions_deleted": sum(r["sessions_deleted"] for r in deleted_results),
+        "incidents_deleted": sum(r["incidents_deleted"] for r in deleted_results),
+        "files_deleted": sum(r["files_deleted"] for r in deleted_results),
+        "results": deleted_results,
+    }
+
+
+@router.get("/api/audit/deletions")
+def list_deletion_audit_logs(
+    limit: int = 100,
+    db: OrmSession = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Return privacy-safe deletion audit entries (newest first, instructor-only)."""
+    safe_limit = max(1, min(500, int(limit)))
+    rows = (
+        db.query(DeletionAuditLog)
+        .order_by(DeletionAuditLog.id.desc())
+        .limit(safe_limit)
+        .all()
+    )
+    return [
+        {
+            "id": row.id,
+            "timestamp": row.timestamp.isoformat() if row.timestamp else "",
+            "instructor": row.instructor,
+            "student_id": row.student_id,
+            "sessions_deleted": int(row.sessions_deleted or 0),
+            "incidents_deleted": int(row.incidents_deleted or 0),
+            "files_deleted": int(row.files_deleted or 0),
+            "termination_reason": row.termination_reason,
+        }
+        for row in rows
+    ]
 
 
 @router.post("/api/students/{student_id}/grant-reaccess", response_model=StudentAssignmentOut)

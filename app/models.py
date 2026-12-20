@@ -169,3 +169,18 @@ class Question(Base):
     concepts_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
 
     question_set: Mapped[QuestionSet] = relationship(back_populates="questions")
+
+
+class DeletionAuditLog(Base):
+    """Privacy-safe instructor deletion audit record (no names, photos, transcripts, or PII)."""
+
+    __tablename__ = "deletion_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    instructor: Mapped[str] = mapped_column(String(64), nullable=False, default="instructor")
+    student_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    sessions_deleted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    incidents_deleted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    files_deleted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    termination_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)

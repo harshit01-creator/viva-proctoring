@@ -261,12 +261,19 @@ def export_sessions_csv(
     risk: str | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
     question_set: str | None = Query(default=None),
+    student_id: str | None = Query(default=None),
     sort: str = Query(default="risk"),
     db: OrmSession = Depends(get_db),
 ) -> Response:
     """Export filtered and sorted session rows as a downloadable CSV."""
     rows = _build_filtered_session_summaries(
-        db, q=q, risk=risk, status_filter=status_filter, question_set=question_set, sort_by=sort
+        db,
+        q=q,
+        risk=risk,
+        status_filter=status_filter,
+        question_set=question_set,
+        sort_by=sort,
+        student_id_exact=student_id.strip() if (student_id and student_id.strip()) else None,
     )
     buf = io.StringIO()
     writer = csv.writer(buf)

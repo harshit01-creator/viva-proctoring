@@ -15,6 +15,7 @@ from app.report import (
     compute_overall_risk,
     load_report_config,
 )
+from tests.conftest import start_assigned_session
 
 
 @pytest.fixture()
@@ -45,10 +46,7 @@ def integrity_client(tmp_path: Path) -> Generator[TestClient, None, None]:
 
 def test_browser_event_types_grouping_and_totals(integrity_client: TestClient) -> None:
     """All 5 browser-integrity event types persist, group under browser_integrity, and aggregate totals."""
-    session_id = integrity_client.post(
-        "/session/start",
-        json={"student_id": "stu-bi-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    session_id = start_assigned_session(integrity_client, "stu-bi-1", "dbms-quick")["session_id"]
 
     events = [
         ("tab_switch", {"seconds_away": 4.25}),
@@ -118,10 +116,7 @@ def test_browser_risk_thresholds_from_risk_config(integrity_client: TestClient) 
     assert compute_overall_risk(3, cfg, browser_violation_count=3, browser_seconds_away=0.0) == "high"
 
     # End-to-end check: 1 violation > 30s away => high risk
-    s_long_away = integrity_client.post(
-        "/session/start",
-        json={"student_id": "stu-bi-long", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    s_long_away = start_assigned_session(integrity_client, "stu-bi-long", "dbms-quick")["session_id"]
     integrity_client.post(
         f"/session/{s_long_away}/event",
         json={"type": "tab_switch", "timestamp": "2026-12-19T18:01:00Z", "data": {"seconds_away": 31.5}},
@@ -132,10 +127,7 @@ def test_browser_risk_thresholds_from_risk_config(integrity_client: TestClient) 
     assert rep_long["overall_risk"] == "high"
 
     # End-to-end check: 2 quick violations (<=30s) => medium risk
-    s_med = integrity_client.post(
-        "/session/start",
-        json={"student_id": "stu-bi-med", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    s_med = start_assigned_session(integrity_client, "stu-bi-med", "dbms-quick")["session_id"]
     integrity_client.post(
         f"/session/{s_med}/event",
         json={"type": "window_blur", "timestamp": "2026-12-19T18:02:00Z", "data": {}},
@@ -159,10 +151,7 @@ def test_event_endpoint_rejects_unknown_session_404_and_unknown_type_422(
     )
     assert missing_resp.status_code == 404
 
-    session_id = integrity_client.post(
-        "/session/start",
-        json={"student_id": "stu-bi-val", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    session_id = start_assigned_session(integrity_client, "stu-bi-val", "dbms-quick")["session_id"]
 
     bad_type = integrity_client.post(
         f"/session/{session_id}/event",
@@ -181,10 +170,7 @@ def test_end_session_endpoint_and_report_access(integrity_client: TestClient) ->
     """POST /session/{id}/end marks session completed while preserving /report access and 404 checks."""
     assert integrity_client.post("/session/missing-sess/end").status_code == 404
 
-    session_id = integrity_client.post(
-        "/session/start",
-        json={"student_id": "stu-bi-end", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    session_id = start_assigned_session(integrity_client, "stu-bi-end", "dbms-quick")["session_id"]
 
     integrity_client.post(
         f"/session/{session_id}/event",
@@ -264,8 +250,19 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
         "cam-hidden-capture",
         "width: 1px; height: 1px",
         "class=\"self-preview\"",
+        'id="student-id"',
+        '<select id="question-set"',
     ):
         assert removed not in html
+
+    for readonly_hook in (
+        'id="access-code"',
+        'id="assigned-student-id"',
+        'id="assigned-student-name"',
+        'id="assigned-question-set"',
+        "/session/code/",
+    ):
+        assert readonly_hook in html
 
 
 def test_server_dev_mode_disables_strict_mode_without_exposing_to_student_ui(

@@ -13,6 +13,7 @@ from app.database import Base, get_db
 from app.flow import advance_flow, init_session_flow, load_questions_for_set, reset_flow_state
 from app.identity import IdentityConfig
 from app.main import create_app
+from tests.conftest import start_assigned_session
 from app.scorer import load_question_bank
 
 
@@ -105,13 +106,9 @@ def flow_client(tmp_path: Path) -> Generator[TestClient, None, None]:
 
 def test_post_answer_audio_and_followup_flow(flow_client: TestClient, tmp_path: Path) -> None:
     """POST /session/{id}/answer accepts audio upload (STT) or text and returns flow state."""
-    start_resp = flow_client.post(
-        "/session/start",
-        json={"student_id": "stu-flow-1", "question_set_id": "dbms-quick"},
-    )
-    assert start_resp.status_code == 200
-    session_id = start_resp.json()["session_id"]
-    assert "normalization" in start_resp.json()["first_question"].lower()
+    start_body = start_assigned_session(flow_client, "stu-flow-1", "dbms-quick")
+    session_id = start_body["session_id"]
+    assert "normalization" in start_body["first_question"].lower()
 
     # 1. Submit empty/weak text -> triggers follow-up on DBMS-01
     weak_resp = flow_client.post(

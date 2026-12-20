@@ -20,6 +20,7 @@ from app.main import create_app
 from app.monitor import reset_session_state
 from app.refinement import wait_for_refinements
 from app.scorer import communication_score, get_question_by_id
+from tests.conftest import start_assigned_session
 
 
 @pytest.fixture()
@@ -127,10 +128,7 @@ def test_indicator_is_instructor_only_and_never_changes_marks_or_risk(
     indicator_client: TestClient,
 ) -> None:
     """Indicator appears on /report, /report.html, and /dashboard only; absent from /answer and student HTML."""
-    sid = indicator_client.post(
-        "/session/start",
-        json={"student_id": "stu-ind-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    sid = start_assigned_session(indicator_client, "stu-ind-1", "dbms-quick")["session_id"]
 
     ans_resp = indicator_client.post(
         f"/session/{sid}/answer",

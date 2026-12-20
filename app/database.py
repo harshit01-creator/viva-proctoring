@@ -42,6 +42,34 @@ def init_db() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE sessions ADD COLUMN termination_reason VARCHAR(256)"
             )
+        if sess_cols and "access_code" not in sess_cols:
+            conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN access_code VARCHAR(16)")
+        if sess_cols and "session_token" not in sess_cols:
+            conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN session_token VARCHAR(128)")
+        if sess_cols and "question_order_json" not in sess_cols:
+            conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN question_order_json TEXT")
+
+        stu_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(students)").fetchall()]
+        if stu_cols and "question_set_id" not in stu_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE students ADD COLUMN question_set_id VARCHAR(64) NOT NULL DEFAULT 'dbms-quick'"
+            )
+        if stu_cols and "access_code" not in stu_cols:
+            conn.exec_driver_sql("ALTER TABLE students ADD COLUMN access_code VARCHAR(16)")
+        if stu_cols:
+            conn.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_students_access_code ON students (access_code)"
+            )
+        if stu_cols and "access_code_used" not in stu_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE students ADD COLUMN access_code_used BOOLEAN NOT NULL DEFAULT 0"
+            )
+        if stu_cols and "window_start" not in stu_cols:
+            conn.exec_driver_sql("ALTER TABLE students ADD COLUMN window_start DATETIME")
+        if stu_cols and "window_end" not in stu_cols:
+            conn.exec_driver_sql("ALTER TABLE students ADD COLUMN window_end DATETIME")
+        if stu_cols and "created_at" not in stu_cols:
+            conn.exec_driver_sql("ALTER TABLE students ADD COLUMN created_at DATETIME")
         inc_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(incidents)").fetchall()]
         if inc_cols and "latency_ms" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN latency_ms FLOAT")

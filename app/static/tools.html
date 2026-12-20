@@ -88,6 +88,7 @@
   <script>
     let mediaStream = null;
     let debugSessionId = null;
+    let debugSessionToken = "";
     let frameTimer = null;
     let frameInFlight = false;
     let currentMonitorCfg = null;
@@ -253,7 +254,11 @@
         const form = new FormData();
         form.append("frame", captured.blob, "debug.jpg");
         form.append("jpeg_quality", String(captured.jpegQuality));
-        const res = await fetch(`/session/${encodeURIComponent(debugSessionId)}/frame`, { method: "POST", body: form });
+        const res = await fetch(`/session/${encodeURIComponent(debugSessionId)}/frame`, {
+          method: "POST",
+          headers: debugSessionToken ? { "X-Session-Token": debugSessionToken } : {},
+          body: form,
+        });
         if (!res.ok) return;
         const data = await res.json();
         renderDebugOverlay(data.debug, data.latency_ms);
@@ -269,13 +274,11 @@
     }
 
     async function startDebugRun() {
-      const res = await fetch("/session/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ student_id: `debug-tools-${Date.now()}`, question_set_id: "dbms-quick" }),
-      });
+      const res = await fetch("/dashboard/tools/session", { method: "POST" });
       if (!res.ok) return;
-      debugSessionId = (await res.json()).session_id;
+      const started = await res.json();
+      debugSessionId = started.session_id;
+      debugSessionToken = started.session_token || "";
       document.getElementById("btn-start-dbg").disabled = true;
       document.getElementById("btn-stop-dbg").disabled = false;
       const ms = (currentMonitorCfg && currentMonitorCfg.frame_interval_ms) || 300;
@@ -286,8 +289,13 @@
       if (frameTimer) { clearInterval(frameTimer); frameTimer = null; }
       if (debugSessionId) {
         const sid = debugSessionId;
+        const tok = debugSessionToken;
         debugSessionId = null;
-        await fetch(`/session/${encodeURIComponent(sid)}/end`, { method: "POST" }).catch(() => {});
+        debugSessionToken = "";
+        await fetch(`/session/${encodeURIComponent(sid)}/end`, {
+          method: "POST",
+          headers: tok ? { "X-Session-Token": tok } : {},
+        }).catch(() => {});
       }
       document.getElementById("btn-start-dbg").disabled = false;
       document.getElementById("btn-stop-dbg").disabled = true;

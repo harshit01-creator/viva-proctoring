@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base, get_db
 from app.main import create_app
+from tests.conftest import assign_student_code, start_assigned_session
 
 
 @pytest.fixture()
@@ -70,9 +71,10 @@ def test_oversized_uploads_return_413(sec_client: TestClient) -> None:
     oversized = b"\x00" * (10 * 1024 * 1024 + 1024)
     face_bytes = Path("tests/assets/normal_face.jpg").read_bytes()
 
+    code_big = assign_student_code(sec_client, "stu-big", "dbms-quick")
     r_start = sec_client.post(
         "/session/start",
-        data={"student_id": "stu-big", "question_set_id": "dbms-quick"},
+        data={"access_code": code_big},
         files={
             "enrollment_photo": ("big.jpg", oversized, "image/jpeg"),
             "frame": ("face.jpg", face_bytes, "image/jpeg"),
@@ -80,10 +82,7 @@ def test_oversized_uploads_return_413(sec_client: TestClient) -> None:
     )
     assert r_start.status_code == 413
 
-    sid = sec_client.post(
-        "/session/start",
-        json={"student_id": "stu-sec-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    sid = start_assigned_session(sec_client, "stu-sec-1", "dbms-quick")["session_id"]
 
     r_frame = sec_client.post(
         f"/session/{sid}/frame",
@@ -105,9 +104,10 @@ def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> N
     txt_bytes = b"this is plain text, not media"
 
     # Non-image on /session/start
+    code_mime = assign_student_code(sec_client, "stu-mime", "dbms-quick")
     r_start_txt = sec_client.post(
         "/session/start",
-        data={"student_id": "stu-mime", "question_set_id": "dbms-quick"},
+        data={"access_code": code_mime},
         files={
             "enrollment_photo": ("notes.txt", txt_bytes, "text/plain"),
             "frame": ("face.jpg", face_bytes, "image/jpeg"),
@@ -116,9 +116,10 @@ def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> N
     assert r_start_txt.status_code == 415
 
     # Spoofed .jpg containing plain text
+    code_spoof = assign_student_code(sec_client, "stu-spoof", "dbms-quick")
     r_start_spoof = sec_client.post(
         "/session/start",
-        data={"student_id": "stu-spoof", "question_set_id": "dbms-quick"},
+        data={"access_code": code_spoof},
         files={
             "enrollment_photo": ("face.jpg", face_bytes, "image/jpeg"),
             "frame": ("fake.jpg", txt_bytes, "image/jpeg"),
@@ -126,10 +127,7 @@ def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> N
     )
     assert r_start_spoof.status_code == 415
 
-    sid = sec_client.post(
-        "/session/start",
-        json={"student_id": "stu-sec-2", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    sid = start_assigned_session(sec_client, "stu-sec-2", "dbms-quick")["session_id"]
 
     # Non-image on /frame
     r_frame_txt = sec_client.post(

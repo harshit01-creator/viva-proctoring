@@ -2,6 +2,7 @@
 
 import json
 import logging
+import secrets
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,9 +15,17 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
+from app.assignments import resolve_access_code_for_session
 from app.copied_indicator import evaluate_copied_indicator, has_cached_model_answer
 from app.database import get_db
-from app.flow import advance_flow, init_session_flow
+from app.flow import (
+    advance_flow,
+    get_expected_question_id,
+    get_session_question_order,
+    init_session_flow,
+    load_questions_for_set,
+    restore_session_flow,
+)
 from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, Session, Student
 from app.monitor import (
@@ -35,6 +44,7 @@ from app.report import (
     render_report_html,
 )
 from app.schemas import (
+    AccessCodeLookupResponse,
     AnswerSubmitRequest,
     AnswerSubmitResponse,
     FrameProcessResponse,
@@ -44,6 +54,7 @@ from app.schemas import (
     SessionReportResponse,
     SessionStartRequest,
     SessionStartResponse,
+    SessionStudentStatusResponse,
 )
 from app.scorer import communication_score, get_question_by_id, score_answer_initial
 from app.stt import SUPPORTED_AUDIO_FORMATS, transcribe_with_timing
@@ -287,39 +298,81 @@ def _save_upload_bytes(
     return dest
 
 
+@router.get("/code/{access_code}", response_model=AccessCodeLookupResponse)
+def lookup_assignment_by_code(
+    access_code: str,
+    db: OrmSession = Depends(get_db),
+) -> AccessCodeLookupResponse:
+    """Return read-only assignment metadata for a valid unused student access code."""
+    student = resolve_access_code_for_session(db, access_code)
+    questions = load_questions_for_set(student.question_set_id)
+    return AccessCodeLookupResponse(
+        access_code=str(student.access_code),
+        student_id=student.id,
+        name=student.name,
+        question_set_id=student.question_set_id,
+        question_count=len(questions),
+        has_enrollment_photo=bool(
+            student.enrollment_photo_path and Path(student.enrollment_photo_path).is_file()
+        ),
+        window_start=student.window_start.isoformat() if student.window_start else None,
+        window_end=student.window_end.isoformat() if student.window_end else None,
+    )
+
+
+def _detect_tamper_attempt(
+    student: Student,
+    sent_student_id: str | None,
+    sent_name: str | None,
+    sent_question_set_id: str | None,
+) -> dict[str, object] | None:
+    """Return tamper metadata if client attempted to override assigned ID, name, or paper."""
+    mismatches: dict[str, dict[str, str]] = {}
+    if sent_student_id and sent_student_id.strip() and sent_student_id.strip() != student.id:
+        mismatches["student_id"] = {"sent": sent_student_id.strip(), "assigned": student.id}
+    if sent_name and sent_name.strip() and sent_name.strip() != student.name:
+        mismatches["name"] = {"sent": sent_name.strip(), "assigned": student.name}
+    if (
+        sent_question_set_id
+        and sent_question_set_id.strip()
+        and sent_question_set_id.strip() != student.question_set_id
+    ):
+        mismatches["question_set_id"] = {
+            "sent": sent_question_set_id.strip(),
+            "assigned": student.question_set_id,
+        }
+    return mismatches or None
+
+
 @router.post("/start", response_model=SessionStartResponse)
 async def start_session(
     request: Request,
     db: OrmSession = Depends(get_db),
 ) -> SessionStartResponse:
-    """Start a viva session.
-
-    Supports multipart/form-data with enrollment_photo + webcam frame for live
-    identity verification (blocking the session on mismatch/invalid image), or
-    application/json for lightweight stub testing without photos.
-    """
+    """Start a viva session using a one-time access code (ignores client-sent ID/set overrides)."""
     content_type = request.headers.get("content-type", "").lower()
 
     if "multipart/form-data" in content_type:
         form = await request.form()
-        student_id = str(form.get("student_id", "")).strip()
-        question_set_id = str(form.get("question_set_id", "")).strip()
+        access_code = str(form.get("access_code", "")).strip()
+        sent_student_id = str(form.get("student_id") or "").strip() or None
+        sent_name = str(form.get("name") or "").strip() or None
+        sent_qset = str(form.get("question_set_id") or "").strip() or None
         enrollment_photo = form.get("enrollment_photo")
         frame_upload = form.get("frame")
 
-        if not student_id or not question_set_id:
+        if not access_code:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="student_id and question_set_id are required.",
+                detail="access_code is required.",
             )
-        _ensure_no_duplicate_active_session(db, student_id)
+        student = resolve_access_code_for_session(db, access_code)
+        _ensure_no_duplicate_active_session(db, student.id)
+        tamper_info = _detect_tamper_attempt(student, sent_student_id, sent_name, sent_qset)
 
-        prefer_roster = str(form.get("prefer_roster", "")).strip() == "1"
-        existing_student = db.get(Student, student_id)
         roster_photo_path = (
-            Path(existing_student.enrollment_photo_path)
-            if existing_student and existing_student.enrollment_photo_path
-            and Path(existing_student.enrollment_photo_path).is_file()
+            Path(student.enrollment_photo_path)
+            if student.enrollment_photo_path and Path(student.enrollment_photo_path).is_file()
             else None
         )
 
@@ -331,11 +384,12 @@ async def start_session(
         if roster_photo_path is None and not isinstance(enrollment_photo, StarletteUploadFile):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Both enrollment_photo and frame files are required when no roster photo exists.",
+                detail="Both enrollment_photo and frame files are required when no assignment photo exists.",
             )
 
         cfg = load_identity_config()
-        if roster_photo_path is not None and (prefer_roster or not isinstance(enrollment_photo, StarletteUploadFile)):
+        if roster_photo_path is not None:
+            # Server-side enforcement: always use instructor's assigned enrollment photo if present.
             enroll_path = roster_photo_path
         else:
             enroll_bytes = await _read_bounded_upload(enrollment_photo)
@@ -344,27 +398,50 @@ async def start_session(
                 enroll_bytes,
                 enrollment_photo.filename,
                 Path(cfg.uploads_dir),
-                f"{student_id}_{uuid4().hex[:8]}_enroll",
+                f"{student.id}_{uuid4().hex[:8]}_enroll",
                 default_suffix=".jpg",
             )
 
         frame_bytes = await _read_bounded_upload(frame_upload)
         frame_bgr = _validate_image_upload(frame_upload, frame_bytes)
         verify_res = verify_identity(frame_bgr, enroll_path, config=cfg)
-
         verified = bool(verify_res["verified"])
-        _ensure_student(db, student_id, enrollment_photo_path=enroll_path.as_posix())
+
+        session_id = str(uuid4())
+        session_token = secrets.token_urlsafe(32) if verified else ""
         now = datetime.now(timezone.utc)
+        first_q = init_session_flow(session_id, student.question_set_id) if verified else None
+        ordered_ids = get_session_question_order(session_id) if verified else []
+
         session = Session(
-            id=str(uuid4()),
-            student_id=student_id,
-            question_set_id=question_set_id,
+            id=session_id,
+            student_id=student.id,
+            question_set_id=student.question_set_id,
+            access_code=student.access_code,
+            session_token=session_token or None,
+            question_order_json=json.dumps(ordered_ids) if ordered_ids else None,
             status="active" if verified else "blocked",
             started_at=now,
             ended_at=None if verified else now,
             identity_verified=verified,
         )
         db.add(session)
+        if not student.enrollment_photo_path:
+            student.enrollment_photo_path = enroll_path.as_posix()
+        if verified:
+            student.access_code_used = True
+        if tamper_info is not None:
+            tamper_path = _save_incident_frame(frame_bgr, session_id, load_monitor_config().incidents_dir)
+            db.add(
+                Incident(
+                    session_id=session_id,
+                    type="tamper_attempt",
+                    timestamp=now.isoformat(),
+                    frame_path=tamper_path,
+                    data_json=json.dumps(tamper_info),
+                )
+            )
+            session.violation_count = 1
         db.commit()
 
         if not verified:
@@ -380,11 +457,15 @@ async def start_session(
                 },
             )
 
-        first_q = init_session_flow(session.id, session.question_set_id)
         return SessionStartResponse(
             session_id=session.id,
+            session_token=session_token,
+            student_id=student.id,
+            student_name=student.name,
+            question_set_id=student.question_set_id,
             identity_verified=True,
             first_question=first_q["question"] if first_q else STUB_FIRST_QUESTION,
+            first_question_id=first_q["q_id"] if first_q else "DBMS-01",
             distance=verify_res["distance"],
             threshold=verify_res["threshold"],
             status="active",
@@ -397,24 +478,55 @@ async def start_session(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=json.loads(exc.json()),
         ) from exc
-    _ensure_no_duplicate_active_session(db, payload.student_id)
-    _ensure_student(db, payload.student_id)
+
+    student = resolve_access_code_for_session(db, payload.access_code)
+    _ensure_no_duplicate_active_session(db, student.id)
+    tamper_info = _detect_tamper_attempt(
+        student, payload.student_id, payload.name, payload.question_set_id
+    )
+
+    session_id = str(uuid4())
+    session_token = secrets.token_urlsafe(32)
+    now = datetime.now(timezone.utc)
+    first_q = init_session_flow(session_id, student.question_set_id)
+    ordered_ids = get_session_question_order(session_id)
+
     session = Session(
-        id=str(uuid4()),
-        student_id=payload.student_id,
-        question_set_id=payload.question_set_id,
+        id=session_id,
+        student_id=student.id,
+        question_set_id=student.question_set_id,
+        access_code=student.access_code,
+        session_token=session_token,
+        question_order_json=json.dumps(ordered_ids),
         status="active",
-        started_at=datetime.now(timezone.utc),
+        started_at=now,
         ended_at=None,
         identity_verified=True,
     )
     db.add(session)
+    student.access_code_used = True
+    if tamper_info is not None:
+        db.add(
+            Incident(
+                session_id=session_id,
+                type="tamper_attempt",
+                timestamp=now.isoformat(),
+                frame_path=None,
+                data_json=json.dumps(tamper_info),
+            )
+        )
+        session.violation_count = 1
     db.commit()
-    first_q = init_session_flow(session.id, session.question_set_id)
+
     return SessionStartResponse(
         session_id=session.id,
-        identity_verified=session.identity_verified,
+        session_token=session_token,
+        student_id=student.id,
+        student_name=student.name,
+        question_set_id=student.question_set_id,
+        identity_verified=True,
         first_question=first_q["question"] if first_q else STUB_FIRST_QUESTION,
+        first_question_id=first_q["q_id"] if first_q else "DBMS-01",
     )
 
 
@@ -677,6 +789,38 @@ async def submit_session_answer(
         transcript = payload.transcript
         duration_seconds = payload.duration_seconds
 
+    if session.status == "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "session_finished", "message": "Viva session has already completed."},
+        )
+
+    if session.question_order_json and not get_session_question_order(session_id):
+        try:
+            ordered_qids = json.loads(session.question_order_json)
+        except json.JSONDecodeError:
+            ordered_qids = []
+        if ordered_qids:
+            prior_qids = [
+                row.question_id
+                for row in db.query(Answer)
+                .filter(Answer.session_id == session_id)
+                .order_by(Answer.id.asc())
+                .all()
+            ]
+            restore_session_flow(session_id, session.question_set_id, ordered_qids, prior_qids)
+
+    expected_qid, flow_done = get_expected_question_id(session_id, session.question_set_id)
+    if flow_done or (expected_qid is not None and question_id != expected_qid):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "wrong_question_order",
+                "message": f"Out-of-order or unauthorized question '{question_id}' (expected '{expected_qid}').",
+                "expected_question_id": expected_qid,
+            },
+        )
+
     question = get_question_by_id(question_id)
     if question is None:
         raise HTTPException(
@@ -770,6 +914,38 @@ def end_session(
         session.ended_at = datetime.now(timezone.utc)
         db.commit()
     return SessionEndResponse(status="ended")
+
+
+@router.get("/{session_id}/status", response_model=SessionStudentStatusResponse)
+def get_student_session_status(
+    session_id: str,
+    db: OrmSession = Depends(get_db),
+) -> SessionStudentStatusResponse:
+    """Return student-safe scoring/refinement status (no incidents, photos, or other students)."""
+    _get_session_or_404(db, session_id)
+    report_data = build_session_report(db, session_id)
+    safe_questions = [
+        {
+            "question_id": q.get("question_id", ""),
+            "question": q.get("question", ""),
+            "marks": q.get("marks", 0.0),
+            "concepts_covered": q.get("concepts_covered", []),
+            "concepts_missed": q.get("concepts_missed", []),
+            "comm_score": q.get("comm_score", 0.0),
+            "refinement_status": q.get("refinement_status", "finalized"),
+            "llm_refined": bool(q.get("llm_refined", False)),
+        }
+        for q in (report_data.get("per_question") or [])
+    ]
+    return SessionStudentStatusResponse(
+        session_id=session_id,
+        status=str(report_data["status"]),
+        refinement_status=str(report_data.get("refinement_status", "finalized")),
+        llm_refined=bool(report_data.get("llm_refined", False)),
+        llm_refined_answers=list(report_data.get("llm_refined_answers") or []),
+        subject_score_total=float(report_data.get("subject_score_total", 0.0)),
+        per_question=safe_questions,
+    )
 
 
 @router.get("/{session_id}/report", response_model=SessionReportResponse)

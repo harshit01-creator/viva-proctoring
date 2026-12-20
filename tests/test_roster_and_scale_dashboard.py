@@ -14,6 +14,7 @@ from app.identity import IdentityConfig
 from app.main import create_app
 from app.monitor import reset_session_state
 from scripts.import_roster import import_roster_csv
+from tests.conftest import assign_student_code, start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -50,34 +51,24 @@ def cohort_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker, I
 def test_empty_and_duplicate_active_student_id_rejected(
     cohort_client: tuple[TestClient, sessionmaker, IdentityConfig],
 ) -> None:
-    """Reject whitespace student_id (422) and duplicate active sessions (409), allow after /end."""
+    """Reject empty access code (422), duplicate student_id (409), duplicate active session (409), allow regen after /end."""
     client, _, _ = cohort_client
 
-    empty_resp = client.post(
-        "/session/start",
-        json={"student_id": "   ", "question_set_id": "dbms-quick"},
-    )
+    empty_resp = client.post("/session/start", json={"access_code": "   "})
     assert empty_resp.status_code == 422
 
-    first = client.post(
-        "/session/start",
-        json={"student_id": "22CS001", "question_set_id": "dbms-quick"},
-    )
+    code = assign_student_code(client, "22CS001", "dbms-quick")
+    first = client.post("/session/start", json={"access_code": code})
     assert first.status_code == 200
     sid = first.json()["session_id"]
 
-    dup = client.post(
-        "/session/start",
-        json={"student_id": "22CS001", "question_set_id": "dbms-quick"},
-    )
+    dup = client.post("/session/start", json={"access_code": code})
     assert dup.status_code == 409
     assert dup.json()["detail"]["code"] == "duplicate_active_session"
 
     client.post(f"/session/{sid}/end")
-    restarted = client.post(
-        "/session/start",
-        json={"student_id": "22CS001", "question_set_id": "dbms-quick"},
-    )
+    new_code = client.post("/api/students/22CS001/regenerate-code").json()["access_code"]
+    restarted = client.post("/session/start", json={"access_code": new_code})
     assert restarted.status_code == 200
 
 
@@ -101,11 +92,16 @@ def test_roster_import_selects_enrollment_photo_automatically(
     finally:
         db.close()
 
+    roster_code = next(
+        row["access_code"]
+        for row in client.get("/api/students").json()
+        if row["student_id"] == "22CS101"
+    )
     face_bytes = roster_photo.read_bytes()
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
         resp = client.post(
             "/session/start",
-            data={"student_id": "22CS101", "question_set_id": "dbms-quick", "prefer_roster": "1"},
+            data={"access_code": roster_code},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
     assert resp.status_code == 200
@@ -127,10 +123,7 @@ def test_dashboard_search_filter_sort_pagination_export_and_student_page(
     flagged_sid = None
     for idx in range(55):
         sid_str = f"ROLL-{idx:03d}"
-        s_resp = client.post(
-            "/session/start",
-            json={"student_id": sid_str, "question_set_id": "dbms-quick"},
-        ).json()["session_id"]
+        s_resp = start_assigned_session(client, sid_str, "dbms-quick")["session_id"]
         if idx == 12:
             flagged_sid = s_resp
             for ev_i, ev_t in enumerate(["tab_switch", "window_blur", "copy_paste_attempt"]):

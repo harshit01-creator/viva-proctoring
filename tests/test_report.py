@@ -15,6 +15,7 @@ from app.identity import IdentityConfig
 from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import ReportConfig, compute_overall_risk, render_report_html
+from tests.conftest import assign_student_code, start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -70,11 +71,12 @@ def test_end_to_end_viva_session_report_and_html(
     face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
     phone_bytes = (ASSETS_DIR / "phone.jpg").read_bytes()
 
-    # 1. Start session with real InsightFace photo verification.
+    # 1. Start session with real InsightFace photo verification via assigned access code.
+    code = assign_student_code(client, "stu-e2e-1", "dbms-quick", name="Student stu-e2e-1")
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
         start_resp = client.post(
             "/session/start",
-            data={"student_id": "stu-e2e-1", "question_set_id": "dbms-quick"},
+            data={"access_code": code},
             files={
                 "enrollment_photo": ("enroll.jpg", face_bytes, "image/jpeg"),
                 "frame": ("webcam.jpg", face_bytes, "image/jpeg"),
@@ -227,10 +229,7 @@ def test_unauthorized_object_grouping_for_phone_laptop_and_book(
 ) -> None:
     """cell_phone, laptop, and book preserve raw type while grouping under unauthorized_object."""
     client, _, _ = e2e_client
-    session_id = client.post(
-        "/session/start",
-        json={"student_id": "stu-grp-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    session_id = start_assigned_session(client, "stu-grp-1", "dbms-quick")["session_id"]
 
     for idx, flag_type in enumerate(("cell_phone", "laptop", "book", "gaze_away")):
         ev_resp = client.post(

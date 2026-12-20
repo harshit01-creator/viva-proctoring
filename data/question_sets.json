@@ -1,0 +1,22 @@
+{
+  "dbms-quick": {
+    "label": "DBMS Quick (2 questions)",
+    "questions": ["DBMS-01", "DBMS-02"],
+    "shuffle": false
+  },
+  "dbms-set-1": {
+    "label": "DBMS Set 1 (3 questions)",
+    "questions": ["DBMS-01", "DBMS-02", "DBMS-03"],
+    "shuffle": false
+  },
+  "dbms-core": {
+    "label": "DBMS Core (5 questions)",
+    "questions": ["DBMS-01", "DBMS-02", "DBMS-03", "DBMS-04", "DBMS-05"],
+    "shuffle": false
+  },
+  "dbms": {
+    "label": "DBMS Full (all 10 questions)",
+    "questions": null,
+    "shuffle": false
+  }
+}

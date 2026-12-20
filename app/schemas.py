@@ -12,17 +12,20 @@ class HealthResponse(BaseModel):
 
 
 class SessionStartRequest(BaseModel):
-    """Request payload to start a new viva session."""
+    """Request payload to start a new viva session via one-time access code."""
 
-    student_id: str = Field(..., min_length=1, description="Unique student identifier.")
-    question_set_id: str = Field(..., min_length=1, description="Question set identifier.")
+    access_code: str = Field(..., min_length=1, description="One-time student access code.")
+    # Optional spoofable fields kept only to detect and log tamper_attempt events server-side.
+    student_id: str | None = Field(default=None)
+    name: str | None = Field(default=None)
+    question_set_id: str | None = Field(default=None)
 
-    @field_validator("student_id", "question_set_id")
+    @field_validator("access_code")
     @classmethod
-    def _non_empty_stripped(cls, value: str) -> str:
-        cleaned = value.strip()
+    def _non_empty_code(cls, value: str) -> str:
+        cleaned = value.strip().upper()
         if not cleaned:
-            raise ValueError("Field cannot be empty or whitespace.")
+            raise ValueError("access_code cannot be empty or whitespace.")
         return cleaned
 
 
@@ -30,11 +33,69 @@ class SessionStartResponse(BaseModel):
     """Response payload returned after starting a viva session."""
 
     session_id: str
+    session_token: str = ""
+    student_id: str = ""
+    student_name: str = ""
+    question_set_id: str = ""
     identity_verified: bool
     first_question: str
+    first_question_id: str = "DBMS-01"
     distance: float | None = None
     threshold: float | None = None
     status: str = "active"
+
+
+class AccessCodeLookupResponse(BaseModel):
+    """Read-only assignment metadata returned to student when looking up an access code."""
+
+    access_code: str
+    student_id: str
+    name: str
+    question_set_id: str
+    question_count: int
+    has_enrollment_photo: bool
+    window_start: str | None = None
+    window_end: str | None = None
+
+
+class SessionStudentStatusResponse(BaseModel):
+    """Student-safe scoring refinement status without incidents, photos, or other students."""
+
+    session_id: str
+    status: str
+    refinement_status: str = "finalized"
+    llm_refined: bool = False
+    llm_refined_answers: list[str] = Field(default_factory=list)
+    subject_score_total: float = 0.0
+    per_question: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class StudentAssignmentOut(BaseModel):
+    """Instructor-facing student assignment row with access code and lock state."""
+
+    student_id: str
+    name: str
+    question_set_id: str
+    enrollment_photo_path: str | None = None
+    has_enrollment_photo: bool = False
+    access_code: str | None = None
+    access_code_used: bool = False
+    code_status: str = "unused"
+    window_start: str | None = None
+    window_end: str | None = None
+    locked: bool = False
+    lock_reason: str | None = None
+    session_status: str | None = None
+    latest_session_id: str | None = None
+
+
+class QuestionSetOut(BaseModel):
+    """Question set metadata."""
+
+    id: str
+    label: str
+    count: int
+    shuffle: bool = False
 
 
 class SessionEventRequest(BaseModel):

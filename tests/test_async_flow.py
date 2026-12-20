@@ -17,6 +17,7 @@ from app.flow import reset_flow_state
 from app.main import create_app
 from app.models import Answer as AnswerModel, Session as SessionModel
 from app.refinement import wait_for_refinements
+from tests.conftest import start_assigned_session
 from app.scorer import _get_language_tool, _get_minilm_model
 
 
@@ -57,12 +58,7 @@ def test_answer_returns_under_500ms_early_report_pending_and_final_marks_updated
 ) -> None:
     """POST /answer returns <500ms with pending_llm, early report says pending, background updates marks."""
     client, SessionMaker = async_client
-    start_resp = client.post(
-        "/session/start",
-        json={"student_id": "stu-async-1", "question_set_id": "dbms-quick"},
-    )
-    assert start_resp.status_code == 200
-    session_id = start_resp.json()["session_id"]
+    session_id = start_assigned_session(client, "stu-async-1", "dbms-quick")["session_id"]
 
     # First answer cleanly moves flow to DBMS-02.
     q1_resp = client.post(
@@ -201,10 +197,7 @@ def test_background_refinement_fallbacks_when_router_busy_or_llm_down(
     )
 
     # Case A: Router forces similarity_fallback.
-    s1 = client.post(
-        "/session/start",
-        json={"student_id": "stu-fb-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    s1 = start_assigned_session(client, "stu-fb-1", "DBMS-02,DBMS-01")["session_id"]
     with patch(
         "app.scorer.router.route_request",
         return_value={"routed_to": "similarity_fallback", "reasoning": "high load", "latency_ms": 0.1},
@@ -223,10 +216,7 @@ def test_background_refinement_fallbacks_when_router_busy_or_llm_down(
     assert rep1["subject_score_total"] == 3.0
 
     # Case B: Router says full_llm, but Ollama server raises ConnectionError.
-    s2 = client.post(
-        "/session/start",
-        json={"student_id": "stu-fb-2", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    s2 = start_assigned_session(client, "stu-fb-2", "DBMS-02,DBMS-01")["session_id"]
     with (
         patch(
             "app.scorer.router.route_request",

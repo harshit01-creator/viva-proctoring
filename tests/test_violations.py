@@ -13,6 +13,7 @@ from app.database import Base, get_db
 from app.main import create_app
 from app.models import Session as SessionModel
 from app.monitor import MonitorConfig, reset_session_state
+from tests.conftest import start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -55,10 +56,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
     assert risk_cfg["max_violations"] == 5
     assert risk_cfg["warn_at"] == 3
 
-    session_id = client.post(
-        "/session/start",
-        json={"student_id": "stu-viol-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    session_id = start_assigned_session(client, "stu-viol-1", "dbms-quick")["session_id"]
 
     # 1. Rapid repeat of same event type (<1.5s) is debounced and does not increment count.
     r1 = client.post(
@@ -159,10 +157,7 @@ def test_monitor_episode_counting_across_frames_clear_and_cooldown(
 ) -> None:
     """Continuous monitor flag counts once per episode; restarts after clear or 5s cooldown."""
     client, _, cfg = violation_client
-    session_id = client.post(
-        "/session/start",
-        json={"student_id": "stu-ep-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    session_id = start_assigned_session(client, "stu-ep-1", "dbms-quick")["session_id"]
 
     normal_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
     with patch("app.routers.session.load_monitor_config", return_value=cfg):

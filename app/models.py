@@ -9,13 +9,19 @@ from app.database import Base
 
 
 class Student(Base):
-    """Registered student record with reference enrollment photo path."""
+    """Registered student record with assigned paper, access code, and exam window."""
 
     __tablename__ = "students"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     enrollment_photo_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    question_set_id: Mapped[str] = mapped_column(String(64), nullable=False, default="dbms-quick")
+    access_code: Mapped[str | None] = mapped_column(String(16), nullable=True, unique=True, index=True)
+    access_code_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    window_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     sessions: Mapped[list["Session"]] = relationship(back_populates="student")
 
@@ -33,6 +39,9 @@ class Session(Base):
         index=True,
     )
     question_set_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    access_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    session_token: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    question_order_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

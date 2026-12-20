@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base, get_db
 from app.main import create_app
+from tests.conftest import start_assigned_session
 
 
 @pytest.fixture()
@@ -40,10 +41,7 @@ def dashboard_client(tmp_path: Path) -> Generator[TestClient, None, None]:
 
 def test_get_sessions_list_with_risk_and_status(dashboard_client: TestClient) -> None:
     """GET /sessions lists sessions with status, risk badge, scores, and incident counts."""
-    s1 = dashboard_client.post(
-        "/session/start",
-        json={"student_id": "stu-dash-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    s1 = start_assigned_session(dashboard_client, "stu-dash-1", "dbms-quick")["session_id"]
 
     dashboard_client.post(
         f"/session/{s1}/event",

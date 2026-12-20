@@ -19,6 +19,7 @@ from app.monitor import (
     process_frame_with_details,
     reset_session_state,
 )
+from tests.conftest import start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -182,11 +183,7 @@ def test_post_session_frame_endpoint_logs_incident(
 ) -> None:
     """POST /session/{id}/frame analyzes uploaded image and logs Incident in report."""
     client, cfg = monitor_client
-    start_resp = client.post(
-        "/session/start",
-        json={"student_id": "stu-mon-1", "question_set_id": "dbms"},
-    )
-    session_id = start_resp.json()["session_id"]
+    session_id = start_assigned_session(client, "stu-mon-1", "dbms")["session_id"]
 
     two_faces_bytes = (ASSETS_DIR / "two_faces.jpg").read_bytes()
     with patch("app.routers.session.load_monitor_config", return_value=cfg):
@@ -219,10 +216,7 @@ def test_debug_telemetry_per_class_and_multi_confirm(
             "multiple_faces_confirm_frames": 2,
         }
     )
-    session_id = client.post(
-        "/session/start",
-        json={"student_id": "stu-dbg-1", "question_set_id": "dbms"},
-    ).json()["session_id"]
+    session_id = start_assigned_session(client, "stu-dbg-1", "dbms")["session_id"]
 
     phone_bytes = (ASSETS_DIR / "phone.jpg").read_bytes()
     two_faces_bytes = (ASSETS_DIR / "two_faces.jpg").read_bytes()

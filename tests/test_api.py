@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base, get_db
 from app.main import create_app
+from tests.conftest import start_assigned_session
 
 
 @pytest.fixture()
@@ -47,13 +48,8 @@ def test_health_endpoint(client: TestClient) -> None:
 
 
 def test_start_session_stub(client: TestClient) -> None:
-    """POST /session/start creates a session and returns stubbed verification and question."""
-    response = client.post(
-        "/session/start",
-        json={"student_id": "stu-001", "question_set_id": "os-set-1"},
-    )
-    assert response.status_code == 200
-    body = response.json()
+    """POST /session/start creates a session via access code and returns verification and question."""
+    body = start_assigned_session(client, "stu-001", "os-set-1")
     assert isinstance(body["session_id"], str) and len(body["session_id"]) > 0
     assert body["identity_verified"] is True
     assert isinstance(body["first_question"], str) and len(body["first_question"]) > 0
@@ -61,11 +57,7 @@ def test_start_session_stub(client: TestClient) -> None:
 
 def test_log_session_event_stub(client: TestClient) -> None:
     """POST /session/{id}/event stores an incident and returns logged status."""
-    start_resp = client.post(
-        "/session/start",
-        json={"student_id": "stu-002", "question_set_id": "dbms-set-1"},
-    )
-    session_id = start_resp.json()["session_id"]
+    session_id = start_assigned_session(client, "stu-002", "dbms-set-1")["session_id"]
 
     event_resp = client.post(
         f"/session/{session_id}/event",
@@ -83,11 +75,7 @@ def test_log_session_event_stub(client: TestClient) -> None:
 
 def test_get_session_report_stub(client: TestClient) -> None:
     """GET /session/{id}/report returns consolidated report fields and logged incidents."""
-    start_resp = client.post(
-        "/session/start",
-        json={"student_id": "stu-003", "question_set_id": "cn-set-1"},
-    )
-    session_id = start_resp.json()["session_id"]
+    session_id = start_assigned_session(client, "stu-003", "cn-set-1")["session_id"]
 
     report_resp = client.get(f"/session/{session_id}/report")
     assert report_resp.status_code == 200

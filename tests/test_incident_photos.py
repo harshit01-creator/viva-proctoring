@@ -18,6 +18,7 @@ from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import BROWSER_INTEGRITY_TYPES, load_report_config
 from scripts.purge_incidents import purge_old_incident_photos
+from tests.conftest import start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -58,10 +59,7 @@ def test_browser_event_saves_snapshot_for_all_types_and_missing_shows_fallback(
     client, mon_cfg = photo_client
     face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
 
-    sid = client.post(
-        "/session/start",
-        json={"student_id": "stu-snap-1", "question_set_id": "dbms-quick"},
-    ).json()["session_id"]
+    sid = start_assigned_session(client, "stu-snap-1", "dbms-quick")["session_id"]
 
     with patch("app.routers.session.load_monitor_config", return_value=mon_cfg), patch(
         "app.routers.dashboard.load_monitor_config", return_value=mon_cfg
@@ -90,10 +88,7 @@ def test_browser_event_saves_snapshot_for_all_types_and_missing_shows_fallback(
             assert img_resp.headers["content-type"].startswith("image/jpeg")
 
         # Event without snapshot stores frame_path=None and displays "no photo available"
-        sid2 = client.post(
-            "/session/start",
-            json={"student_id": "stu-snap-2", "question_set_id": "dbms-quick"},
-        ).json()["session_id"]
+        sid2 = start_assigned_session(client, "stu-snap-2", "dbms-quick")["session_id"]
         no_snap = client.post(
             f"/session/{sid2}/event",
             json={"type": "window_blur", "timestamp": "2026-12-20T10:01:00Z", "data": {}},

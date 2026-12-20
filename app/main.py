@@ -25,6 +25,7 @@ from app.routers.config_routes import router as config_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.router_status import router as router_status_router
 from app.routers.session import router as session_router
+from app.routers.students import router as students_router
 from app.schemas import HealthResponse
 from app.scorer import _get_language_tool, _get_minilm_model, load_scorer_config
 from app.stt import _get_whisper_model
@@ -102,6 +103,7 @@ def create_app() -> FastAPI:
     application.include_router(session_router)
     application.include_router(router_status_router)
     application.include_router(dashboard_router)
+    application.include_router(students_router)
     application.include_router(config_router)
 
     static_dir = Path("app/static")

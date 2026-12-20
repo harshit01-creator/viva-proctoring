@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.database import Base, get_db
 from app.identity import IdentityConfig, verify_identity
 from app.main import create_app
+from tests.conftest import assign_student_code
 from app.models import Session as SessionModel
 
 
@@ -132,13 +133,16 @@ def test_session_start_multipart_verified_and_blocked(
     img_bytes = _make_blank_jpg_bytes()
     cfg = IdentityConfig(uploads_dir=str(tmp_path / "uploads"))
 
+    code1 = assign_student_code(client, "stu-id-1", "dbms")
+    code2 = assign_student_code(client, "stu-id-2", "dbms")
+
     with patch("app.routers.session.load_identity_config", return_value=cfg), patch(
         "app.routers.session.verify_identity",
         return_value={"verified": True, "distance": 0.12, "threshold": 0.60, "reason": "ok"},
     ):
         ok_resp = client.post(
             "/session/start",
-            data={"student_id": "stu-id-1", "question_set_id": "dbms"},
+            data={"access_code": code1},
             files={
                 "enrollment_photo": ("enroll.jpg", img_bytes, "image/jpeg"),
                 "frame": ("frame.jpg", img_bytes, "image/jpeg"),
@@ -156,7 +160,7 @@ def test_session_start_multipart_verified_and_blocked(
     ):
         blocked_resp = client.post(
             "/session/start",
-            data={"student_id": "stu-id-2", "question_set_id": "dbms"},
+            data={"access_code": code2},
             files={
                 "enrollment_photo": ("enroll.jpg", img_bytes, "image/jpeg"),
                 "frame": ("frame.jpg", img_bytes, "image/jpeg"),

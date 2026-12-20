@@ -7,26 +7,29 @@
   <style>
     body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; }
     header {
-      background: #0f172a; color: #fff; padding: 1rem 1.5rem;
+      background: #0f172a; color: #fff; padding: 0.7rem 1.25rem;
       display: flex; justify-content: space-between; align-items: center;
     }
     header a { color: #93c5fd; text-decoration: none; }
-    main { max-width: 1180px; margin: 1.25rem auto; padding: 0 1rem 2rem; display: grid; grid-template-columns: 1fr 1.15fr; gap: 1.25rem; }
+    main { max-width: 1180px; margin: 0.75rem auto; padding: 0 1rem 1rem; display: grid; grid-template-columns: 1fr 1.15fr; gap: 1rem; align-items: start; }
     @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1rem 1.2rem; }
-    .self-preview { position: fixed; right: 1rem; bottom: 1rem; width: 240px; height: 180px; z-index: 900; border-radius: 10px; overflow: hidden; background: #0f172a; border: 2px solid #cbd5e1; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25); transition: width 0.2s ease, height 0.2s ease; }
-    .self-preview.calibrating { width: 340px; height: 255px; border-color: #2563eb; }
-    .self-preview video { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0.85rem 1rem; }
+    .card h2 { margin: 0 0 0.55rem; font-size: 1.05rem; }
+    .card h3 { margin: 0.65rem 0 0.35rem; font-size: 0.95rem; }
+    .video-wrap { position: relative; width: 100%; height: clamp(185px, 28vh, 320px); background: #0f172a; border-radius: 8px; overflow: hidden; border: 2px solid #cbd5e1; transition: border-color 0.2s ease, height 0.2s ease; }
+    .video-wrap.calibrating { height: clamp(200px, 31vh, 340px); border-color: #2563eb; }
+    .video-wrap video { width: 100%; height: 100%; border-radius: 6px; background: #0f172a; object-fit: cover; display: block; transform: scaleX(-1); }
     .face-guide { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; pointer-events: none; }
-    .self-preview.calibrating .face-guide { display: flex; }
+    .video-wrap.calibrating .face-guide { display: flex; }
     .face-oval { width: 120px; height: 158px; border: 2.5px dashed rgba(147, 197, 253, 0.95); border-radius: 50%; }
-    .preview-badge { position: absolute; left: 0.45rem; bottom: 0.45rem; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.55rem; border-radius: 999px; background: rgba(15, 23, 42, 0.78); color: #f8fafc; font-size: 0.75rem; font-weight: 600; }
+    .preview-badge { position: absolute; left: 0.5rem; bottom: 0.5rem; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.55rem; border-radius: 999px; background: rgba(15, 23, 42, 0.78); color: #f8fafc; font-size: 0.75rem; font-weight: 600; }
     .cam-dot { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; display: inline-block; }
     .cam-dot.active { background: #16a34a; }
-    .calib-banner { display: none; margin-top: 0.55rem; padding: 0.55rem 0.8rem; border-radius: 8px; background: #dbeafe; border: 1px solid #93c5fd; color: #1e3a8a; font-weight: 700; font-size: 0.88rem; }
-    label { display: block; font-size: 0.85rem; font-weight: 600; margin-top: 0.7rem; }
-    input, select, textarea { width: 100%; padding: 0.45rem; margin-top: 0.25rem; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
-    button { margin-top: 0.75rem; background: #1d4ed8; color: #fff; border: none; padding: 0.5rem 0.9rem; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .calib-banner { display: none; margin-top: 0.45rem; padding: 0.45rem 0.7rem; border-radius: 8px; background: #dbeafe; border: 1px solid #93c5fd; color: #1e3a8a; font-weight: 700; font-size: 0.84rem; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+    label { display: block; font-size: 0.82rem; font-weight: 600; margin-top: 0.45rem; }
+    input, select, textarea { width: 100%; padding: 0.4rem; margin-top: 0.2rem; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    button { margin-top: 0.55rem; background: #1d4ed8; color: #fff; border: none; padding: 0.45rem 0.85rem; border-radius: 6px; cursor: pointer; font-weight: 600; }
     button.danger { background: #dc2626; }
     button.secondary { background: #475569; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -42,8 +45,8 @@
     .fs-lock-overlay h2 { margin: 0 0 0.75rem; font-size: 1.6rem; }
     .violation-flash { position: fixed; inset: 0; z-index: 9998; pointer-events: none; border: 10px solid rgba(220, 38, 38, 0.85); background: rgba(220, 38, 38, 0.14); opacity: 0; transition: opacity 0.12s ease-out; }
     .violation-flash.active { opacity: 1; }
-    .question-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 0.9rem; margin: 0.75rem 0; }
-    pre { background: #f1f5f9; padding: 0.65rem; border-radius: 6px; overflow-x: auto; font-size: 0.8rem; }
+    .question-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 0.7rem 0.85rem; margin: 0.45rem 0; }
+    pre { background: #f1f5f9; padding: 0.55rem; border-radius: 6px; overflow: auto; max-height: 155px; font-size: 0.78rem; margin: 0.35rem 0; }
   </style>
 </head>
 <body>
@@ -72,19 +75,34 @@
 
   <main>
     <section class="card">
-      <h2>1. Identity &amp; Camera Status</h2>
+      <h2>1. Webcam &amp; Identity Check</h2>
+      <div id="self-preview-box" class="video-wrap">
+        <video id="webcam" autoplay muted playsinline></video>
+        <div id="face-centering-guide" class="face-guide" aria-hidden="true">
+          <div class="face-oval"></div>
+        </div>
+        <div id="camera-indicator" class="preview-badge">
+          <span id="camera-dot" class="cam-dot"></span>
+          <span id="camera-indicator-text">Camera initializing...</span>
+        </div>
+      </div>
       <canvas id="snap-canvas" style="display:none;"></canvas>
       <div id="gaze-calibrating-banner" class="calib-banner">Look at the screen — center your face inside the outline (3 s)...</div>
 
-      <label for="student-id">Student ID (Roll Number, required)</label>
-      <input id="student-id" value="" placeholder="e.g. 22CS042" required />
-
-      <label for="question-set">Question Set</label>
-      <select id="question-set">
-        <option value="dbms-quick">dbms-quick (2 questions)</option>
-        <option value="dbms-set-1">dbms-set-1 (3 questions)</option>
-        <option value="dbms">dbms (all 10 questions)</option>
-      </select>
+      <div class="form-row">
+        <div>
+          <label for="student-id">Student ID (Roll No, required)</label>
+          <input id="student-id" value="" placeholder="e.g. 22CS042" required />
+        </div>
+        <div>
+          <label for="question-set">Question Set</label>
+          <select id="question-set">
+            <option value="dbms-quick">dbms-quick (2 questions)</option>
+            <option value="dbms-set-1">dbms-set-1 (3 questions)</option>
+            <option value="dbms">dbms (all 10 questions)</option>
+          </select>
+        </div>
+      </div>
 
       <label for="enroll-file">Enrollment Photo (leave empty to capture current webcam frame)</label>
       <input id="enroll-file" type="file" accept="image/*" />
@@ -93,13 +111,13 @@
         <button id="btn-start" type="button" onclick="startSession()">Start Session &amp; Verify Identity</button>
         <button id="btn-end" type="button" class="danger" onclick="endSession()" disabled>End Session</button>
       </div>
-      <div id="identity-status" style="margin-top:0.6rem;"></div>
+      <div id="identity-status" style="margin-top:0.45rem;"></div>
 
       <div class="integrity-bar">
         <span>State: <strong id="session-state-label">idle</strong> | Violations: <strong id="violation-counter">0 / 5</strong> <span id="violation-last-type" style="color:#64748b;font-weight:400;"></span></span>
       </div>
 
-      <h3 style="margin-top:1.1rem;" id="monitor-heading">Live Proctoring Feed (300 ms)</h3>
+      <h3 id="monitor-heading">Live Proctoring Feed (300 ms)</h3>
       <div id="live-flags"><span class="ok-pill">Monitor idle</span></div>
     </section>
 
@@ -107,7 +125,7 @@
       <h2>2. Viva Question &amp; Voice Answer</h2>
       <div class="question-box">
         <div id="q-meta" style="font-size:0.8rem;color:#1e40af;font-weight:700;">No active session</div>
-        <div id="q-text" style="font-size:1.05rem;margin-top:0.3rem;">Start a session to receive the first question.</div>
+        <div id="q-text" style="font-size:1.05rem;margin-top:0.25rem;">Start a session to receive the first question.</div>
       </div>
 
       <div>
@@ -116,24 +134,14 @@
       </div>
 
       <label for="text-fallback">Or Submit Text Transcript</label>
-      <textarea id="text-fallback" rows="3" placeholder="Optional typed transcript if testing without microphone..."></textarea>
+      <textarea id="text-fallback" rows="2" placeholder="Optional typed transcript if testing without microphone..."></textarea>
       <button id="btn-text" type="button" class="secondary" onclick="submitTextAnswer()" disabled>Submit Text Answer</button>
 
-      <h3 style="margin-top:1rem;">Last Evaluation Result</h3>
-      <div id="refinement-banner" style="margin-bottom:0.5rem;"></div>
+      <h3>Last Evaluation Result</h3>
+      <div id="refinement-banner" style="margin-bottom:0.4rem;"></div>
       <pre id="score-output">No answer submitted yet.</pre>
       <div id="report-link"></div>
     </section>
-    <div id="self-preview-box" class="self-preview">
-      <video id="webcam" autoplay muted playsinline></video>
-      <div id="face-centering-guide" class="face-guide" aria-hidden="true">
-        <div class="face-oval"></div>
-      </div>
-      <div id="camera-indicator" class="preview-badge">
-        <span id="camera-dot" class="cam-dot"></span>
-        <span id="camera-indicator-text">Camera initializing...</span>
-      </div>
-    </div>
   </main>
 
   <script>

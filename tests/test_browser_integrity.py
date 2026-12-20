@@ -239,15 +239,15 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
         "1500",
         "Camera active",
         "Look at the screen",
-        'id="self-preview-box"',
-        "width: 240px; height: 180px",
+        'id="self-preview-box" class="video-wrap"',
+        "clamp(185px, 28vh, 320px)",
         "transform: scaleX(-1)",
         "face-centering-guide",
         "face-oval",
     ):
         assert expected in html
 
-    # Single getUserMedia call feeds both the mirrored self-preview and frame capture.
+    # Single getUserMedia call feeds both the top mirrored preview and frame capture.
     assert html.count("getUserMedia") == 1
     assert '<video id="webcam" autoplay muted playsinline></video>' in html
 
@@ -263,6 +263,7 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
         "VIVA_DEV_MODE",
         "cam-hidden-capture",
         "width: 1px; height: 1px",
+        "class=\"self-preview\"",
     ):
         assert removed not in html
 

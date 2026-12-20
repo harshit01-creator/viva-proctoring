@@ -85,8 +85,9 @@ def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) 
     demo_html = demo_resp.text
     assert "https://cdn" not in demo_html.lower()
     assert demo_html.count("getUserMedia") == 1
-    assert 'id="self-preview-box"' in demo_html
-    assert "240px" in demo_html
+    assert 'id="self-preview-box" class="video-wrap"' in demo_html
+    assert "320px" in demo_html
+    assert "scaleX(-1)" in demo_html
     assert "/frame" in demo_html
     assert "/answer" in demo_html
     assert "/risk/config" in demo_html

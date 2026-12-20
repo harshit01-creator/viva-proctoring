@@ -72,10 +72,10 @@ def test_oversized_uploads_return_413(sec_client: TestClient) -> None:
     oversized = b"\x00" * (10 * 1024 * 1024 + 1024)
     face_bytes = Path("tests/assets/normal_face.jpg").read_bytes()
 
-    code_big = assign_student_code(sec_client, "stu-big", "dbms-quick")
+    assign_student_code(sec_client, "stu-big", "dbms-quick")
     r_start = sec_client.post(
         "/session/start",
-        data={"student_id": "stu-big", "access_code": code_big},
+        data={"student_id": "stu-big"},
         files={
             "enrollment_photo": ("big.jpg", oversized, "image/jpeg"),
             "frame": ("face.jpg", face_bytes, "image/jpeg"),
@@ -105,10 +105,10 @@ def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> N
     txt_bytes = b"this is plain text, not media"
 
     # Non-image on /session/start
-    code_mime = assign_student_code(sec_client, "stu-mime", "dbms-quick")
+    assign_student_code(sec_client, "stu-mime", "dbms-quick")
     r_start_txt = sec_client.post(
         "/session/start",
-        data={"student_id": "stu-mime", "access_code": code_mime},
+        data={"student_id": "stu-mime"},
         files={
             "enrollment_photo": ("notes.txt", txt_bytes, "text/plain"),
             "frame": ("face.jpg", face_bytes, "image/jpeg"),
@@ -117,10 +117,10 @@ def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> N
     assert r_start_txt.status_code == 415
 
     # Spoofed .jpg containing plain text
-    code_spoof = assign_student_code(sec_client, "stu-spoof", "dbms-quick")
+    assign_student_code(sec_client, "stu-spoof", "dbms-quick")
     r_start_spoof = sec_client.post(
         "/session/start",
-        data={"student_id": "stu-spoof", "access_code": code_spoof},
+        data={"student_id": "stu-spoof"},
         files={
             "enrollment_photo": ("face.jpg", face_bytes, "image/jpeg"),
             "frame": ("fake.jpg", txt_bytes, "image/jpeg"),

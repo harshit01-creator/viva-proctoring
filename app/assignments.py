@@ -1,13 +1,10 @@
-"""Student assignment management, hashed access codes, re-access attempts, and exam-window checks."""
+"""Student assignment management, ID-only session gating, re-access attempts, and exam windows."""
 
 from __future__ import annotations
 
 import csv
-import hashlib
-import hmac
 import io
-import re
-import secrets
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
@@ -18,132 +15,12 @@ from sqlalchemy.orm import Session as OrmSession
 from app.identity import validate_reference_face
 from app.models import AttemptGrant, Incident, Session, Student
 
-# Ambiguous characters (0/O, 1/I/L) excluded when auto-generating codes.
-ACCESS_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-ACCESS_CODE_DEFAULT_LENGTH = 8
-ACCESS_CODE_PATTERN = re.compile(r"^[A-Za-z0-9]{6,12}$")
-PBKDF2_ITERATIONS = 10_000
-
-
-def normalize_access_code(raw_code: str) -> str:
-    """Trim whitespace and normalize access code characters to uppercase."""
-    return raw_code.strip().upper()
-
-
-def validate_custom_access_code(raw_code: str) -> str:
-    """Validate instructor-chosen access code (6-12 alphanumeric characters)."""
-    cleaned = normalize_access_code(raw_code)
-    if not ACCESS_CODE_PATTERN.match(cleaned):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Access code must be 6 to 12 letters and digits only (no spaces or symbols).",
-        )
-    return cleaned
-
-
-def hash_access_code(plain_code: str) -> str:
-    """Hash an access code with a random 16-byte salt via PBKDF2-SHA256."""
-    normalized = normalize_access_code(plain_code)
-    salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256",
-        normalized.encode("utf-8"),
-        salt,
-        PBKDF2_ITERATIONS,
-    )
-    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
-
-
-def verify_access_code_hash(plain_code: str, stored_hash: str | None) -> bool:
-    """Constant-time verification of a candidate access code against a PBKDF2 hash."""
-    if not plain_code or not stored_hash or "$" not in stored_hash:
-        return False
-    parts = stored_hash.split("$")
-    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
-        return False
-    try:
-        iterations = int(parts[1])
-        salt = bytes.fromhex(parts[2])
-        expected = bytes.fromhex(parts[3])
-    except ValueError:
-        return False
-
-    normalized = normalize_access_code(plain_code)
-    actual = hashlib.pbkdf2_hmac(
-        "sha256",
-        normalized.encode("utf-8"),
-        salt,
-        iterations,
-    )
-    return hmac.compare_digest(actual, expected)
-
 
 def _as_utc(dt: datetime | None) -> datetime | None:
     """Normalize naive SQLite datetimes to UTC."""
     if dt is None:
         return None
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-
-def _is_active_unused_code_holder(stu: Student, now: datetime) -> bool:
-    """Return True if student currently holds an unconsumed, unrevoked, unexpired code."""
-    if not stu.access_code_hash or stu.access_code_used or stu.access_code_revoked:
-        return False
-    win_end = _as_utc(stu.window_end)
-    if win_end is not None and now > win_end:
-        return False
-    return True
-
-
-def ensure_code_unique_among_active(
-    db: OrmSession,
-    candidate_code: str,
-    exclude_student_id: str | None = None,
-) -> None:
-    """Reject custom/generated code with 409 if already active for another student."""
-    now = datetime.now(timezone.utc)
-    active_students = (
-        db.query(Student)
-        .filter(
-            Student.access_code_hash.isnot(None),
-            Student.access_code_used.is_(False),
-            Student.access_code_revoked.is_(False),
-        )
-        .all()
-    )
-    for stu in active_students:
-        if exclude_student_id is not None and stu.id == exclude_student_id:
-            continue
-        if not _is_active_unused_code_holder(stu, now):
-            continue
-        if verify_access_code_hash(candidate_code, stu.access_code_hash):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Access code is already in use by another active student.",
-            )
-
-
-def prepare_access_code(
-    db: OrmSession,
-    custom_code: str | None = None,
-    exclude_student_id: str | None = None,
-    length: int = ACCESS_CODE_DEFAULT_LENGTH,
-) -> tuple[str, str]:
-    """Validate or generate a unique access code and return (plaintext_once, pbkdf2_hash)."""
-    if custom_code is not None and custom_code.strip():
-        plain = validate_custom_access_code(custom_code)
-        ensure_code_unique_among_active(db, plain, exclude_student_id=exclude_student_id)
-        return plain, hash_access_code(plain)
-
-    safe_len = max(6, min(12, int(length)))
-    for _ in range(32):
-        candidate = "".join(secrets.choice(ACCESS_CODE_ALPHABET) for _ in range(safe_len))
-        try:
-            ensure_code_unique_among_active(db, candidate, exclude_student_id=exclude_student_id)
-            return candidate, hash_access_code(candidate)
-        except HTTPException:
-            continue
-    raise RuntimeError("Failed to generate a unique access code.")
 
 
 def has_student_started_session(db: OrmSession, student_id: str) -> bool:
@@ -157,7 +34,7 @@ def has_student_started_session(db: OrmSession, student_id: str) -> bool:
 
 
 def get_student_session_summary(db: OrmSession, student: Student) -> dict[str, Any]:
-    """Build instructor-facing metadata without ever exposing a stored plaintext access code."""
+    """Build instructor-facing student assignment metadata and attempt status."""
     latest_session = (
         db.query(Session)
         .filter(Session.student_id == student.id)
@@ -169,16 +46,16 @@ def get_student_session_summary(db: OrmSession, student: Student) -> dict[str, A
     win_end = _as_utc(student.window_end)
     expired_by_window = win_end is not None and now > win_end
 
-    if getattr(student, "access_code_revoked", False):
-        code_status = "revoked"
-    elif not getattr(student, "access_code_hash", None):
-        code_status = "none"
-    elif student.access_code_used:
-        code_status = "used"
+    if getattr(student, "face_locked", False):
+        attempt_status = "face_locked"
+    elif latest_session is not None and latest_session.status == "active":
+        attempt_status = "active"
+    elif bool(getattr(student, "attempt_used", False)):
+        attempt_status = "used"
     elif expired_by_window:
-        code_status = "expired"
+        attempt_status = "expired"
     else:
-        code_status = "unused"
+        attempt_status = "ready"
 
     grants = (
         db.query(AttemptGrant)
@@ -193,10 +70,8 @@ def get_student_session_summary(db: OrmSession, student: Student) -> dict[str, A
         "question_set_id": student.question_set_id,
         "enrollment_photo_path": student.enrollment_photo_path,
         "has_enrollment_photo": bool(student.enrollment_photo_path),
-        "access_code_set": bool(getattr(student, "access_code_hash", None)),
-        "access_code_used": bool(student.access_code_used),
-        "access_code_revoked": bool(getattr(student, "access_code_revoked", False)),
-        "code_status": code_status,
+        "attempt_used": bool(getattr(student, "attempt_used", False)),
+        "attempt_status": attempt_status,
         "max_attempts": int(getattr(student, "max_attempts", 2) or 2),
         "current_attempt_number": int(getattr(student, "current_attempt_number", 1) or 1),
         "failed_face_attempts": int(getattr(student, "failed_face_attempts", 0) or 0),
@@ -234,8 +109,6 @@ def _record_security_incident(
     data: dict[str, Any] | None = None,
 ) -> None:
     """Persist an auditable security/identity incident linked to student and/or session."""
-    import json
-
     db.add(
         Incident(
             session_id=session_id,
@@ -251,28 +124,27 @@ def _record_security_incident(
     db.commit()
 
 
-def resolve_student_and_access_code(
+def resolve_student_for_session_start(
     db: OrmSession,
     student_id: str,
-    access_code: str,
     *,
     log_failures: bool = True,
     now: datetime | None = None,
 ) -> Student:
-    """Validate Student ID + hashed access code pair, logging reuse_attempt or tamper_attempt."""
+    """Resolve an assigned student by ID only, enforcing face lock, window, and 1-session limit."""
     sid = student_id.strip()
-    norm_code = normalize_access_code(access_code)
-    if not sid or not norm_code:
+    if not sid:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={"code": "missing_credentials", "message": "Student ID and Access code are required."},
+            detail={"code": "missing_student_id", "message": "Student ID is required."},
         )
 
     student = db.get(Student, sid)
     if student is None:
+        # Generic error: do not disclose whether adjacent IDs exist.
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "unknown_student", "message": f"Unknown student ID '{sid}'."},
+            detail={"code": "id_not_found", "message": "ID not found"},
         )
 
     if getattr(student, "face_locked", False):
@@ -291,8 +163,8 @@ def resolve_student_and_access_code(
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
             detail={
-                "code": "expired_code",
-                "message": "Access code has expired (exam window has ended).",
+                "code": "window_ended",
+                "message": "Exam window has ended for this Student ID.",
             },
         )
     if win_start is not None and current_time < win_start:
@@ -319,27 +191,18 @@ def resolve_student_and_access_code(
                 session_id=latest_session.id,
                 attempt_number=student.current_attempt_number,
                 incident_type="reuse_attempt",
-                data={"reason": "duplicate_active_session_or_used_code", "attempt_number": student.current_attempt_number},
+                data={"reason": "duplicate_active_session", "attempt_number": student.current_attempt_number},
             )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
                 "code": "duplicate_active_session",
-                "message": "This access code has already been used. Ask your instructor.",
+                "message": "A session is already active or completed for this ID. Ask your instructor to grant re-access.",
                 "active_session_id": latest_session.id,
             },
         )
 
-    if getattr(student, "access_code_revoked", False):
-        raise HTTPException(
-            status_code=status.HTTP_410_GONE,
-            detail={
-                "code": "revoked_code",
-                "message": "This access code has been revoked. Ask your instructor.",
-            },
-        )
-
-    if student.access_code_used:
+    if bool(getattr(student, "attempt_used", False)):
         if log_failures:
             _record_security_incident(
                 db,
@@ -347,48 +210,14 @@ def resolve_student_and_access_code(
                 session_id=latest_session.id if latest_session is not None else None,
                 attempt_number=student.current_attempt_number,
                 incident_type="reuse_attempt",
-                data={"reason": "code_already_used", "attempt_number": student.current_attempt_number},
+                data={"reason": "attempt_already_used", "attempt_number": student.current_attempt_number},
             )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
-                "code": "used_code",
-                "message": "This access code has already been used. Ask your instructor.",
+                "code": "already_started",
+                "message": "A session has already been started for this ID. Ask your instructor to grant re-access.",
             },
-        )
-
-    if not verify_access_code_hash(norm_code, getattr(student, "access_code_hash", None)):
-        # Detect cross-student code substitution attempt as tamper_attempt.
-        other_active = (
-            db.query(Student)
-            .filter(
-                Student.id != student.id,
-                Student.access_code_hash.isnot(None),
-                Student.access_code_used.is_(False),
-                Student.access_code_revoked.is_(False),
-            )
-            .all()
-        )
-        matched_other = next(
-            (o.id for o in other_active if verify_access_code_hash(norm_code, o.access_code_hash)),
-            None,
-        )
-        if matched_other is not None and log_failures:
-            _record_security_incident(
-                db,
-                student_id=student.id,
-                session_id=latest_session.id if latest_session is not None else None,
-                attempt_number=student.current_attempt_number,
-                incident_type="tamper_attempt",
-                data={
-                    "reason": "submitted_code_for_another_student",
-                    "submitted_student_id": student.id,
-                    "target_student_id": matched_other,
-                },
-            )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "invalid_code", "message": "Invalid access code for this Student ID."},
         )
 
     return student
@@ -398,9 +227,8 @@ def grant_student_reaccess(
     db: OrmSession,
     student_id: str,
     reason: str,
-    custom_code: str | None = None,
-) -> tuple[Student, str]:
-    """Authorize a new attempt with a new hashed access code while keeping prior attempts intact."""
+) -> Student:
+    """Authorize a new numbered attempt while preserving all prior attempts and violations."""
     cleaned_reason = reason.strip()
     if not cleaned_reason:
         raise HTTPException(
@@ -410,7 +238,7 @@ def grant_student_reaccess(
 
     student = db.get(Student, student_id)
     if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ID not found")
 
     active = (
         db.query(Session)
@@ -434,12 +262,8 @@ def grant_student_reaccess(
             },
         )
 
-    plain_code, code_hash = prepare_access_code(db, custom_code=custom_code, exclude_student_id=student.id)
     student.current_attempt_number = curr_att + 1
-    student.access_code = None
-    student.access_code_hash = code_hash
-    student.access_code_used = False
-    student.access_code_revoked = False
+    student.attempt_used = False
     student.failed_face_attempts = 0
     student.face_locked = False
 
@@ -453,16 +277,15 @@ def grant_student_reaccess(
     )
     db.commit()
     db.refresh(student)
-    return student, plain_code
+    return student
 
 
 def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
-    """Upsert Student assignments from CSV stream with hashed access codes."""
+    """Upsert Student assignments from CSV stream (ID, name, question set, optional photo path)."""
     created = 0
     updated = 0
     skipped = 0
     locked_skipped = 0
-    issued_codes: list[dict[str, str]] = []
 
     reader = csv.DictReader(handle)
     for row in reader:
@@ -471,10 +294,12 @@ def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
             skipped += 1
             continue
         name = str(row.get("name") or f"Student {sid}").strip() or f"Student {sid}"
-        qset = str(row.get("question_set_id") or "dbms-quick").strip() or "dbms-quick"
+        qset = str(row.get("question_set_id") or "").strip()
+        if not qset:
+            skipped += 1
+            continue
         raw_photo = str(row.get("enrollment_photo_path") or "").strip()
         photo_path = raw_photo or None
-        raw_code = str(row.get("access_code") or "").strip() or None
 
         if photo_path is not None:
             face_check = validate_reference_face(Path(photo_path))
@@ -484,17 +309,13 @@ def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
 
         existing = db.get(Student, sid)
         if existing is None:
-            plain_code, code_hash = prepare_access_code(db, custom_code=raw_code)
             db.add(
                 Student(
                     id=sid,
                     name=name,
                     question_set_id=qset,
                     enrollment_photo_path=photo_path,
-                    access_code=None,
-                    access_code_hash=code_hash,
-                    access_code_used=False,
-                    access_code_revoked=False,
+                    attempt_used=False,
                     max_attempts=2,
                     current_attempt_number=1,
                     failed_face_attempts=0,
@@ -504,7 +325,6 @@ def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
             )
             db.flush()
             created += 1
-            issued_codes.append({"student_id": sid, "access_code": plain_code})
         elif has_student_started_session(db, sid):
             locked_skipped += 1
         else:
@@ -512,12 +332,6 @@ def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
             existing.question_set_id = qset
             if photo_path is not None:
                 existing.enrollment_photo_path = photo_path
-            if not existing.access_code_hash:
-                plain_code, code_hash = prepare_access_code(db, custom_code=raw_code, exclude_student_id=sid)
-                existing.access_code_hash = code_hash
-                existing.access_code_used = False
-                existing.access_code_revoked = False
-                issued_codes.append({"student_id": sid, "access_code": plain_code})
             updated += 1
 
     db.commit()
@@ -526,7 +340,6 @@ def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
         "updated": updated,
         "skipped": skipped,
         "locked_skipped": locked_skipped,
-        "issued_codes": issued_codes,
     }
 
 

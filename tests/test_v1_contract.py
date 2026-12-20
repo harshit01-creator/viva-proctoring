@@ -162,13 +162,14 @@ def test_v1_ps5_start_event_and_exact_report_contract(
         assert rj["flags"] == [{"type": "cell_phone", "timestamp": "2026-12-20T12:00:00Z"}]
         assert len(rj["details"]["transcripts"]) == 1
 
-    # Strict mode check: contract_mode=false rejects missing access code with 403
+    # Strict mode check: contract_mode=false enforces roster ID + face verification (unknown ID -> 404)
     with patch("app.routers.v1.load_report_config", return_value=ReportConfig(contract_mode=False)):
         strict = client.post(
             "/api/v1/session/start",
             json={"student_id": "22STRICT", "question_set_id": "dbms-quick"},
         )
-        assert strict.status_code == 403
+        assert strict.status_code == 404
+        assert strict.json()["detail"]["message"] == "ID not found"
 
 
 def test_v1_ps1_route_resource_status_and_scenarios(

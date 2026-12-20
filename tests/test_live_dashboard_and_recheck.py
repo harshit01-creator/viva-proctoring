@@ -66,7 +66,6 @@ def _create_student_and_start(
     *,
     student_id: str,
     name: str,
-    code: str,
     question_set_id: str = "dbms-quick",
     max_attempts: int = 2,
 ) -> tuple[str, dict]:
@@ -78,7 +77,6 @@ def _create_student_and_start(
                 "student_id": student_id,
                 "name": name,
                 "question_set_id": question_set_id,
-                "access_code": code,
                 "max_attempts": str(max_attempts),
             },
             files={"enrollment_photo": ("ref.jpg", face_bytes, "image/jpeg")},
@@ -91,7 +89,7 @@ def _create_student_and_start(
     ):
         start = client.post(
             "/session/start",
-            data={"student_id": student_id, "access_code": code},
+            data={"student_id": student_id},
             files={"frame": ("live.jpg", face_bytes, "image/jpeg")},
         )
         assert start.status_code == 200, start.text
@@ -185,7 +183,7 @@ def test_periodic_recheck_through_frame_endpoint_increments_violations(
     client, _, id_cfg, mon_cfg = live_client
     face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
     session_id, s_headers = _create_student_and_start(
-        client, id_cfg, student_id="22FRM01", name="Frame Recheck", code="FRM12345"
+        client, id_cfg, student_id="22FRM01", name="Frame Recheck"
     )
     risk_cfg = ReportConfig(face_recheck_interval_minutes=0.0, face_recheck_consecutive_failures=3)
     fake_inspection = {
@@ -235,7 +233,7 @@ def test_live_dashboard_ordering_student_history_and_auth_isolation(
 
     # Student 1 completes Attempt 1, then gets re-access for Attempt 2 (in progress)
     s1_attempt1, h1 = _create_student_and_start(
-        client, id_cfg, student_id="22LIVE01", name="Live One", code="LIVE1111", max_attempts=3
+        client, id_cfg, student_id="22LIVE01", name="Live One", max_attempts=3
     )
     ev = client.post(
         f"/session/{s1_attempt1}/event",
@@ -249,7 +247,7 @@ def test_live_dashboard_ordering_student_history_and_auth_isolation(
 
     # Student 2 completes AFTER Student 1 (so should appear first in recently_finished)
     s2_id, h2 = _create_student_and_start(
-        client, id_cfg, student_id="22LIVE02", name="Live Two", code="LIVE2222"
+        client, id_cfg, student_id="22LIVE02", name="Live Two"
     )
     end2 = client.post(f"/session/{s2_id}/end", headers=h2)
     assert end2.status_code == 200
@@ -262,10 +260,10 @@ def test_live_dashboard_ordering_student_history_and_auth_isolation(
         row2.ended_at = datetime.now(timezone.utc)
         db.commit()
 
-    # Reuse code Attempt -> logs reuse_attempt on 22LIVE01
+    # Reuse Attempt -> logs reuse_attempt on 22LIVE01
     reuse = client.post(
         "/session/start",
-        data={"student_id": "22LIVE01", "access_code": "LIVE1111"},
+        data={"student_id": "22LIVE01"},
         files={"frame": ("live.jpg", face_bytes, "image/jpeg")},
     )
     assert reuse.status_code == 409
@@ -273,7 +271,7 @@ def test_live_dashboard_ordering_student_history_and_auth_isolation(
     # Grant re-access and start Attempt 2 (remains active / in_progress)
     grant = client.post(
         "/api/students/22LIVE01/grant-reaccess",
-        json={"reason": "Mic dropped mid-viva", "access_code": "LIVE1112"},
+        json={"reason": "Mic dropped mid-viva"},
     )
     assert grant.status_code == 200
     with (
@@ -282,7 +280,7 @@ def test_live_dashboard_ordering_student_history_and_auth_isolation(
     ):
         s1_attempt2 = client.post(
             "/session/start",
-            data={"student_id": "22LIVE01", "access_code": "LIVE1112"},
+            data={"student_id": "22LIVE01"},
             files={"frame": ("live.jpg", face_bytes, "image/jpeg")},
         ).json()["session_id"]
 

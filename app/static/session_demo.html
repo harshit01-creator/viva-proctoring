@@ -89,17 +89,13 @@
       <canvas id="snap-canvas" style="display:none;"></canvas>
       <div id="gaze-calibrating-banner" class="calib-banner">Look at the screen — center your face inside the outline (3 s)...</div>
 
-      <div class="form-row" style="grid-template-columns: 1fr 1fr auto; align-items: end; gap: 0.5rem;">
+      <div class="form-row" style="grid-template-columns: 1fr auto; align-items: end; gap: 0.5rem;">
         <div>
           <label for="student-id">Student ID</label>
           <input id="student-id" value="" placeholder="e.g. 22CS042" autocomplete="off" required />
         </div>
         <div>
-          <label for="access-code">Access Code</label>
-          <input id="access-code" value="" placeholder="6-12 char code" autocomplete="off" style="text-transform:uppercase;font-family:ui-monospace,monospace;" required />
-        </div>
-        <div>
-          <button id="btn-lookup-code" type="button" class="secondary" onclick="lookupAccessCode()">Verify</button>
+          <button id="btn-lookup-id" type="button" class="secondary" onclick="lookupStudentId()">Verify ID</button>
         </div>
       </div>
 
@@ -498,47 +494,44 @@
       document.getElementById("assigned-attempt").textContent = "-";
     }
 
-    async function lookupAccessCode() {
+    async function lookupStudentId() {
       const studentId = document.getElementById("student-id").value.trim();
-      const code = document.getElementById("access-code").value.trim().toUpperCase();
-      document.getElementById("access-code").value = code;
       const statusDiv = document.getElementById("identity-status");
-      if (!studentId || !code) {
+      if (!studentId) {
         resetAssignmentReadonly();
-        statusDiv.innerHTML = `<span class="flag-pill">Student ID and Access code are required.</span>`;
+        statusDiv.innerHTML = `<span class="flag-pill">Student ID is required.</span>`;
         return null;
       }
       const res = await fetch("/session/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ student_id: studentId, access_code: code }),
+        body: JSON.stringify({ student_id: studentId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         resetAssignmentReadonly();
         const d = data.detail || data;
-        statusDiv.innerHTML = `<span class="flag-pill">${d.message || d || "Invalid Student ID or Access code."}</span>`;
+        statusDiv.innerHTML = `<span class="flag-pill">${d.message || d || "ID not found"}</span>`;
         return null;
       }
-      loadedAssignment = { ...data, access_code: code };
+      loadedAssignment = data;
       document.getElementById("assigned-student-name").textContent = data.name;
       document.getElementById("assigned-question-set").textContent = `${data.question_set_id} (${data.question_count} questions)`;
       document.getElementById("assigned-attempt").textContent = `${data.attempt_number} / ${data.max_attempts}`;
-      statusDiv.innerHTML = `<span class="ok-pill">Verified assignment — center your face in the preview and click Start Session.</span>`;
+      statusDiv.innerHTML = `<span class="ok-pill">ID verified — center your face in the preview and click Start Session.</span>`;
       return loadedAssignment;
     }
 
     async function startSession() {
       const studentId = document.getElementById("student-id").value.trim();
-      const code = document.getElementById("access-code").value.trim().toUpperCase();
       const statusDiv = document.getElementById("identity-status");
-      if (!studentId || !code) {
-        statusDiv.innerHTML = `<span class="flag-pill">Student ID and Access code are required.</span>`;
+      if (!studentId) {
+        statusDiv.innerHTML = `<span class="flag-pill">Student ID is required.</span>`;
         return;
       }
-      if (!loadedAssignment || loadedAssignment.student_id !== studentId || loadedAssignment.access_code !== code) {
-        const verifiedCode = await lookupAccessCode();
-        if (!verifiedCode) return;
+      if (!loadedAssignment || loadedAssignment.student_id !== studentId) {
+        const verifiedId = await lookupStudentId();
+        if (!verifiedId) return;
       }
 
       // Resume AudioContext, run one-time Sound check, and request fullscreen/keyboard lock on user click.
@@ -554,7 +547,6 @@
 
       const form = new FormData();
       form.append("student_id", studentId);
-      form.append("access_code", code);
       form.append("frame", webcamBlob, "webcam.jpg");
 
       const res = await fetch("/session/start", { method: "POST", body: form });
@@ -571,8 +563,7 @@
       sessionId = data.session_id;
       sessionToken = data.session_token || "";
       document.getElementById("student-id").disabled = true;
-      document.getElementById("access-code").disabled = true;
-      document.getElementById("btn-lookup-code").disabled = true;
+      document.getElementById("btn-lookup-id").disabled = true;
       violationCount = 0;
       hiddenStartedAt = null;
       hiddenSnapshotPromise = null;
@@ -975,10 +966,10 @@
     loadLiveConfig();
     const urlParams = new URLSearchParams(window.location.search);
     const urlSid = urlParams.get("student_id");
-    const urlCode = urlParams.get("code");
-    if (urlSid) document.getElementById("student-id").value = urlSid.trim();
-    if (urlCode) document.getElementById("access-code").value = urlCode.trim().toUpperCase();
-    if (urlSid && urlCode) lookupAccessCode();
+    if (urlSid) {
+      document.getElementById("student-id").value = urlSid.trim();
+      lookupStudentId();
+    }
   </script>
 </body>
 </html>

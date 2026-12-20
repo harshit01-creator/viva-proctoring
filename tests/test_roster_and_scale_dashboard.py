@@ -14,7 +14,7 @@ from app.identity import IdentityConfig
 from app.main import create_app
 from app.monitor import reset_session_state
 from scripts.import_roster import import_roster_csv
-from tests.conftest import assign_student_code, login_instructor, start_assigned_session
+from tests.conftest import assign_student, login_instructor, start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -58,15 +58,15 @@ def test_empty_and_duplicate_active_student_id_rejected(
 
     empty_resp = client.post(
         "/session/start",
-        data={"student_id": "   ", "access_code": "   "},
+        data={"student_id": "   "},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
     assert empty_resp.status_code == 422
 
-    code = assign_student_code(client, "22CS001", "dbms-quick")
+    assign_student(client, "22CS001", "dbms-quick")
     first = client.post(
         "/session/start",
-        data={"student_id": "22CS001", "access_code": code},
+        data={"student_id": "22CS001"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
     assert first.status_code == 200
@@ -74,20 +74,21 @@ def test_empty_and_duplicate_active_student_id_rejected(
 
     dup = client.post(
         "/session/start",
-        data={"student_id": "22CS001", "access_code": code},
+        data={"student_id": "22CS001"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
     assert dup.status_code == 409
     assert dup.json()["detail"]["code"] == "duplicate_active_session"
 
     client.post(f"/session/{sid}/end")
-    new_code = client.post(
+    reaccess = client.post(
         "/api/students/22CS001/grant-reaccess",
         json={"reason": "Clean retake check"},
-    ).json()["issued_access_code"]
+    )
+    assert reaccess.status_code == 200
     restarted = client.post(
         "/session/start",
-        data={"student_id": "22CS001", "access_code": new_code},
+        data={"student_id": "22CS001"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
     assert restarted.status_code == 200
@@ -103,7 +104,7 @@ def test_roster_import_selects_enrollment_photo_automatically(
     roster_photo = ASSETS_DIR / "normal_face.jpg"
     csv_file = tmp_path / "roster.csv"
     csv_file.write_text(
-        f"student_id,name,enrollment_photo_path\n22CS101,Asha Nair,{roster_photo.as_posix()}\n",
+        f"student_id,name,question_set_id,enrollment_photo_path\n22CS101,Asha Nair,dbms-quick,{roster_photo.as_posix()}\n",
         encoding="utf-8",
     )
 
@@ -114,12 +115,11 @@ def test_roster_import_selects_enrollment_photo_automatically(
     finally:
         db.close()
 
-    roster_code = client.post("/api/students/22CS101/regenerate-code").json()["issued_access_code"]
     face_bytes = roster_photo.read_bytes()
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
         resp = client.post(
             "/session/start",
-            data={"student_id": "22CS101", "access_code": roster_code},
+            data={"student_id": "22CS101"},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
     assert resp.status_code == 200

@@ -42,10 +42,13 @@ def init_db() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE sessions ADD COLUMN termination_reason VARCHAR(256)"
             )
-        if sess_cols and "access_code" not in sess_cols:
-            conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN access_code VARCHAR(16)")
         if sess_cols and "session_token" not in sess_cols:
             conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN session_token VARCHAR(128)")
+        if sess_cols and "access_code" in sess_cols:
+            try:
+                conn.exec_driver_sql("ALTER TABLE sessions DROP COLUMN access_code")
+            except Exception:
+                pass
         if sess_cols and "question_order_json" not in sess_cols:
             conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN question_order_json TEXT")
         if sess_cols and "attempt_number" not in sess_cols:
@@ -60,18 +63,20 @@ def init_db() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE students ADD COLUMN question_set_id VARCHAR(64) NOT NULL DEFAULT 'dbms-quick'"
             )
-        if stu_cols and "access_code" not in stu_cols:
-            conn.exec_driver_sql("ALTER TABLE students ADD COLUMN access_code VARCHAR(16)")
-        if stu_cols and "access_code_hash" not in stu_cols:
-            conn.exec_driver_sql("ALTER TABLE students ADD COLUMN access_code_hash VARCHAR(256)")
-        if stu_cols and "access_code_used" not in stu_cols:
+        if stu_cols and "attempt_used" not in stu_cols:
             conn.exec_driver_sql(
-                "ALTER TABLE students ADD COLUMN access_code_used BOOLEAN NOT NULL DEFAULT 0"
+                "ALTER TABLE students ADD COLUMN attempt_used BOOLEAN NOT NULL DEFAULT 0"
             )
-        if stu_cols and "access_code_revoked" not in stu_cols:
-            conn.exec_driver_sql(
-                "ALTER TABLE students ADD COLUMN access_code_revoked BOOLEAN NOT NULL DEFAULT 0"
-            )
+            if "access_code_used" in stu_cols:
+                conn.exec_driver_sql("UPDATE students SET attempt_used = access_code_used")
+        for legacy_col in ("access_code", "access_code_hash", "access_code_used", "access_code_revoked"):
+            if stu_cols and legacy_col in stu_cols:
+                try:
+                    if legacy_col == "access_code":
+                        conn.exec_driver_sql("DROP INDEX IF EXISTS ix_students_access_code")
+                    conn.exec_driver_sql(f"ALTER TABLE students DROP COLUMN {legacy_col}")
+                except Exception:
+                    pass
         if stu_cols and "max_attempts" not in stu_cols:
             conn.exec_driver_sql(
                 "ALTER TABLE students ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 2"

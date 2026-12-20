@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session as OrmSession
 
-from app.assignments import resolve_student_and_access_code
+from app.assignments import resolve_student_for_session_start
 from app.database import get_db
 from app.flow import get_expected_question_id, load_questions_for_set, restore_session_flow
 from app.identity import decode_image, load_identity_config, validate_reference_face, verify_identity
@@ -39,7 +39,6 @@ class V1SessionStartRequest(BaseModel):
     question_set_id: str = Field(..., min_length=1, max_length=64)
     enrollment_photo: str | None = Field(default=None, description="Optional base64 JPEG/PNG reference photo.")
     frame: str | None = Field(default=None, description="Optional base64 JPEG/PNG live webcam frame.")
-    access_code: str | None = Field(default=None, description="Required only when contract_mode=false.")
 
 
 class V1SessionStartResponse(BaseModel):
@@ -164,17 +163,7 @@ def v1_start_session(
     clean_qset = body.question_set_id.strip()
 
     if not risk_cfg.contract_mode:
-        if not body.access_code or not body.access_code.strip():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access code is required when contract_mode is disabled.",
-            )
-        student, _ = resolve_student_and_access_code(
-            db,
-            student_id=clean_sid,
-            access_code=body.access_code.strip(),
-            client_question_set_id=clean_qset,
-        )
+        student = resolve_student_for_session_start(db, clean_sid, log_failures=True)
         effective_qset = student.question_set_id or clean_qset
     else:
         student = db.get(Student, clean_sid)
@@ -216,7 +205,7 @@ def v1_start_session(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Identity verification failed under strict contract_mode=false.",
             )
-        student.access_code_used = True
+        student.attempt_used = True
 
     session_id = str(uuid.uuid4())
     session = SessionModel(

@@ -12,20 +12,19 @@ class HealthResponse(BaseModel):
 
 
 class SessionStartRequest(BaseModel):
-    """Request payload to start a new viva session via one-time access code."""
+    """Request payload to start a new viva session by Student ID."""
 
-    access_code: str = Field(..., min_length=1, description="One-time student access code.")
+    student_id: str = Field(..., min_length=1, description="Assigned Student ID.")
     # Optional spoofable fields kept only to detect and log tamper_attempt events server-side.
-    student_id: str | None = Field(default=None)
     name: str | None = Field(default=None)
     question_set_id: str | None = Field(default=None)
 
-    @field_validator("access_code")
+    @field_validator("student_id")
     @classmethod
-    def _non_empty_code(cls, value: str) -> str:
-        cleaned = value.strip().upper()
+    def _non_empty_id(cls, value: str) -> str:
+        cleaned = value.strip()
         if not cleaned:
-            raise ValueError("access_code cannot be empty or whitespace.")
+            raise ValueError("student_id cannot be empty or whitespace.")
         return cleaned
 
 
@@ -47,15 +46,17 @@ class SessionStartResponse(BaseModel):
     status: str = "active"
 
 
-class AccessCodeLookupRequest(BaseModel):
-    """Payload for two-field student lookup (Student ID + Access code)."""
+class StudentLookupRequest(BaseModel):
+    """Payload for ID-only student assignment lookup."""
 
     student_id: str = Field(..., min_length=1)
-    access_code: str = Field(..., min_length=1)
 
 
-class AccessCodeLookupResponse(BaseModel):
-    """Read-only assignment metadata returned to student after verifying ID and code."""
+AccessCodeLookupRequest = StudentLookupRequest
+
+
+class StudentLookupResponse(BaseModel):
+    """Read-only assignment metadata returned to student after verifying Student ID."""
 
     student_id: str
     name: str
@@ -65,6 +66,9 @@ class AccessCodeLookupResponse(BaseModel):
     max_attempts: int = 2
     window_start: str | None = None
     window_end: str | None = None
+
+
+AccessCodeLookupResponse = StudentLookupResponse
 
 
 class SessionStudentStatusResponse(BaseModel):
@@ -80,18 +84,15 @@ class SessionStudentStatusResponse(BaseModel):
 
 
 class StudentAssignmentOut(BaseModel):
-    """Instructor-facing student assignment row (never exposes stored plaintext code)."""
+    """Instructor-facing student assignment row."""
 
     student_id: str
     name: str
     question_set_id: str
     enrollment_photo_path: str | None = None
     has_enrollment_photo: bool = False
-    issued_access_code: str | None = None
-    access_code_set: bool = False
-    access_code_used: bool = False
-    access_code_revoked: bool = False
-    code_status: str = "unused"
+    attempt_used: bool = False
+    attempt_status: str = "ready"
     max_attempts: int = 2
     current_attempt_number: int = 1
     failed_face_attempts: int = 0

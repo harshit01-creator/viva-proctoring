@@ -136,11 +136,11 @@ def test_all_instructor_routes_require_login_and_reject_student_tokens(
                 assert resp.status_code == 200
                 assert 'action="/logout"' in resp.text
 
-        # Unauthenticated student client starts Session A & Session B cleanly via access codes
+        # Unauthenticated student client starts Session A & Session B cleanly by ID
         with TestClient(test_app) as stu_a, TestClient(test_app) as stu_b:
             start_a = stu_a.post(
                 "/session/start",
-                data={"student_id": "22AUTH-A", "access_code": s_a["issued_access_code"]},
+                data={"student_id": "22AUTH-A"},
                 files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
             ).json()
             sid_a = start_a["session_id"]
@@ -149,7 +149,7 @@ def test_all_instructor_routes_require_login_and_reject_student_tokens(
 
             start_b = stu_b.post(
                 "/session/start",
-                data={"student_id": "22AUTH-B", "access_code": s_b["issued_access_code"]},
+                data={"student_id": "22AUTH-B"},
                 files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
             ).json()
             sid_b = start_b["session_id"]

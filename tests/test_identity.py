@@ -134,8 +134,8 @@ def test_session_start_multipart_verified_and_blocked(
     img_bytes = _make_blank_jpg_bytes()
     cfg = IdentityConfig(uploads_dir=str(tmp_path / "uploads"))
 
-    code1 = assign_student_code(client, "stu-id-1", "dbms")
-    code2 = assign_student_code(client, "stu-id-2", "dbms")
+    assign_student_code(client, "stu-id-1", "dbms")
+    assign_student_code(client, "stu-id-2", "dbms")
 
     with patch("app.routers.session.load_identity_config", return_value=cfg), patch(
         "app.routers.session.verify_identity",
@@ -143,7 +143,7 @@ def test_session_start_multipart_verified_and_blocked(
     ):
         ok_resp = client.post(
             "/session/start",
-            data={"student_id": "stu-id-1", "access_code": code1},
+            data={"student_id": "stu-id-1"},
             files={"frame": ("frame.jpg", img_bytes, "image/jpeg")},
         )
     assert ok_resp.status_code == 200
@@ -158,7 +158,7 @@ def test_session_start_multipart_verified_and_blocked(
     ):
         blocked_resp = client.post(
             "/session/start",
-            data={"student_id": "stu-id-2", "access_code": code2},
+            data={"student_id": "stu-id-2"},
             files={"frame": ("frame.jpg", img_bytes, "image/jpeg")},
         )
     assert blocked_resp.status_code == 403

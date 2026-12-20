@@ -15,7 +15,6 @@ from app.assignments import (
     grant_student_reaccess,
     has_student_started_session,
     import_roster_csv_text,
-    prepare_access_code,
 )
 from app.auth import require_instructor
 from app.database import get_db
@@ -141,7 +140,7 @@ async def create_student_assignment(
     request: Request,
     db: OrmSession = Depends(get_db),
 ) -> StudentAssignmentOut:
-    """Create a student assignment with required 1-face reference photo and hashed access code."""
+    """Create a student assignment with required 1-face reference photo."""
     content_type = request.headers.get("content-type", "").lower()
     if "multipart/form-data" not in content_type:
         raise HTTPException(
@@ -153,7 +152,6 @@ async def create_student_assignment(
     student_id = str(form.get("student_id") or "").strip()
     name = str(form.get("name") or "").strip()
     question_set_id = str(form.get("question_set_id") or "dbms-quick").strip() or "dbms-quick"
-    custom_code = str(form.get("access_code") or "").strip() or None
     window_start_raw = str(form.get("window_start") or "")
     window_end_raw = str(form.get("window_end") or "")
     raw_max_attempts = str(form.get("max_attempts") or "2").strip()
@@ -195,17 +193,13 @@ async def create_student_assignment(
         photo_upload if hasattr(photo_upload, "file") else None,
         student_id,
     )
-    plain_code, code_hash = prepare_access_code(db, custom_code=custom_code)
 
     student = Student(
         id=student_id,
         name=name,
         question_set_id=question_set_id,
         enrollment_photo_path=enrollment_photo_path,
-        access_code=None,
-        access_code_hash=code_hash,
-        access_code_used=False,
-        access_code_revoked=False,
+        attempt_used=False,
         max_attempts=max_attempts,
         current_attempt_number=1,
         failed_face_attempts=0,
@@ -218,9 +212,7 @@ async def create_student_assignment(
     db.commit()
     db.refresh(student)
 
-    summary = get_student_session_summary(db, student)
-    summary["issued_access_code"] = plain_code
-    return StudentAssignmentOut.model_validate(summary)
+    return StudentAssignmentOut.model_validate(get_student_session_summary(db, student))
 
 
 @router.put("/api/students/{student_id}", response_model=StudentAssignmentOut)
@@ -338,97 +330,21 @@ def delete_student_assignment(student_id: str, db: OrmSession = Depends(get_db))
     return {"status": "deleted", "student_id": student_id}
 
 
-async def _set_or_regen_code_impl(
-    student_id: str,
-    custom_code: str | None,
-    db: OrmSession,
-) -> StudentAssignmentOut:
-    student = db.get(Student, student_id)
-    if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
-    if db.query(Session.id).filter(Session.student_id == student.id, Session.status == "active").first() is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Cannot change access code while a session is active.",
-        )
-    if student.access_code_used:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This attempt's code was already used. Use 'Grant re-access' to issue a new attempt.",
-        )
-    plain_code, code_hash = prepare_access_code(db, custom_code=custom_code, exclude_student_id=student.id)
-    student.access_code = None
-    student.access_code_hash = code_hash
-    student.access_code_revoked = False
-    db.commit()
-    db.refresh(student)
-    summary = get_student_session_summary(db, student)
-    summary["issued_access_code"] = plain_code
-    return StudentAssignmentOut.model_validate(summary)
-
-
-@router.post("/api/students/{student_id}/set-code", response_model=StudentAssignmentOut)
-async def set_student_access_code(
-    student_id: str,
-    request: Request,
-    db: OrmSession = Depends(get_db),
-) -> StudentAssignmentOut:
-    """Set an instructor-chosen custom access code (6-12 alnum) for the current unused attempt."""
-    payload = await request.json()
-    raw_code = str(payload.get("access_code") or "").strip()
-    if not raw_code:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="access_code is required for set-code.",
-        )
-    return await _set_or_regen_code_impl(student_id, raw_code, db)
-
-
-@router.post("/api/students/{student_id}/regenerate-code", response_model=StudentAssignmentOut)
-async def regenerate_student_access_code(
-    student_id: str,
-    db: OrmSession = Depends(get_db),
-) -> StudentAssignmentOut:
-    """Generate a new random hashed access code for the current unused attempt."""
-    return await _set_or_regen_code_impl(student_id, None, db)
-
-
-@router.post("/api/students/{student_id}/revoke-code", response_model=StudentAssignmentOut)
-def revoke_student_access_code(
-    student_id: str,
-    db: OrmSession = Depends(get_db),
-) -> StudentAssignmentOut:
-    """Revoke the current access code so it can no longer be used."""
-    student = db.get(Student, student_id)
-    if student is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
-    student.access_code = None
-    student.access_code_hash = None
-    student.access_code_revoked = True
-    db.commit()
-    db.refresh(student)
-    return StudentAssignmentOut.model_validate(get_student_session_summary(db, student))
-
-
 @router.post("/api/students/{student_id}/grant-reaccess", response_model=StudentAssignmentOut)
 async def grant_reaccess_endpoint(
     student_id: str,
     request: Request,
     db: OrmSession = Depends(get_db),
 ) -> StudentAssignmentOut:
-    """Grant an additional numbered attempt with a mandatory reason and new hashed code."""
+    """Grant an additional numbered attempt with a mandatory reason."""
     payload = await request.json()
     reason = str(payload.get("reason") or "")
-    custom_code = str(payload.get("access_code") or "").strip() or None
-    student, plain_code = grant_student_reaccess(
+    student = grant_student_reaccess(
         db,
         student_id=student_id,
         reason=reason,
-        custom_code=custom_code,
     )
-    summary = get_student_session_summary(db, student)
-    summary["issued_access_code"] = plain_code
-    return StudentAssignmentOut.model_validate(summary)
+    return StudentAssignmentOut.model_validate(get_student_session_summary(db, student))
 
 
 @router.post("/api/students/{student_id}/unlock", response_model=StudentAssignmentOut)

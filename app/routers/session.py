@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from app.assignments import resolve_student_and_access_code
+from app.assignments import resolve_student_for_session_start
 from app.auth import require_instructor, require_student_session
 from app.copied_indicator import evaluate_copied_indicator, has_cached_model_answer
 from app.database import get_db
@@ -49,8 +49,6 @@ from app.report import (
     render_report_html,
 )
 from app.schemas import (
-    AccessCodeLookupRequest,
-    AccessCodeLookupResponse,
     AnswerSubmitRequest,
     AnswerSubmitResponse,
     FrameProcessResponse,
@@ -61,6 +59,8 @@ from app.schemas import (
     SessionStartRequest,
     SessionStartResponse,
     SessionStudentStatusResponse,
+    StudentLookupRequest,
+    StudentLookupResponse,
 )
 from app.scorer import communication_score, get_question_by_id, score_answer_initial
 from app.stt import SUPPORTED_AUDIO_FORMATS, save_answer_wav, transcribe_with_timing
@@ -303,17 +303,17 @@ def _save_upload_bytes(
     return dest
 
 
-@router.post("/lookup", response_model=AccessCodeLookupResponse)
-def lookup_assignment_by_id_and_code(
-    payload: AccessCodeLookupRequest,
+@router.post("/lookup", response_model=StudentLookupResponse)
+def lookup_assignment_by_id(
+    payload: StudentLookupRequest,
     db: OrmSession = Depends(get_db),
-) -> AccessCodeLookupResponse:
-    """Validate Student ID + hashed access code and return read-only assignment metadata."""
-    student = resolve_student_and_access_code(
-        db, payload.student_id, payload.access_code, log_failures=True
+) -> StudentLookupResponse:
+    """Validate Student ID and return read-only assignment metadata."""
+    student = resolve_student_for_session_start(
+        db, payload.student_id, log_failures=False
     )
     questions = load_questions_for_set(student.question_set_id)
-    return AccessCodeLookupResponse(
+    return StudentLookupResponse(
         student_id=student.id,
         name=student.name,
         question_set_id=student.question_set_id,
@@ -361,18 +361,17 @@ async def start_session(
     request: Request,
     db: OrmSession = Depends(get_db),
 ) -> SessionStartResponse:
-    """Verify student_id + hashed access code + live face match against reference photo before starting."""
+    """Verify student_id + live face match against instructor reference photo before starting."""
     content_type = request.headers.get("content-type", "").lower()
     if "multipart/form-data" not in content_type:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="multipart/form-data with student_id, access_code, and webcam frame is required.",
+            detail="multipart/form-data with student_id and webcam frame is required.",
         )
 
     form = await request.form()
     student_id = str(form.get("student_id") or "").strip()
-    access_code = str(form.get("access_code") or "").strip()
-    sent_name = str(form.get("name") or "").strip() or None
+    sent_name = str(form.get("name") or form.get("student_name") or "").strip() or None
     sent_qset = str(form.get("question_set_id") or "").strip() or None
     sent_attempt = str(form.get("attempt_number") or "").strip() or None
     enrollment_photo = form.get("enrollment_photo")
@@ -391,7 +390,7 @@ async def start_session(
     frame_bytes = await _read_bounded_upload(frame_upload)
     frame_bgr = _validate_image_upload(frame_upload, frame_bytes)
 
-    student = resolve_student_and_access_code(db, student_id, access_code, log_failures=True)
+    student = resolve_student_for_session_start(db, student_id, log_failures=True)
     _ensure_no_duplicate_active_session(db, student.id)
     tamper_info = _detect_tamper_attempt(student, sent_name, sent_qset, sent_attempt)
 
@@ -469,7 +468,6 @@ async def start_session(
         student_id=student.id,
         question_set_id=student.question_set_id,
         attempt_number=attempt_num,
-        access_code=None,
         session_token=session_token,
         question_order_json=json.dumps(ordered_ids) if ordered_ids else None,
         status="active",
@@ -478,7 +476,7 @@ async def start_session(
         identity_verified=True,
     )
     db.add(session)
-    student.access_code_used = True
+    student.attempt_used = True
     student.failed_face_attempts = 0
     if tamper_info is not None:
         tamper_path = _save_incident_frame(frame_bgr, session_id, load_monitor_config().incidents_dir)

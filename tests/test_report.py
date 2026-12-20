@@ -72,12 +72,12 @@ def test_end_to_end_viva_session_report_and_html(
     face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
     phone_bytes = (ASSETS_DIR / "phone.jpg").read_bytes()
 
-    # 1. Start session with real InsightFace photo verification via assigned access code.
-    code = assign_student_code(client, "stu-e2e-1", "dbms-quick", name="Student stu-e2e-1")
+    # 1. Start session with real InsightFace photo verification by Student ID.
+    assign_student_code(client, "stu-e2e-1", "dbms-quick", name="Student stu-e2e-1")
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
         start_resp = client.post(
             "/session/start",
-            data={"student_id": "stu-e2e-1", "access_code": code},
+            data={"student_id": "stu-e2e-1"},
             files={"frame": ("webcam.jpg", face_bytes, "image/jpeg")},
         )
     assert start_resp.status_code == 200

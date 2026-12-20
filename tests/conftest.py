@@ -1,4 +1,4 @@
-"""Shared pytest fixtures and helpers for authenticated instructor and coded student sessions."""
+"""Shared pytest fixtures and helpers for authenticated instructor and ID-gated student sessions."""
 
 from __future__ import annotations
 
@@ -34,33 +34,29 @@ def login_instructor(
     return client
 
 
-def assign_student_code(
+def assign_student(
     client: TestClient,
     student_id: str,
     question_set_id: str = "dbms-quick",
     name: str | None = None,
-    custom_code: str | None = None,
 ) -> str:
-    """Create a student assignment via /api/students with valid 1-face photo and return issued code."""
+    """Create a student assignment via /api/students with valid 1-face photo and return student_id."""
     data: dict[str, str] = {
         "student_id": student_id,
         "name": name or f"Student {student_id}",
         "question_set_id": question_set_id,
     }
-    if custom_code:
-        data["access_code"] = custom_code
     resp = client.post(
         "/api/students",
         data=data,
         files={"enrollment_photo": ("enroll.jpg", DEFAULT_FACE_BYTES, "image/jpeg")},
     )
-    if resp.status_code == 201:
-        return str(resp.json()["issued_access_code"])
-    if resp.status_code == 409:
-        regen = client.post(f"/api/students/{student_id}/regenerate-code")
-        if regen.status_code == 200:
-            return str(regen.json()["issued_access_code"])
-    raise AssertionError(f"Failed to assign access code for {student_id}: {resp.status_code} {resp.text}")
+    if resp.status_code in (201, 409):
+        return student_id
+    raise AssertionError(f"Failed to assign student {student_id}: {resp.status_code} {resp.text}")
+
+
+assign_student_code = assign_student
 
 
 def start_assigned_session(
@@ -69,8 +65,8 @@ def start_assigned_session(
     question_set_id: str = "dbms-quick",
     name: str | None = None,
 ) -> dict[str, Any]:
-    """Assign student with reference photo, verify matching live frame, and return session payload."""
-    code = assign_student_code(
+    """Assign student with reference photo, verify matching live frame by ID, and return session payload."""
+    assign_student(
         client,
         student_id=student_id,
         question_set_id=question_set_id,
@@ -78,7 +74,7 @@ def start_assigned_session(
     )
     resp = client.post(
         "/session/start",
-        data={"student_id": student_id, "access_code": code},
+        data={"student_id": student_id},
         files={"frame": ("cam.jpg", DEFAULT_FACE_BYTES, "image/jpeg")},
     )
     assert resp.status_code == 200, f"Unexpected start failure: {resp.status_code} {resp.text}"

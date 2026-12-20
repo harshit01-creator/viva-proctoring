@@ -162,14 +162,32 @@
     <section class="card">
       <h2>
         <span>Assigned Students, Attempt Tracking &amp; Locks</span>
-        <div class="no-print" style="display:flex;gap:0.5rem;">
+        <div class="no-print" style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+          <button type="button" class="secondary" onclick="previewBulkAssign('single', 'set-1')">Assign Set 1 to all selected</button>
+          <button type="button" style="background:#0f766e;" onclick="previewBulkAssign('distribute')">Distribute evenly across Set 1..N</button>
           <button type="button" class="secondary" onclick="window.print()">Print Page</button>
           <button type="button" onclick="loadStudents()">Refresh</button>
         </div>
       </h2>
+      <div id="bulk-preview-card" class="no-print" style="display:none;margin-bottom:0.85rem;padding:0.75rem;background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.5rem;">
+          <strong id="bulk-preview-title">Bulk Set Preview (Not saved yet)</strong>
+          <div style="display:flex;gap:0.5rem;align-items:center;">
+            <label style="margin:0;font-weight:500;">Seed: <input id="bulk-seed" value="cohort-v1" style="width:110px;display:inline;padding:0.2rem;" /></label>
+            <button type="button" onclick="commitBulkAssign()">Save Bulk Assignments</button>
+            <button type="button" class="secondary" onclick="closeBulkPreview()">Cancel</button>
+          </div>
+        </div>
+        <div id="bulk-preview-summary" class="muted" style="margin-bottom:0.45rem;"></div>
+        <table>
+          <thead><tr><th>Student ID</th><th>Name</th><th>Current Set</th><th>Proposed Set</th><th>Status</th></tr></thead>
+          <tbody id="bulk-preview-body"></tbody>
+        </table>
+      </div>
       <table>
         <thead>
           <tr>
+            <th class="no-print" style="width:30px;"><input id="stu-select-all" type="checkbox" style="width:auto;" onchange="toggleSelectAllStudents(this.checked)" /></th>
             <th>Photo</th>
             <th>Student</th>
             <th>Paper &amp; Attempts</th>
@@ -180,7 +198,7 @@
           </tr>
         </thead>
         <tbody id="students-body">
-          <tr><td colspan="7" class="muted">Loading students...</td></tr>
+          <tr><td colspan="8" class="muted">Loading students...</td></tr>
         </tbody>
       </table>
     </section>
@@ -258,16 +276,39 @@
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     }
 
+    let availableSetsCache = [];
+
     async function loadQuestionSets() {
       const res = await fetch("/api/question-sets");
       if (res.status === 401) { window.location.href = "/login?next=/dashboard/students"; return; }
       if (!res.ok) return;
       const sets = await res.json();
-      const opts = sets.length
-        ? sets.map(s => `<option value="${esc(s.id)}">${esc(s.id)} — ${esc(s.label)}</option>`).join("")
-        : '<option value="">-- Upload a question paper PDF first --</option>';
+      availableSetsCache = sets;
+      let opts;
+      if (sets.length) {
+        // Put set-1 first so Set 1 is always the default when present.
+        const sorted = [...sets].sort((a, b) => (a.id === "set-1" ? -1 : (b.id === "set-1" ? 1 : 0)));
+        opts = sorted.map(s => `<option value="${esc(s.id)}">${esc(s.label)} (v${Number(s.version || 1)} — ${esc(s.id)})</option>`).join("");
+      } else {
+        opts = '<option value="set-1">Set 1 (default — upload Set 1 on /dashboard/questions)</option>';
+      }
       document.getElementById("stu-qset").innerHTML = opts;
       document.getElementById("edit-qset").innerHTML = opts;
+    }
+
+    let selectedStudentIds = new Set();
+
+    function toggleSelectAllStudents(checked) {
+      selectedStudentIds.clear();
+      if (checked) {
+        studentsCache.forEach(s => selectedStudentIds.add(s.student_id));
+      }
+      document.querySelectorAll(".stu-row-chk").forEach(cb => { cb.checked = checked; });
+    }
+
+    function toggleStudentSelect(studentId, checked) {
+      if (checked) selectedStudentIds.add(studentId);
+      else selectedStudentIds.delete(studentId);
     }
 
     async function loadStudents() {
@@ -275,12 +316,12 @@
       const res = await fetch("/api/students");
       if (res.status === 401) { window.location.href = "/login?next=/dashboard/students"; return; }
       if (!res.ok) {
-        tbody.innerHTML = '<tr><td colspan="7" class="muted">Failed to load assignments.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">Failed to load assignments.</td></tr>';
         return;
       }
       studentsCache = await res.json();
       if (!studentsCache.length) {
-        tbody.innerHTML = '<tr><td colspan="7" class="muted">No students yet. Upload a student list PDF.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">No students yet. Upload a student list PDF.</td></tr>';
         return;
       }
       tbody.innerHTML = studentsCache.map(s => {
@@ -298,15 +339,18 @@
           : `<span class="muted">Missing</span>`;
         const grantsHtml = (s.reaccess_grants || []).map(g => `<div class="muted" style="font-size:0.72rem;">Attempt ${g.attempt_number}: ${esc(g.reason)}</div>`).join("");
         const canReaccess = s.session_status !== "active" && (s.current_attempt_number < s.max_attempts);
+        const setDisplay = s.question_set_label ? `${esc(s.question_set_label)} (v${Number(s.question_set_version || 1)})` : esc(s.question_set_id);
+        const checked = selectedStudentIds.has(s.student_id) ? "checked" : "";
         return `
           <tr>
+            <td class="no-print"><input type="checkbox" class="stu-row-chk" style="width:auto;" ${checked} onchange="toggleStudentSelect('${esc(s.student_id)}', this.checked)" /></td>
             <td>${photoHtml}</td>
             <td>
               <strong><a href="/dashboard/student/${encodeURIComponent(s.student_id)}">${esc(s.student_id)}</a></strong>
               <div>${esc(s.name)}</div>
             </td>
             <td>
-              <code>${esc(s.question_set_id)}</code>
+              <strong>${setDisplay}</strong> <code>${esc(s.question_set_id)}</code>
               <div class="muted">Attempt ${Number(s.current_attempt_number)} / ${Number(s.max_attempts)}</div>
               ${grantsHtml}
             </td>
@@ -522,8 +566,10 @@
       meta.innerHTML = `Batch <code>${esc(pdfPreviewState.batch_id)}</code> &middot; <a href="/api/uploads/${encodeURIComponent(pdfPreviewState.stored_pdf_name)}" target="_blank">View stored PDF</a>`;
       const dupCount = pdfPreviewState.rows.filter(r => r.duplicate_in_pdf).length;
       const badFaces = pdfPreviewState.rows.filter(r => !r.face_valid).length;
-      warn.innerHTML = `Face errors: <strong>${badFaces}</strong> &middot; Duplicate IDs in PDF: <strong>${dupCount}</strong>. Invalid faces or unconfirmed existing students will not be overwritten.`;
+      const badSets = pdfPreviewState.rows.filter(r => r.unknown_set).length;
+      warn.innerHTML = `Face errors: <strong>${badFaces}</strong> &middot; Unknown sets: <strong style="color:${badSets ? '#b91c1c' : '#15803d'};">${badSets}</strong> &middot; Duplicate IDs in PDF: <strong>${dupCount}</strong>. Fix unknown sets before saving.`;
 
+      const availSets = pdfPreviewState.available_sets || availableSetsCache || [];
       tbody.innerHTML = pdfPreviewState.rows.map((r, i) => {
         const thumb = r.photo_preview
           ? `<img class="ref-thumb" src="${r.photo_preview}" alt="row-${i}" />`
@@ -531,6 +577,9 @@
         const faceBadge = r.face_valid
           ? `<span class="badge st-unused">1 face OK</span>`
           : `<span class="badge st-expired">${esc(r.face_reason)} (${Number(r.face_count)})</span>`;
+        const setBadge = r.unknown_set
+          ? `<div class="face-lock-badge" style="margin-bottom:0.25rem;">Unknown set: ${esc(r.raw_question_set || '(empty)')}</div>`
+          : `<div class="muted" style="font-size:0.72rem;">Mapped: ${esc(r.question_set_label || r.question_set_id)} (v${Number(r.question_set_version || 1)})</div>`;
         const lockedNotice = r.locked
           ? `<div class="lock-badge">🔒 Exam started — locked</div>`
           : "";
@@ -544,6 +593,14 @@
              </label>`
           : (r.already_exists ? "" : `<span class="muted">New student</span>`);
         const disableRow = r.locked ? "disabled" : "";
+        let setControl;
+        if (availSets.length) {
+          const opts = (r.unknown_set ? `<option value="">-- Fix unknown set '${esc(r.raw_question_set || '')}' --</option>` : "")
+            + availSets.map(s => `<option value="${esc(s.id)}" ${s.id === r.question_set_id ? "selected" : ""}>${esc(s.label)} (v${Number(s.version || 1)} — ${esc(s.id)})</option>`).join("");
+          setControl = `<select onchange="pdfPreviewState.rows[${i}].question_set_id=this.value;pdfPreviewState.rows[${i}].unknown_set=!this.value;" ${disableRow}>${opts}</select>${setBadge}`;
+        } else {
+          setControl = `<input value="${esc(r.question_set_id)}" oninput="pdfPreviewState.rows[${i}].question_set_id = this.value" ${disableRow} />${setBadge}`;
+        }
         return `
           <tr>
             <td>p.${Number(r.page)}</td>
@@ -560,7 +617,7 @@
             </td>
             <td><input value="${esc(r.student_id)}" oninput="pdfPreviewState.rows[${i}].student_id = this.value" ${disableRow} /></td>
             <td><input value="${esc(r.name)}" oninput="pdfPreviewState.rows[${i}].name = this.value" ${disableRow} /></td>
-            <td><input value="${esc(r.question_set_id)}" oninput="pdfPreviewState.rows[${i}].question_set_id = this.value" ${disableRow} /></td>
+            <td>${setControl}</td>
             <td>${dupNotice}${lockedNotice}${existingConfirm}</td>
             <td><input type="checkbox" style="width:auto;" onchange="pdfPreviewState.rows[${i}].skip = this.checked" ${r.skip || r.locked ? "checked" : ""} /></td>
           </tr>`;
@@ -615,9 +672,74 @@
         st.textContent = data.detail || "Save failed.";
         return;
       }
-      st.textContent = `Saved! Created=${data.created}, Updated=${data.updated}, Skipped=${data.skipped}, Locked=${data.locked_skipped}, Unconfirmed=${data.unconfirmed_skipped}, FaceErrors=${data.rejected_invalid_face}`;
+      st.textContent = `Saved! Created=${data.created}, Updated=${data.updated}, Skipped=${data.skipped}, Locked=${data.locked_skipped}, Unconfirmed=${data.unconfirmed_skipped}, FaceErrors=${data.rejected_invalid_face}, UnknownSets=${data.rejected_unknown_set || 0}`;
       document.getElementById("pdf-file").value = "";
       await loadStudents();
+    }
+
+    let bulkPreviewState = null;
+
+    async function previewBulkAssign(mode, singleSetId = "set-1") {
+      const sids = Array.from(selectedStudentIds);
+      if (!sids.length) {
+        window.alert("Select at least one student checkbox first.");
+        return;
+      }
+      const seed = (document.getElementById("bulk-seed")?.value || "cohort-v1").trim() || "cohort-v1";
+      const body = mode === "single"
+        ? { mode: "single", student_ids: sids, question_set_id: singleSetId, seed }
+        : { mode: "distribute", student_ids: sids, seed };
+      const res = await fetch("/api/students/bulk-assign/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        window.alert(data.detail || "Bulk preview failed.");
+        return;
+      }
+      bulkPreviewState = data;
+      document.getElementById("bulk-preview-card").style.display = "block";
+      document.getElementById("bulk-preview-title").textContent = mode === "single"
+        ? "Preview: Assign Set 1 to Selected Students (Not saved yet)"
+        : "Preview: Distribute Evenly Across Set 1..N (Not saved yet)";
+      const distText = Object.entries(data.distribution_counts || {}).map(([k, v]) => `${k}: ${v}`).join(", ");
+      document.getElementById("bulk-preview-summary").textContent = `Seed="${data.seed}" | Counts -> ${distText}`;
+      document.getElementById("bulk-preview-body").innerHTML = (data.rows || []).map(r => `
+        <tr>
+          <td><strong>${esc(r.student_id)}</strong></td>
+          <td>${esc(r.name)}</td>
+          <td class="muted">${esc(r.current_set_label)}</td>
+          <td><strong>${esc(r.proposed_set_label)}</strong></td>
+          <td>${r.locked ? '<span class="lock-badge">Locked (kept)</span>' : (r.will_change ? '<span class="badge st-unused">Will update</span>' : '<span class="muted">Unchanged</span>')}</td>
+        </tr>`).join("");
+    }
+
+    function closeBulkPreview() {
+      bulkPreviewState = null;
+      document.getElementById("bulk-preview-card").style.display = "none";
+    }
+
+    async function commitBulkAssign() {
+      if (!bulkPreviewState) return;
+      const assignments = (bulkPreviewState.rows || []).filter(r => !r.locked).map(r => ({
+        student_id: r.student_id,
+        question_set_id: r.proposed_set_id,
+      }));
+      if (!assignments.length) {
+        closeBulkPreview();
+        return;
+      }
+      const res = await fetch("/api/students/bulk-assign/commit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assignments }),
+      });
+      if (res.ok) {
+        closeBulkPreview();
+        await loadStudents();
+      }
     }
 
     async function deleteStudent(studentId) {

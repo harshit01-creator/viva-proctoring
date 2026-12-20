@@ -102,7 +102,7 @@
       <div id="assignment-readonly" class="integrity-bar" style="margin-top:0.45rem;background:#eff6ff;border-color:#bfdbfe;">
         <span>
           Name: <strong id="assigned-student-name">-</strong> |
-          Paper: <strong id="assigned-question-set">-</strong> |
+          Question paper: <strong id="assigned-question-set">-</strong> |
           Attempt: <strong id="assigned-attempt">-</strong>
         </span>
       </div>
@@ -516,7 +516,8 @@
       }
       loadedAssignment = data;
       document.getElementById("assigned-student-name").textContent = data.name;
-      document.getElementById("assigned-question-set").textContent = `${data.question_set_id} (${data.question_count} questions)`;
+      const setLabel = data.question_set_label || data.question_set_id || "-";
+      document.getElementById("assigned-question-set").textContent = `${setLabel} (${data.question_count} questions)`;
       document.getElementById("assigned-attempt").textContent = `${data.attempt_number} / ${data.max_attempts}`;
       statusDiv.innerHTML = `<span class="ok-pill">ID verified — center your face in the preview and click Start Session.</span>`;
       return loadedAssignment;

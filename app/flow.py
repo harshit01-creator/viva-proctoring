@@ -83,7 +83,8 @@ def get_available_question_sets(
         return items
 
     from app.database import SessionLocal
-    from app.models import Question, QuestionSet
+    from app.models import Question, QuestionSet, Session as VivaSession, Student
+    from app.question_sets import format_set_display
 
     owns = db is None
     session_db = db or SessionLocal()
@@ -91,12 +92,26 @@ def get_available_question_sets(
         sets = session_db.query(QuestionSet).order_by(QuestionSet.created_at.desc(), QuestionSet.id.asc()).all()
         items = []
         for qs in sets:
-            cnt = session_db.query(Question.id).filter(Question.question_set_id == qs.id).count()
+            q_rows = session_db.query(Question.max_marks).filter(Question.question_set_id == qs.id).all()
+            cnt = len(q_rows)
+            total_marks = round(sum(float(r[0] or 0.0) for r in q_rows), 2)
+            stu_cnt = session_db.query(Student.id).filter(Student.question_set_id == qs.id).count()
+            locked = (
+                session_db.query(VivaSession.id)
+                .filter(VivaSession.question_set_id == qs.id, VivaSession.status != "blocked")
+                .first()
+                is not None
+            )
+            lbl, ver = format_set_display(qs, qs.id)
             items.append(
                 {
                     "id": qs.id,
-                    "label": qs.label,
+                    "label": lbl,
+                    "version": ver,
                     "count": int(cnt),
+                    "total_marks": total_marks,
+                    "students_assigned": int(stu_cnt),
+                    "locked": locked,
                     "shuffle": bool(qs.shuffle),
                 }
             )

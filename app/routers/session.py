@@ -28,7 +28,8 @@ from app.flow import (
     restore_session_flow,
 )
 from app.identity import decode_image, load_identity_config, verify_identity
-from app.models import Answer, Incident, Session, Student
+from app.models import Answer, Incident, QuestionSet, Session, Student
+from app.question_sets import format_set_display
 from app.monitor import (
     _save_incident_frame,
     evaluate_periodic_identity_recheck,
@@ -312,10 +313,14 @@ def lookup_assignment_by_id(
         db, payload.student_id, log_failures=False
     )
     questions = load_questions_for_set(student.question_set_id, db=db)
+    qs_obj = db.get(QuestionSet, student.question_set_id) if student.question_set_id else None
+    qset_label, qset_ver = format_set_display(qs_obj, student.question_set_id or "")
     return StudentLookupResponse(
         student_id=student.id,
         name=student.name,
         question_set_id=student.question_set_id,
+        question_set_label=qset_label,
+        question_set_version=qset_ver,
         question_count=len(questions),
         attempt_number=int(getattr(student, "current_attempt_number", 1) or 1),
         max_attempts=int(getattr(student, "max_attempts", 2) or 2),
@@ -493,12 +498,17 @@ async def start_session(
         session.violation_count = 1
     db.commit()
 
+    qs_obj = db.get(QuestionSet, student.question_set_id) if student.question_set_id else None
+    qset_label, qset_ver = format_set_display(qs_obj, student.question_set_id or "")
+
     return SessionStartResponse(
         session_id=session.id,
         session_token=session_token,
         student_id=student.id,
         student_name=student.name,
         question_set_id=student.question_set_id,
+        question_set_label=qset_label,
+        question_set_version=qset_ver,
         attempt_number=attempt_num,
         max_attempts=int(getattr(student, "max_attempts", 2) or 2),
         identity_verified=True,

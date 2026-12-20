@@ -16,11 +16,19 @@ from sqlalchemy.orm import Session as OrmSession
 from app.auth import require_instructor
 from app.database import get_db
 from app.identity import load_identity_config
-from app.models import Question, QuestionSet, Session as VivaSession
+from app.models import Question, QuestionSet, Session as VivaSession, Student
 from app.pdf_importer import (
     MAX_PDF_BYTES,
     PdfValidationError,
     parse_question_paper_pdf,
+)
+from app.question_sets import (
+    PRESET_SET_LABELS,
+    PRESET_SET_OPTIONS,
+    extract_set_version_number,
+    format_set_display,
+    normalize_set_alias_token,
+    slugify_set_id,
 )
 
 router = APIRouter(tags=["questions"], dependencies=[Depends(require_instructor)])
@@ -61,10 +69,19 @@ class QuestionSetSaveIn(BaseModel):
 
 
 class NewVersionRequest(BaseModel):
-    """Optional custom ID/label when cloning a question set to a new editable version."""
+    """Optional custom ID/label/questions when cloning or saving a new set version."""
 
     new_set_id: str | None = None
     new_label: str | None = None
+    shuffle: bool | None = None
+    questions: list[QuestionDraftIn] | None = None
+
+
+class DuplicateSetRequest(BaseModel):
+    """Target ID and display label when duplicating an unlocked/locked set as a brand-new set."""
+
+    target_set_id: str | None = None
+    target_label: str | None = None
 
 
 def is_question_set_locked(db: OrmSession, set_id: str) -> bool:
@@ -102,13 +119,18 @@ def _validate_and_save_questions(
     questions: list[QuestionDraftIn],
     *,
     confirm_overwrite: bool,
+    version: int | None = None,
 ) -> dict[str, Any]:
-    clean_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", set_id.strip()).strip("-").lower()
+    raw_sid = (set_id or "").strip()
+    clean_id = normalize_set_alias_token(raw_sid) if raw_sid else "set-1"
     if not clean_id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="question_set_id must contain letters or digits.",
         )
+
+    clean_label = (label or "").strip() or PRESET_SET_LABELS.get(clean_id, clean_id)
+    set_version = extract_set_version_number(clean_id, clean_label, version)
 
     existing = db.get(QuestionSet, clean_id)
     if existing is not None:
@@ -118,7 +140,7 @@ def _validate_and_save_questions(
                 detail={
                     "code": "question_set_locked",
                     "message": (
-                        f"Question set '{clean_id}' is locked because an exam session has started. "
+                        f"Question set '{clean_id}' is read-only because an exam session has started. "
                         "Use 'Create New Version' instead."
                     ),
                 },
@@ -132,13 +154,15 @@ def _validate_and_save_questions(
                 },
             )
         db.query(Question).filter(Question.question_set_id == clean_id).delete(synchronize_session=False)
-        existing.label = label.strip()
+        existing.label = clean_label
+        existing.version = set_version
         existing.shuffle = bool(shuffle)
         qset = existing
     else:
         qset = QuestionSet(
             id=clean_id,
-            label=label.strip(),
+            label=clean_label,
+            version=set_version,
             shuffle=bool(shuffle),
             created_at=datetime.now(timezone.utc),
         )
@@ -186,11 +210,16 @@ def _validate_and_save_questions(
         )
 
     db.commit()
+    total_marks = round(sum(float(q.max_marks) for q in questions), 2)
+    stu_cnt = db.query(Student.id).filter(Student.question_set_id == clean_id).count()
     return {
         "question_set_id": clean_id,
         "label": qset.label,
+        "version": int(qset.version or 1),
         "shuffle": bool(qset.shuffle),
         "question_count": len(questions),
+        "total_marks": total_marks,
+        "students_assigned": int(stu_cnt),
         "locked": is_question_set_locked(db, clean_id),
     }
 
@@ -201,19 +230,35 @@ def instructor_questions_page() -> HTMLResponse:
     return HTMLResponse(content=(STATIC_DIR / "questions.html").read_text(encoding="utf-8"))
 
 
+@router.get("/api/questions/presets")
+def get_question_set_presets() -> dict[str, Any]:
+    """Return built-in dropdown set choices ('Set 1'..'Set 4') with canonical slugs."""
+    return {
+        "default_set_id": "set-1",
+        "presets": [{"id": sid, "label": lbl} for sid, lbl in PRESET_SET_OPTIONS],
+    }
+
+
 @router.get("/api/questions/sets")
 def list_question_sets_detailed(db: OrmSession = Depends(get_db)) -> list[dict[str, Any]]:
-    """List all question sets with question counts and session lock state."""
+    """List all question sets with question counts, total marks, assigned students, and lock state."""
     sets = db.query(QuestionSet).order_by(QuestionSet.created_at.desc(), QuestionSet.id.asc()).all()
     out: list[dict[str, Any]] = []
     for qs in sets:
-        count = db.query(Question.id).filter(Question.question_set_id == qs.id).count()
+        q_rows = db.query(Question.max_marks).filter(Question.question_set_id == qs.id).all()
+        count = len(q_rows)
+        total_marks = round(sum(float(r[0] or 0.0) for r in q_rows), 2)
+        stu_cnt = db.query(Student.id).filter(Student.question_set_id == qs.id).count()
+        lbl, ver = format_set_display(qs, qs.id)
         out.append(
             {
                 "id": qs.id,
-                "label": qs.label,
+                "label": lbl,
+                "version": ver,
                 "shuffle": bool(qs.shuffle),
                 "question_count": int(count),
+                "total_marks": total_marks,
+                "students_assigned": int(stu_cnt),
                 "locked": is_question_set_locked(db, qs.id),
                 "created_at": qs.created_at.isoformat() if qs.created_at else None,
             }
@@ -233,10 +278,17 @@ def get_question_set_detail(set_id: str, db: OrmSession = Depends(get_db)) -> di
         .order_by(Question.order_index.asc(), Question.id.asc())
         .all()
     )
+    lbl, ver = format_set_display(qs, qs.id)
+    total_marks = round(sum(float(r.max_marks or 0.0) for r in rows), 2)
+    stu_cnt = db.query(Student.id).filter(Student.question_set_id == qs.id).count()
     return {
         "id": qs.id,
-        "label": qs.label,
+        "label": lbl,
+        "version": ver,
         "shuffle": bool(qs.shuffle),
+        "question_count": len(rows),
+        "total_marks": total_marks,
+        "students_assigned": int(stu_cnt),
         "locked": is_question_set_locked(db, set_id),
         "questions": [_serialize_question_row(r) for r in rows],
     }
@@ -308,22 +360,105 @@ def update_question_set(
     )
 
 
+@router.post("/api/questions/sets/{set_id}/duplicate", status_code=status.HTTP_201_CREATED)
+def duplicate_question_set(
+    set_id: str,
+    body: DuplicateSetRequest | None = None,
+    db: OrmSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Duplicate any question set as a brand-new unlocked version-1 set."""
+    src = db.get(QuestionSet, set_id)
+    if src is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Question set '{set_id}' not found.")
+
+    requested_id = (body.target_set_id or "").strip() if body else ""
+    requested_label = (body.target_label or "").strip() if body else ""
+
+    if requested_id:
+        candidate = normalize_set_alias_token(requested_id) or slugify_set_id(requested_id)
+    elif requested_label:
+        candidate = normalize_set_alias_token(requested_label) or slugify_set_id(requested_label)
+    else:
+        n = 1
+        candidate = f"{set_id}-copy"
+        while db.get(QuestionSet, candidate) is not None:
+            n += 1
+            candidate = f"{set_id}-copy-{n}"
+
+    if not candidate:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Target set ID must contain letters or digits.",
+        )
+    if db.get(QuestionSet, candidate) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Target question set ID '{candidate}' already exists.",
+        )
+
+    final_label = requested_label or PRESET_SET_LABELS.get(candidate) or f"{src.label} Copy"
+    new_qs = QuestionSet(
+        id=candidate,
+        label=final_label,
+        version=1,
+        shuffle=bool(src.shuffle),
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(new_qs)
+    db.flush()
+
+    src_questions = (
+        db.query(Question)
+        .filter(Question.question_set_id == set_id)
+        .order_by(Question.order_index.asc(), Question.id.asc())
+        .all()
+    )
+    for row in src_questions:
+        db.add(
+            Question(
+                q_id=row.q_id,
+                question_set_id=candidate,
+                order_index=row.order_index,
+                question=row.question,
+                max_marks=row.max_marks,
+                model_answer=row.model_answer,
+                concepts_json=row.concepts_json,
+            )
+        )
+    db.commit()
+    total_marks = round(sum(float(r.max_marks or 0.0) for r in src_questions), 2)
+    return {
+        "question_set_id": candidate,
+        "label": new_qs.label,
+        "version": 1,
+        "shuffle": bool(new_qs.shuffle),
+        "question_count": len(src_questions),
+        "total_marks": total_marks,
+        "students_assigned": 0,
+        "locked": False,
+        "duplicated_from": set_id,
+    }
+
+
 @router.post("/api/questions/sets/{set_id}/new-version", status_code=status.HTTP_201_CREATED)
 def create_question_set_version(
     set_id: str,
     body: NewVersionRequest | None = None,
     db: OrmSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Clone an existing (usually locked) question set into a new editable version."""
+    """Create a new version ('Set 1 v2') from an existing/locked set, optionally applying edits."""
     src = db.get(QuestionSet, set_id)
     if src is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Question set '{set_id}' not found.")
 
     base_slug = re.sub(r"-v\d+$", "", set_id)
+    base_label = re.sub(r"\s+v\d+$", "", (src.label or PRESET_SET_LABELS.get(base_slug, base_slug))).strip()
+
     if body and body.new_set_id and body.new_set_id.strip():
-        candidate = re.sub(r"[^a-zA-Z0-9_-]+", "-", body.new_set_id.strip()).strip("-").lower()
+        candidate = slugify_set_id(body.new_set_id.strip())
+        ver = extract_set_version_number(candidate, body.new_label or "", None)
     else:
-        ver = 2
+        ver = max(2, int(getattr(src, "version", 1) or 1) + 1)
         candidate = f"{base_slug}-v{ver}"
         while db.get(QuestionSet, candidate) is not None:
             ver += 1
@@ -335,11 +470,27 @@ def create_question_set_version(
             detail=f"Target question set ID '{candidate}' already exists.",
         )
 
-    new_label = (body.new_label.strip() if body and body.new_label else "") or f"{src.label} ({candidate})"
+    new_label = (body.new_label.strip() if body and body.new_label else "") or f"{base_label} v{ver}"
+    new_shuffle = bool(src.shuffle) if (body is None or body.shuffle is None) else bool(body.shuffle)
+
+    if body and body.questions is not None:
+        saved = _validate_and_save_questions(
+            db,
+            candidate,
+            new_label,
+            new_shuffle,
+            body.questions,
+            confirm_overwrite=False,
+            version=ver,
+        )
+        saved["cloned_from"] = set_id
+        return saved
+
     new_qset = QuestionSet(
         id=candidate,
         label=new_label,
-        shuffle=bool(src.shuffle),
+        version=ver,
+        shuffle=new_shuffle,
         created_at=datetime.now(timezone.utc),
     )
     db.add(new_qset)
@@ -364,11 +515,15 @@ def create_question_set_version(
             )
         )
     db.commit()
+    total_marks = round(sum(float(r.max_marks or 0.0) for r in src_questions), 2)
     return {
         "question_set_id": candidate,
         "label": new_qset.label,
+        "version": ver,
         "shuffle": bool(new_qset.shuffle),
         "question_count": len(src_questions),
+        "total_marks": total_marks,
+        "students_assigned": 0,
         "locked": False,
         "cloned_from": set_id,
     }

@@ -172,6 +172,12 @@ def init_db() -> None:
         if ans_cols and "comm_details_json" not in ans_cols:
             conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN comm_details_json TEXT")
 
+        qs_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(question_sets)").fetchall()]
+        if qs_cols and "version" not in qs_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE question_sets ADD COLUMN version INTEGER NOT NULL DEFAULT 1"
+            )
+
 
 def get_db() -> Generator[Session, None, None]:
     """Yield a SQLAlchemy session and ensure it closes after the request."""

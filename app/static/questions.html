@@ -62,12 +62,25 @@
           <label for="q-pdf-file">Question Paper PDF</label>
           <input id="q-pdf-file" type="file" accept="application/pdf,.pdf" />
         </div>
-        <div style="min-width:200px;">
-          <label for="q-set-hint">Optional Set ID Override</label>
-          <input id="q-set-hint" placeholder="e.g. os-midterm-v1" />
+        <div style="min-width:170px;">
+          <label for="q-set-choice">Set</label>
+          <select id="q-set-choice" onchange="onUploadSetChoiceChange()" style="width:100%;padding:0.4rem;border:1px solid #cbd5e1;border-radius:6px;">
+            <option value="set-1" selected>Set 1</option>
+            <option value="set-2">Set 2</option>
+            <option value="set-3">Set 3</option>
+            <option value="set-4">Set 4</option>
+            <option value="custom">Custom name</option>
+          </select>
+        </div>
+        <div id="q-custom-wrap" style="min-width:200px;display:none;">
+          <label for="q-set-hint">Custom Set Name / Slug</label>
+          <input id="q-set-hint" placeholder="e.g. OS Midterm" />
         </div>
         <div>
           <button type="button" onclick="uploadQuestionPdf()">Upload question paper (PDF)</button>
+        </div>
+        <div>
+          <button type="button" class="secondary" onclick="startManualQuestionSet()">+ Manual Entry</button>
         </div>
       </div>
       <div id="q-pdf-status" class="muted" style="margin-top:0.65rem;"></div>
@@ -78,13 +91,23 @@
         <span id="q-editor-title">Review Proposed Question Set (Nothing saved until you click Save)</span>
         <span id="q-editor-meta" class="muted"></span>
       </h2>
-      <div style="display:grid;grid-template-columns:1fr 1.5fr auto;gap:0.75rem;margin-bottom:0.85rem;align-items:end;">
+      <div style="display:grid;grid-template-columns:1fr 1fr 1.2fr auto;gap:0.75rem;margin-bottom:0.85rem;align-items:end;">
         <div>
-          <label for="ed-set-id">Question Set ID</label>
+          <label for="ed-set-choice">Set Preset</label>
+          <select id="ed-set-choice" onchange="onEditorSetChoiceChange()" style="width:100%;padding:0.4rem;border:1px solid #cbd5e1;border-radius:6px;">
+            <option value="set-1" selected>Set 1</option>
+            <option value="set-2">Set 2</option>
+            <option value="set-3">Set 3</option>
+            <option value="set-4">Set 4</option>
+            <option value="custom">Custom name</option>
+          </select>
+        </div>
+        <div>
+          <label for="ed-set-id">Question Set Slug (ID)</label>
           <input id="ed-set-id" />
         </div>
         <div>
-          <label for="ed-set-label">Question Set Name / Label</label>
+          <label for="ed-set-label">Display Name</label>
           <input id="ed-set-label" />
         </div>
         <label style="display:flex;gap:0.4rem;align-items:center;padding-bottom:0.45rem;">
@@ -95,8 +118,9 @@
       <div id="q-editor-banner" class="muted" style="margin-bottom:0.75rem;"></div>
       <div id="q-editor-list"></div>
       <div style="display:flex;gap:0.65rem;flex-wrap:wrap;align-items:center;">
-        <button type="button" class="secondary" onclick="addBlankQuestion()">+ Add Question</button>
+        <button type="button" class="secondary" id="btn-add-question" onclick="addBlankQuestion()">+ Add Question</button>
         <button type="button" id="btn-save-qset" onclick="saveReviewedQuestionSet()">Save Question Set</button>
+        <button type="button" id="btn-save-new-version" style="display:none;background:#0f766e;" onclick="saveAsNewVersionFromEditor()">Edit &amp; Save as New Version</button>
         <button type="button" class="secondary" onclick="closeQuestionEditor()">Cancel</button>
         <span id="q-save-status" class="muted"></span>
       </div>
@@ -111,15 +135,17 @@
         <thead>
           <tr>
             <th>Set ID</th>
-            <th>Label</th>
+            <th>Display Name</th>
+            <th>Version</th>
             <th>Questions</th>
-            <th>Shuffle</th>
+            <th>Total Marks</th>
+            <th>Students Assigned</th>
             <th>Status</th>
             <th>Actions</th>
           </tr>
         </thead>
         <tbody id="qsets-body">
-          <tr><td colspan="6" class="muted">Loading question sets...</td></tr>
+          <tr><td colspan="8" class="muted">Loading question sets...</td></tr>
         </tbody>
       </table>
     </section>
@@ -127,11 +153,38 @@
 
   <script>
     let draftSet = null;
-    let editorMode = "preview"; // "preview" | "edit"
+    let editorMode = "preview"; // "preview" | "edit" | "fork"
     let editingExistingId = null;
+    const PRESET_LABELS = { "set-1": "Set 1", "set-2": "Set 2", "set-3": "Set 3", "set-4": "Set 4" };
 
     function esc(v) {
       return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function slugifySetName(raw) {
+      return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+    }
+
+    function onUploadSetChoiceChange() {
+      const choice = document.getElementById("q-set-choice").value;
+      document.getElementById("q-custom-wrap").style.display = choice === "custom" ? "block" : "none";
+    }
+
+    function onEditorSetChoiceChange() {
+      if (!draftSet || draftSet.locked) return;
+      const choice = document.getElementById("ed-set-choice").value;
+      if (PRESET_LABELS[choice]) {
+        draftSet.question_set_id = choice;
+        draftSet.label = PRESET_LABELS[choice];
+      } else {
+        if (PRESET_LABELS[draftSet.question_set_id]) {
+          draftSet.question_set_id = "";
+          draftSet.label = "";
+        }
+      }
+      document.getElementById("ed-set-id").value = draftSet.question_set_id;
+      document.getElementById("ed-set-label").value = draftSet.label;
+      document.getElementById("ed-set-id").disabled = Boolean(PRESET_LABELS[choice]) || editorMode === "edit";
     }
 
     async function loadQuestionSets() {
@@ -139,29 +192,32 @@
       const res = await fetch("/api/questions/sets");
       if (res.status === 401) { window.location.href = "/login?next=/dashboard/questions"; return; }
       if (!res.ok) {
-        tbody.innerHTML = '<tr><td colspan="6" class="muted">Failed to load question sets.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">Failed to load question sets.</td></tr>';
         return;
       }
       const sets = await res.json();
       if (!sets.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="muted">No question sets yet. Upload a question paper (PDF).</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="muted">No question sets yet. Upload a question paper (PDF) or click + Manual Entry.</td></tr>';
         return;
       }
       tbody.innerHTML = sets.map(s => {
         const lockHtml = s.locked
-          ? `<span class="lock-badge">🔒 Locked (session started)</span>`
+          ? `<span class="lock-badge">🔒 Read-only (session started)</span>`
           : `<span class="badge badge-ok">Editable</span>`;
         return `
           <tr>
             <td><code>${esc(s.id)}</code></td>
-            <td>${esc(s.label)}</td>
+            <td><strong>${esc(s.label)}</strong></td>
+            <td>v${Number(s.version || 1)}</td>
             <td>${Number(s.question_count)}</td>
-            <td>${s.shuffle ? "Yes" : "No"}</td>
+            <td>${Number(s.total_marks || 0).toFixed(1)}</td>
+            <td>${Number(s.students_assigned || 0)}</td>
             <td>${lockHtml}</td>
             <td>
               <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
                 <button type="button" class="secondary" onclick="openSetEditor('${esc(s.id)}')">${s.locked ? "View" : "Edit"}</button>
-                <button type="button" style="background:#0f766e;" onclick="createNewVersion('${esc(s.id)}')">Create New Version</button>
+                <button type="button" class="secondary" onclick="duplicateSet('${esc(s.id)}')">Duplicate</button>
+                <button type="button" style="background:#0f766e;" onclick="createNewVersion('${esc(s.id)}')">New Version</button>
                 <button type="button" class="danger" onclick="deleteSet('${esc(s.id)}')" ${s.locked ? "disabled" : ""}>Delete</button>
               </div>
             </td>
@@ -169,9 +225,41 @@
       }).join("");
     }
 
+    function startManualQuestionSet() {
+      editorMode = "preview";
+      editingExistingId = null;
+      const choice = document.getElementById("q-set-choice").value;
+      const customHint = document.getElementById("q-set-hint").value.trim();
+      const setId = PRESET_LABELS[choice] ? choice : (slugifySetName(customHint) || "custom-set");
+      const label = PRESET_LABELS[choice] || customHint || "Custom Set";
+      draftSet = {
+        question_set_id: setId,
+        label: label,
+        version: 1,
+        shuffle: false,
+        locked: false,
+        stored_pdf_name: null,
+        ollama_used: false,
+        questions: [
+          {
+            q_id: "Q-01",
+            question: "",
+            max_marks: 5,
+            model_answer: "",
+            needs_manual_entry: true,
+            proposal_status: "needs manual entry",
+            concepts: [{ id: "c1", text: "", keywords: [], alt_phrases: [], followup: "", marks: 5, llm_suggested: false }],
+          },
+        ],
+      };
+      renderQuestionEditor();
+    }
+
     async function uploadQuestionPdf() {
       const inp = document.getElementById("q-pdf-file");
-      const hint = document.getElementById("q-set-hint").value.trim();
+      const choice = document.getElementById("q-set-choice").value;
+      const customHint = document.getElementById("q-set-hint").value.trim();
+      const hint = PRESET_LABELS[choice] ? choice : customHint;
       const st = document.getElementById("q-pdf-status");
       if (!inp.files.length) {
         st.textContent = "Select a question paper PDF first.";
@@ -193,6 +281,7 @@
       draftSet = {
         question_set_id: data.suggested_set_id,
         label: data.suggested_label,
+        version: 1,
         shuffle: false,
         locked: false,
         stored_pdf_name: data.stored_pdf_name,
@@ -214,6 +303,7 @@
       draftSet = {
         question_set_id: data.id,
         label: data.label,
+        version: data.version || 1,
         shuffle: Boolean(data.shuffle),
         locked: Boolean(data.locked),
         stored_pdf_name: null,
@@ -280,25 +370,39 @@
         ? `<a href="/api/uploads/${encodeURIComponent(draftSet.stored_pdf_name)}" target="_blank">View uploaded PDF</a>`
         : "";
 
+      const choiceEl = document.getElementById("ed-set-choice");
+      choiceEl.value = PRESET_LABELS[draftSet.question_set_id] ? draftSet.question_set_id : "custom";
+      choiceEl.disabled = locked || editorMode === "edit" || editorMode === "fork";
+
       const idEl = document.getElementById("ed-set-id");
       idEl.value = draftSet.question_set_id || "";
-      idEl.disabled = locked || editorMode === "edit";
+      idEl.disabled = locked || editorMode === "edit" || editorMode === "fork" || Boolean(PRESET_LABELS[choiceEl.value]);
       idEl.oninput = e => { draftSet.question_set_id = e.target.value; };
 
       const lblEl = document.getElementById("ed-set-label");
       lblEl.value = draftSet.label || "";
       lblEl.disabled = locked;
-      lblEl.oninput = e => { draftSet.label = e.target.value; };
+      lblEl.oninput = e => {
+        draftSet.label = e.target.value;
+        if (choiceEl.value === "custom" && editorMode === "preview") {
+          draftSet.question_set_id = slugifySetName(e.target.value);
+          idEl.value = draftSet.question_set_id;
+        }
+      };
 
       const shufEl = document.getElementById("ed-set-shuffle");
       shufEl.checked = Boolean(draftSet.shuffle);
       shufEl.disabled = locked;
       shufEl.onchange = e => { draftSet.shuffle = e.target.checked; };
 
+      document.getElementById("btn-add-question").disabled = locked;
       document.getElementById("btn-save-qset").disabled = locked;
+      document.getElementById("btn-save-new-version").style.display = locked ? "inline-block" : "none";
       document.getElementById("q-editor-banner").innerHTML = locked
-        ? '<span class="lock-badge">🔒 Locked because an exam session already started with this set. Use "Create New Version" to modify.</span>'
-        : 'All LLM-proposed rubrics are marked <strong>suggested, please verify</strong>. Ensure concept marks add up to each question\'s Max Marks before clicking Save.';
+        ? '<span class="lock-badge">🔒 Read-only because a session started with this version. Click "Edit & Save as New Version" to fork into an editable v2 while old sessions keep this version.</span>'
+        : (editorMode === "fork"
+            ? `<span class="badge badge-warn">New Version Mode</span> Modifying clone from <code>${esc(editingExistingId)}</code> — saving will create a new version without altering prior sessions.`
+            : 'All LLM-proposed rubrics are marked <strong>suggested, please verify</strong>. Ensure concept marks add up to each question\'s Max Marks before clicking Save.');
 
       const listEl = document.getElementById("q-editor-list");
       listEl.innerHTML = draftSet.questions.map((q, qi) => {
@@ -350,11 +454,9 @@
       if (!draftSet || draftSet.locked) return;
       const st = document.getElementById("q-save-status");
       st.textContent = "Saving question set...";
-      const url = editorMode === "edit"
-        ? `/api/questions/sets/${encodeURIComponent(editingExistingId)}`
-        : "/api/questions/pdf-commit";
-      const method = editorMode === "edit" ? "PUT" : "POST";
-      const body = {
+      let url = "/api/questions/pdf-commit";
+      let method = "POST";
+      let payloadBody = {
         question_set_id: draftSet.question_set_id,
         label: draftSet.label,
         shuffle: Boolean(draftSet.shuffle),
@@ -376,19 +478,31 @@
           })),
         })),
       };
+      if (editorMode === "edit") {
+        url = `/api/questions/sets/${encodeURIComponent(editingExistingId)}`;
+        method = "PUT";
+      } else if (editorMode === "fork") {
+        url = `/api/questions/sets/${encodeURIComponent(editingExistingId)}/new-version`;
+        method = "POST";
+        payloadBody = {
+          new_label: draftSet.label,
+          shuffle: Boolean(draftSet.shuffle),
+          questions: payloadBody.questions,
+        };
+      }
       let res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(payloadBody),
       });
-      if (res.status === 409 && method === "POST") {
+      if (res.status === 409 && editorMode === "preview") {
         const d = (await res.json().catch(() => ({}))).detail || {};
         if (d.code === "question_set_exists" && window.confirm(d.message + " Overwrite?")) {
-          body.confirm_overwrite = true;
+          payloadBody.confirm_overwrite = true;
           res = await fetch(url, {
             method,
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
+            body: JSON.stringify(payloadBody),
           });
         } else {
           st.textContent = d.message || "Set conflict.";
@@ -401,10 +515,37 @@
         st.textContent = d.message || d || "Save failed.";
         return;
       }
-      st.textContent = `Saved '${out.question_set_id}' (${out.question_count} question(s)).`;
+      st.textContent = `Saved '${out.question_set_id}' (v${out.version || 1}, ${out.question_count} question(s)).`;
       editorMode = "edit";
       editingExistingId = out.question_set_id;
+      draftSet.question_set_id = out.question_set_id;
+      draftSet.label = out.label;
       await loadQuestionSets();
+    }
+
+    function saveAsNewVersionFromEditor() {
+      if (!draftSet) return;
+      editorMode = "fork";
+      draftSet.locked = false;
+      const baseLbl = String(draftSet.label || draftSet.question_set_id).replace(/\s+v\d+$/i, "").trim();
+      const nextVer = (Number(draftSet.version || 1) + 1);
+      draftSet.label = `${baseLbl} v${nextVer}`;
+      renderQuestionEditor();
+    }
+
+    async function duplicateSet(setId) {
+      const targetName = window.prompt("New set ID or label for duplicate (e.g. Set 2, or leave blank for auto-copy):", "");
+      if (targetName === null) return;
+      const body = targetName.trim() ? { target_label: targetName.trim() } : {};
+      const res = await fetch(`/api/questions/sets/${encodeURIComponent(setId)}/duplicate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) return;
+      const out = await res.json();
+      await loadQuestionSets();
+      await openSetEditor(out.question_set_id);
     }
 
     async function createNewVersion(setId) {

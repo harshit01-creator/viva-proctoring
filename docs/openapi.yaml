@@ -322,15 +322,30 @@ paths:
       description: Return Recently finished (newest first), In progress sessions,
         and face-locked alerts.
       operationId: get_live_dashboard_feed_sessions_live_get
+      parameters:
+      - name: question_set
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Question Set
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
               schema:
-                additionalProperties: true
                 type: object
+                additionalProperties: true
                 title: Response Get Live Dashboard Feed Sessions Live Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /sessions:
     get:
       tags:
@@ -364,6 +379,14 @@ paths:
           - type: string
           - type: 'null'
           title: Status
+      - name: question_set
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Question Set
       - name: sort
         in: query
         required: false
@@ -392,8 +415,8 @@ paths:
       tags:
       - dashboard
       summary: Query Sessions Paginated
-      description: Server-side search, risk/status filter, sort (flagged first), and
-        50/page pagination.
+      description: Server-side search, risk/status/set filter, sort (flagged first),
+        and 50/page pagination.
       operationId: query_sessions_paginated_sessions_query_get
       parameters:
       - name: q
@@ -420,6 +443,14 @@ paths:
           - type: string
           - type: 'null'
           title: Status
+      - name: question_set
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Question Set
       - name: sort
         in: query
         required: false
@@ -489,6 +520,14 @@ paths:
           - type: string
           - type: 'null'
           title: Status
+      - name: question_set
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Question Set
       - name: sort
         in: query
         required: false
@@ -1012,6 +1051,42 @@ paths:
                 additionalProperties: true
                 type: object
                 title: Response Commit Student Pdf Rows Api Students Pdf Commit Post
+  /api/students/bulk-assign/preview:
+    post:
+      tags:
+      - students
+      summary: Preview Bulk Assign Sets
+      description: Compute a repeatable bulk or evenly distributed set assignment
+        preview without writing to DB.
+      operationId: preview_bulk_assign_sets_api_students_bulk_assign_preview_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Preview Bulk Assign Sets Api Students Bulk Assign
+                  Preview Post
+  /api/students/bulk-assign/commit:
+    post:
+      tags:
+      - students
+      summary: Commit Bulk Assign Sets
+      description: Apply confirmed bulk set assignments, skipping/blocking any student
+        whose session started.
+      operationId: commit_bulk_assign_sets_api_students_bulk_assign_commit_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Commit Bulk Assign Sets Api Students Bulk Assign Commit
+                  Post
   /dashboard/questions:
     get:
       tags:
@@ -1027,12 +1102,30 @@ paths:
             text/html:
               schema:
                 type: string
+  /api/questions/presets:
+    get:
+      tags:
+      - questions
+      summary: Get Question Set Presets
+      description: Return built-in dropdown set choices ('Set 1'..'Set 4') with canonical
+        slugs.
+      operationId: get_question_set_presets_api_questions_presets_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Question Set Presets Api Questions Presets Get
   /api/questions/sets:
     get:
       tags:
       - questions
       summary: List Question Sets Detailed
-      description: List all question sets with question counts and session lock state.
+      description: List all question sets with question counts, total marks, assigned
+        students, and lock state.
       operationId: list_question_sets_detailed_api_questions_sets_get
       responses:
         '200':
@@ -1198,13 +1291,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/questions/sets/{set_id}/duplicate:
+    post:
+      tags:
+      - questions
+      summary: Duplicate Question Set
+      description: Duplicate any question set as a brand-new unlocked version-1 set.
+      operationId: duplicate_question_set_api_questions_sets__set_id__duplicate_post
+      parameters:
+      - name: set_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Set Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/DuplicateSetRequest'
+              - type: 'null'
+              title: Body
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Duplicate Question Set Api Questions Sets  Set Id  Duplicate
+                  Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/questions/sets/{set_id}/new-version:
     post:
       tags:
       - questions
       summary: Create Question Set Version
-      description: Clone an existing (usually locked) question set into a new editable
-        version.
+      description: Create a new version ('Set 1 v2') from an existing/locked set,
+        optionally applying edits.
       operationId: create_question_set_version_api_questions_sets__set_id__new_version_post
       parameters:
       - name: set_id
@@ -1774,6 +1905,22 @@ components:
       title: CopiedIndicatorOut
       description: Instructor-only heuristic indicator for possible copied or AI-read
         answers.
+    DuplicateSetRequest:
+      properties:
+        target_set_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Set Id
+        target_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Label
+      type: object
+      title: DuplicateSetRequest
+      description: Target ID and display label when duplicating an unlocked/locked
+        set as a brand-new set.
     FrameDebugOut:
       properties:
         frame_width:
@@ -2150,10 +2297,22 @@ components:
           - type: string
           - type: 'null'
           title: New Label
+        shuffle:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Shuffle
+        questions:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/QuestionDraftIn'
+            type: array
+          - type: 'null'
+          title: Questions
       type: object
       title: NewVersionRequest
-      description: Optional custom ID/label when cloning a question set to a new editable
-        version.
+      description: Optional custom ID/label/questions when cloning or saving a new
+        set version.
     QuestionDraftIn:
       properties:
         q_id:
@@ -2259,9 +2418,25 @@ components:
         label:
           type: string
           title: Label
+        version:
+          type: integer
+          title: Version
+          default: 1
         count:
           type: integer
           title: Count
+        total_marks:
+          type: number
+          title: Total Marks
+          default: 0.0
+        students_assigned:
+          type: integer
+          title: Students Assigned
+          default: 0
+        locked:
+          type: boolean
+          title: Locked
+          default: false
         shuffle:
           type: boolean
           title: Shuffle
@@ -2503,6 +2678,14 @@ components:
           type: string
           title: Question Set Id
           default: ''
+        question_set_label:
+          type: string
+          title: Question Set Label
+          default: ''
+        question_set_version:
+          type: integer
+          title: Question Set Version
+          default: 1
         identity_verified:
           type: boolean
           title: Identity Verified
@@ -2626,6 +2809,14 @@ components:
           type: string
           title: Question Set Id
           default: ''
+        question_set_label:
+          type: string
+          title: Question Set Label
+          default: ''
+        question_set_version:
+          type: integer
+          title: Question Set Version
+          default: 1
         attempt_number:
           type: integer
           title: Attempt Number
@@ -2717,6 +2908,14 @@ components:
         question_set_id:
           type: string
           title: Question Set Id
+        question_set_label:
+          type: string
+          title: Question Set Label
+          default: ''
+        question_set_version:
+          type: integer
+          title: Question Set Version
+          default: 1
         attempt_number:
           type: integer
           title: Attempt Number
@@ -2830,6 +3029,14 @@ components:
         question_set_id:
           type: string
           title: Question Set Id
+        question_set_label:
+          type: string
+          title: Question Set Label
+          default: ''
+        question_set_version:
+          type: integer
+          title: Question Set Version
+          default: 1
         enrollment_photo_path:
           anyOf:
           - type: string
@@ -2921,7 +3128,15 @@ components:
         question_set_id:
           type: string
           title: Question Set Id
-          default: dbms-quick
+          default: ''
+        question_set_label:
+          type: string
+          title: Question Set Label
+          default: ''
+        question_set_version:
+          type: integer
+          title: Question Set Version
+          default: 1
         max_attempts:
           type: integer
           title: Max Attempts
@@ -2984,6 +3199,14 @@ components:
         question_set_id:
           type: string
           title: Question Set Id
+        question_set_label:
+          type: string
+          title: Question Set Label
+          default: ''
+        question_set_version:
+          type: integer
+          title: Question Set Version
+          default: 1
         question_count:
           type: integer
           title: Question Count
@@ -3208,8 +3431,8 @@ components:
         question_set_id:
           type: string
           maxLength: 64
-          minLength: 1
           title: Question Set Id
+          default: ''
         enrollment_photo:
           anyOf:
           - type: string
@@ -3225,7 +3448,6 @@ components:
       type: object
       required:
       - student_id
-      - question_set_id
       title: V1SessionStartRequest
       description: PS5 contract start payload.
     V1SessionStartResponse:

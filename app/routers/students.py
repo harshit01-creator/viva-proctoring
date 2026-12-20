@@ -22,8 +22,14 @@ from app.auth import require_instructor
 from app.database import get_db
 from app.flow import get_available_question_sets
 from app.identity import decode_image, load_identity_config, validate_reference_face
-from app.models import Session, Student
+from app.models import QuestionSet, Session, Student
 from app.pdf_importer import MAX_PDF_BYTES, PdfValidationError, parse_student_list_pdf
+from app.question_sets import (
+    compute_even_set_distribution,
+    format_set_display,
+    normalize_set_alias_token,
+    resolve_question_set,
+)
 from app.schemas import QuestionSetOut, StudentAssignmentOut
 
 router = APIRouter(tags=["students"], dependencies=[Depends(require_instructor)])
@@ -154,11 +160,18 @@ async def create_student_assignment(
     form = await request.form()
     student_id = str(form.get("student_id") or "").strip()
     name = str(form.get("name") or "").strip()
-    question_set_id = str(form.get("question_set_id") or "").strip()
-    if not student_id or not name or not question_set_id:
+    raw_qset = str(form.get("question_set_id") or "").strip()
+    matched_qs = resolve_question_set(db, raw_qset, fallback_set_id="set-1" if not raw_qset else None)
+    if matched_qs is not None:
+        question_set_id = matched_qs.id
+    elif raw_qset:
+        question_set_id = raw_qset
+    else:
+        question_set_id = "set-1"
+    if not student_id or not name:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="student_id, name, and question_set_id are required.",
+            detail="student_id and name are required.",
         )
     window_start_raw = str(form.get("window_start") or "")
     window_end_raw = str(form.get("window_end") or "")
@@ -258,10 +271,16 @@ async def update_student_assignment(
         if "max_attempts" in payload and payload.get("max_attempts") is not None:
             raw_max_attempts = str(payload.get("max_attempts")).strip()
 
+    if new_qset:
+        matched_qs = resolve_question_set(db, new_qset)
+        resolved_qset_id = matched_qs.id if matched_qs is not None else new_qset
+    else:
+        resolved_qset_id = student.question_set_id
+
     if locked and (
         new_id != student.id
         or new_name != student.name
-        or new_qset != student.question_set_id
+        or resolved_qset_id != student.question_set_id
     ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -282,7 +301,7 @@ async def update_student_assignment(
         if new_name:
             student.name = new_name
         if new_qset:
-            student.question_set_id = new_qset
+            student.question_set_id = resolved_qset_id
         if new_photo_path is not None:
             student.enrollment_photo_path = new_photo_path
 
@@ -434,22 +453,46 @@ async def preview_student_list_pdf(
             detail={"code": exc.code, "message": exc.message},
         ) from exc
 
+    available_sets = get_available_question_sets(db=db)
     enriched_rows: list[dict[str, Any]] = []
     for row in preview["rows"]:
         sid = row["student_id"]
+        raw_qset = str(row.get("question_set_id") or "").strip()
+        matched_qs = resolve_question_set(db, raw_qset, fallback_set_id="set-1" if not raw_qset else None)
+        if matched_qs is not None:
+            resolved_qset = matched_qs.id
+            set_label, set_version = format_set_display(matched_qs, matched_qs.id)
+            set_valid = True
+            unknown_set = False
+            set_error = None
+        else:
+            resolved_qset = raw_qset
+            set_label = raw_qset or "(unassigned)"
+            set_version = 1
+            set_valid = False
+            unknown_set = True
+            set_error = f"Unknown question set '{raw_qset or '(empty)'}'. Choose a saved set before saving."
+
         existing = db.get(Student, sid) if sid else None
         locked = has_student_started_session(db, sid) if existing is not None else False
         changes: list[str] = []
         if existing is not None:
             if row["name"] and row["name"] != existing.name:
                 changes.append(f"name: '{existing.name}' -> '{row['name']}'")
-            if row["question_set_id"] and row["question_set_id"] != existing.question_set_id:
-                changes.append(f"question_set_id: '{existing.question_set_id}' -> '{row['question_set_id']}'")
+            if set_valid and resolved_qset and resolved_qset != existing.question_set_id:
+                changes.append(f"question_set_id: '{existing.question_set_id}' -> '{resolved_qset}'")
             if row["staged_photo_path"]:
                 changes.append("enrollment_photo")
         enriched_rows.append(
             {
                 **row,
+                "raw_question_set": raw_qset,
+                "question_set_id": resolved_qset,
+                "question_set_label": set_label,
+                "question_set_version": set_version,
+                "set_valid": set_valid,
+                "unknown_set": unknown_set,
+                "set_error": set_error,
                 "already_exists": existing is not None,
                 "locked": locked,
                 "existing_name": existing.name if existing else None,
@@ -459,6 +502,8 @@ async def preview_student_list_pdf(
         )
 
     preview["rows"] = enriched_rows
+    preview["available_sets"] = available_sets
+    preview["unknown_set_count"] = sum(1 for r in enriched_rows if r["unknown_set"])
     preview["stored_pdf_name"] = Path(preview["stored_pdf_path"]).name
     return preview
 
@@ -518,6 +563,7 @@ async def commit_student_pdf_rows(
     locked_skipped = 0
     unconfirmed_skipped = 0
     rejected_invalid_face = 0
+    rejected_unknown_set = 0
     saved_ids: list[str] = []
     errors: list[str] = []
     now = datetime.now(timezone.utc)
@@ -528,11 +574,17 @@ async def commit_student_pdf_rows(
             continue
         sid = str(row.get("student_id") or "").strip()
         name = str(row.get("name") or "").strip()
-        qset = str(row.get("question_set_id") or "").strip()
-        if not sid or not name or not qset:
+        raw_qset = str(row.get("question_set_id") or "").strip()
+        matched_qs = resolve_question_set(db, raw_qset, fallback_set_id="set-1" if not raw_qset else None)
+        if not sid or not name:
             skipped += 1
-            errors.append(f"Row missing student_id, name, or question_set_id (sid={sid!r}).")
+            errors.append(f"Row missing student_id or name (sid={sid!r}).")
             continue
+        if matched_qs is None:
+            rejected_unknown_set += 1
+            errors.append(f"{sid}: unknown question set {raw_qset!r}.")
+            continue
+        qset = matched_qs.id
 
         existing = db.get(Student, sid)
         if existing is not None:
@@ -597,6 +649,184 @@ async def commit_student_pdf_rows(
         "locked_skipped": locked_skipped,
         "unconfirmed_skipped": unconfirmed_skipped,
         "rejected_invalid_face": rejected_invalid_face,
+        "rejected_unknown_set": rejected_unknown_set,
         "saved_ids": saved_ids,
         "errors": errors,
+    }
+
+
+def _resolve_bulk_target_sets(
+    db: OrmSession,
+    mode: str,
+    question_set_id: str | None,
+    set_ids: list[str] | None,
+) -> list[QuestionSet]:
+    """Validate and order target QuestionSet rows for bulk preview/commit."""
+    if mode == "single":
+        qs = resolve_question_set(db, question_set_id, fallback_set_id="set-1")
+        if qs is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Question set '{question_set_id or 'set-1'}' not found.",
+            )
+        return [qs]
+
+    if mode != "distribute":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Bulk mode must be 'single' or 'distribute'.",
+        )
+
+    if set_ids:
+        resolved: list[QuestionSet] = []
+        seen: set[str] = set()
+        for raw_id in set_ids:
+            qs = resolve_question_set(db, raw_id)
+            if qs is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Question set '{raw_id}' not found.",
+                )
+            if qs.id not in seen:
+                seen.add(qs.id)
+                resolved.append(qs)
+        if not resolved:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Select at least one valid question set to distribute across.",
+            )
+        return resolved
+
+    # Default Set 1..N ordered canonically (set-1, set-2, ... then others by id).
+    all_sets = db.query(QuestionSet).order_by(QuestionSet.id.asc()).all()
+    if not all_sets:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No question sets exist yet. Create or upload Set 1..N first.",
+        )
+    return all_sets
+
+
+@router.post("/api/students/bulk-assign/preview")
+async def preview_bulk_assign_sets(
+    request: Request,
+    db: OrmSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Compute a repeatable bulk or evenly distributed set assignment preview without writing to DB."""
+    payload = await request.json()
+    mode = str(payload.get("mode") or "single").strip().lower()
+    raw_sids = payload.get("student_ids")
+    if not isinstance(raw_sids, list) or not raw_sids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="student_ids list is required.",
+        )
+    clean_sids = [str(s).strip() for s in raw_sids if str(s).strip()]
+    target_sets = _resolve_bulk_target_sets(
+        db,
+        mode=mode,
+        question_set_id=payload.get("question_set_id"),
+        set_ids=payload.get("set_ids") if isinstance(payload.get("set_ids"), list) else None,
+    )
+    seed = str(payload.get("seed") or "cohort-v1").strip() or "cohort-v1"
+
+    students = db.query(Student).filter(Student.id.in_(clean_sids)).order_by(Student.id.asc()).all()
+    by_sid = {s.id: s for s in students}
+    editable_ids = [s.id for s in students if not has_student_started_session(db, s.id)]
+
+    if mode == "single":
+        proposed_map = {sid: target_sets[0].id for sid in editable_ids}
+    else:
+        proposed_map = compute_even_set_distribution(
+            editable_ids,
+            [qs.id for qs in target_sets],
+            seed=seed,
+        )
+
+    set_lookup = {qs.id: qs for qs in db.query(QuestionSet).all()}
+    preview_rows: list[dict[str, Any]] = []
+    counts: dict[str, int] = {qs.id: 0 for qs in target_sets}
+
+    for sid in sorted(set(clean_sids), key=str):
+        stu = by_sid.get(sid)
+        if stu is None:
+            continue
+        locked = sid not in editable_ids
+        cur_id = stu.question_set_id
+        cur_lbl, cur_ver = format_set_display(set_lookup.get(cur_id), cur_id)
+        prop_id = cur_id if locked else proposed_map[sid]
+        prop_lbl, prop_ver = format_set_display(set_lookup.get(prop_id), prop_id)
+        if not locked and prop_id in counts:
+            counts[prop_id] += 1
+        preview_rows.append(
+            {
+                "student_id": sid,
+                "name": stu.name,
+                "locked": locked,
+                "current_set_id": cur_id,
+                "current_set_label": f"{cur_lbl} (v{cur_ver})",
+                "proposed_set_id": prop_id,
+                "proposed_set_label": f"{prop_lbl} (v{prop_ver})",
+                "will_change": (not locked) and (prop_id != cur_id),
+            }
+        )
+
+    return {
+        "mode": mode,
+        "seed": seed,
+        "target_sets": [{"id": qs.id, "label": format_set_display(qs, qs.id)[0]} for qs in target_sets],
+        "distribution_counts": counts,
+        "rows": preview_rows,
+    }
+
+
+@router.post("/api/students/bulk-assign/commit")
+async def commit_bulk_assign_sets(
+    request: Request,
+    db: OrmSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Apply confirmed bulk set assignments, skipping/blocking any student whose session started."""
+    payload = await request.json()
+    assignments = payload.get("assignments")
+    if not isinstance(assignments, list) or not assignments:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="assignments list is required.",
+        )
+
+    updated = 0
+    locked_skipped: list[str] = []
+    missing_students: list[str] = []
+    updated_map: dict[str, str] = {}
+
+    for item in assignments:
+        if not isinstance(item, dict):
+            continue
+        sid = str(item.get("student_id") or "").strip()
+        raw_qset = str(item.get("question_set_id") or "").strip()
+        if not sid:
+            continue
+        stu = db.get(Student, sid)
+        if stu is None:
+            missing_students.append(sid)
+            continue
+        if has_student_started_session(db, sid):
+            locked_skipped.append(sid)
+            continue
+        qs = resolve_question_set(db, raw_qset)
+        if qs is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Question set '{raw_qset}' not found.",
+            )
+        stu.question_set_id = qs.id
+        updated += 1
+        updated_map[sid] = qs.id
+
+    db.commit()
+    return {
+        "updated": updated,
+        "locked_skipped": locked_skipped,
+        "missing_students": missing_students,
+        "assignments": updated_map,
     }

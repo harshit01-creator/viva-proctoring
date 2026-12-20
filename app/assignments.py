@@ -13,7 +13,8 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session as OrmSession
 
 from app.identity import validate_reference_face
-from app.models import AttemptGrant, Incident, Session, Student
+from app.models import AttemptGrant, Incident, QuestionSet, Session, Student
+from app.question_sets import format_set_display, resolve_question_set
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -64,10 +65,15 @@ def get_student_session_summary(db: OrmSession, student: Student) -> dict[str, A
         .all()
     )
 
+    qset_obj = db.get(QuestionSet, student.question_set_id) if student.question_set_id else None
+    qset_label, qset_version = format_set_display(qset_obj, student.question_set_id or "")
+
     return {
         "student_id": student.id,
         "name": student.name,
         "question_set_id": student.question_set_id,
+        "question_set_label": qset_label,
+        "question_set_version": qset_version,
         "enrollment_photo_path": student.enrollment_photo_path,
         "has_enrollment_photo": bool(student.enrollment_photo_path),
         "attempt_used": bool(getattr(student, "attempt_used", False)),
@@ -281,24 +287,42 @@ def grant_student_reaccess(
 
 
 def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
-    """Upsert Student assignments from CSV stream (ID, name, question set, optional photo path)."""
+    """Upsert Student assignments from CSV stream (ID, name, question set alias, optional photo path)."""
     created = 0
     updated = 0
     skipped = 0
     locked_skipped = 0
+    unknown_set_skipped = 0
+    unknown_sets: list[dict[str, str]] = []
 
     reader = csv.DictReader(handle)
     for row in reader:
-        sid = str(row.get("student_id") or "").strip()
+        norm_row = {str(k or "").strip().lower().replace(" ", "_"): v for k, v in row.items()}
+        sid = str(
+            norm_row.get("student_id")
+            or norm_row.get("id")
+            or norm_row.get("roll_no")
+            or norm_row.get("reg_no")
+            or ""
+        ).strip()
         if not sid:
             skipped += 1
             continue
-        name = str(row.get("name") or f"Student {sid}").strip() or f"Student {sid}"
-        qset = str(row.get("question_set_id") or "").strip()
-        if not qset:
+        name = str(norm_row.get("name") or norm_row.get("full_name") or f"Student {sid}").strip() or f"Student {sid}"
+        raw_qset = str(
+            norm_row.get("question_set_id")
+            or norm_row.get("question_set")
+            or norm_row.get("set")
+            or ""
+        ).strip()
+        matched_qs = resolve_question_set(db, raw_qset, fallback_set_id="set-1" if not raw_qset else None)
+        if matched_qs is None:
             skipped += 1
+            unknown_set_skipped += 1
+            unknown_sets.append({"student_id": sid, "question_set": raw_qset or "(empty)"})
             continue
-        raw_photo = str(row.get("enrollment_photo_path") or "").strip()
+        qset = matched_qs.id
+        raw_photo = str(norm_row.get("enrollment_photo_path") or "").strip()
         photo_path = raw_photo or None
 
         if photo_path is not None:
@@ -340,6 +364,8 @@ def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
         "updated": updated,
         "skipped": skipped,
         "locked_skipped": locked_skipped,
+        "unknown_set_skipped": unknown_set_skipped,
+        "unknown_sets": unknown_sets,
     }
 
 

@@ -17,9 +17,10 @@ from sqlalchemy.orm import Session as OrmSession
 
 from app.auth import require_instructor
 from app.database import get_db
-from app.flow import init_session_flow
-from app.models import Answer, AttemptGrant, Incident, Session, Student
+from app.flow import get_available_question_sets, init_session_flow
+from app.models import Answer, AttemptGrant, Incident, QuestionSet, Session, Student
 from app.monitor import load_monitor_config
+from app.question_sets import format_set_display, resolve_question_set
 from app.report import (
     SECURITY_EVENT_TYPES,
     _compute_duration_seconds,
@@ -42,6 +43,7 @@ def _build_filtered_session_summaries(
     q: str | None = None,
     risk: str | None = None,
     status_filter: str | None = None,
+    question_set: str | None = None,
     sort_by: str = "newest",
     student_id_exact: str | None = None,
 ) -> list[SessionSummaryOut]:
@@ -53,6 +55,13 @@ def _build_filtered_session_summaries(
     if status_filter and status_filter.strip().lower() not in ("", "all"):
         sess_query = sess_query.filter(Session.status == status_filter.strip())
 
+    qset_filter_raw = (question_set or "").strip()
+    qset_filter_id: str | None = None
+    if qset_filter_raw and qset_filter_raw.lower() != "all":
+        resolved_filter = resolve_question_set(db, qset_filter_raw)
+        qset_filter_id = resolved_filter.id if resolved_filter is not None else qset_filter_raw
+        sess_query = sess_query.filter(Session.question_set_id == qset_filter_id)
+
     sessions = sess_query.order_by(Session.started_at.desc()).all()
     if not sessions:
         return []
@@ -63,6 +72,7 @@ def _build_filtered_session_summaries(
     students_map = {
         stu.id: stu for stu in db.query(Student).filter(Student.id.in_(student_ids)).all()
     }
+    qsets_map = {qs.id: qs for qs in db.query(QuestionSet).all()}
     answers_by_sess: dict[str, list[Answer]] = {}
     for ans in db.query(Answer).filter(Answer.session_id.in_(session_ids)).all():
         answers_by_sess.setdefault(ans.session_id, []).append(ans)
@@ -124,12 +134,18 @@ def _build_filtered_session_summaries(
                 except json.JSONDecodeError:
                     pass
 
+        qset_label, qset_version = format_set_display(
+            qsets_map.get(sess.question_set_id),
+            sess.question_set_id,
+        )
         summaries.append(
             SessionSummaryOut(
                 session_id=sess.id,
                 student_id=sess.student_id,
                 student_name=stu_name,
                 question_set_id=sess.question_set_id,
+                question_set_label=qset_label,
+                question_set_version=qset_version,
                 attempt_number=int(getattr(sess, "attempt_number", 1) or 1),
                 status=sess.status,
                 identity_verified=bool(sess.identity_verified),
@@ -168,9 +184,12 @@ def _build_filtered_session_summaries(
 
 
 @router.get("/sessions/live", dependencies=[Depends(require_instructor)])
-def get_live_dashboard_feed(db: OrmSession = Depends(get_db)) -> dict[str, object]:
+def get_live_dashboard_feed(
+    question_set: str | None = Query(default=None),
+    db: OrmSession = Depends(get_db),
+) -> dict[str, object]:
     """Return Recently finished (newest first), In progress sessions, and face-locked alerts."""
-    all_rows = _build_filtered_session_summaries(db, sort_by="newest")
+    all_rows = _build_filtered_session_summaries(db, question_set=question_set, sort_by="newest")
     recently_finished = [
         r for r in all_rows if r.status in ("completed", "terminated_violations")
     ]
@@ -197,12 +216,13 @@ def list_sessions(
     q: str | None = Query(default=None),
     risk: str | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
+    question_set: str | None = Query(default=None),
     sort: str = Query(default="newest"),
     db: OrmSession = Depends(get_db),
 ) -> list[SessionSummaryOut]:
     """Return recorded viva sessions with optional search, filter, and sort."""
     return _build_filtered_session_summaries(
-        db, q=q, risk=risk, status_filter=status_filter, sort_by=sort
+        db, q=q, risk=risk, status_filter=status_filter, question_set=question_set, sort_by=sort
     )
 
 
@@ -211,14 +231,15 @@ def query_sessions_paginated(
     q: str | None = Query(default=None),
     risk: str | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
+    question_set: str | None = Query(default=None),
     sort: str = Query(default="risk"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     db: OrmSession = Depends(get_db),
 ) -> SessionPageResponse:
-    """Server-side search, risk/status filter, sort (flagged first), and 50/page pagination."""
+    """Server-side search, risk/status/set filter, sort (flagged first), and 50/page pagination."""
     all_rows = _build_filtered_session_summaries(
-        db, q=q, risk=risk, status_filter=status_filter, sort_by=sort
+        db, q=q, risk=risk, status_filter=status_filter, question_set=question_set, sort_by=sort
     )
     total = len(all_rows)
     total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
@@ -239,12 +260,13 @@ def export_sessions_csv(
     q: str | None = Query(default=None),
     risk: str | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
+    question_set: str | None = Query(default=None),
     sort: str = Query(default="risk"),
     db: OrmSession = Depends(get_db),
 ) -> Response:
     """Export filtered and sorted session rows as a downloadable CSV."""
     rows = _build_filtered_session_summaries(
-        db, q=q, risk=risk, status_filter=status_filter, sort_by=sort
+        db, q=q, risk=risk, status_filter=status_filter, question_set=question_set, sort_by=sort
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -254,6 +276,8 @@ def export_sessions_csv(
             "student_name",
             "session_id",
             "question_set_id",
+            "question_set_label",
+            "question_set_version",
             "status",
             "violation_count",
             "max_violations",
@@ -272,6 +296,8 @@ def export_sessions_csv(
                 row.student_name,
                 row.session_id,
                 row.question_set_id,
+                row.question_set_label,
+                row.question_set_version,
                 row.status,
                 row.violation_count,
                 row.max_violations,
@@ -317,11 +343,16 @@ def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> Stu
         .order_by(AttemptGrant.attempt_number.asc())
         .all()
     )
+    stu_qset_id = student.question_set_id if student else ""
+    qs_obj = db.get(QuestionSet, stu_qset_id) if stu_qset_id else None
+    stu_qset_lbl, stu_qset_ver = format_set_display(qs_obj, stu_qset_id)
     return StudentDetailResponse(
         student_id=student_id,
         name=student.name if student else f"Student {student_id}",
         enrollment_photo_path=student.enrollment_photo_path if student else None,
-        question_set_id=student.question_set_id if student else "dbms-quick",
+        question_set_id=stu_qset_id,
+        question_set_label=stu_qset_lbl,
+        question_set_version=stu_qset_ver,
         max_attempts=int(getattr(student, "max_attempts", 2) or 2) if student else 2,
         current_attempt_number=int(getattr(student, "current_attempt_number", 1) or 1) if student else 1,
         failed_face_attempts=int(getattr(student, "failed_face_attempts", 0) or 0) if student else 0,

@@ -712,10 +712,22 @@ def parse_question_paper_pdf(
     validate_pdf_upload(raw, filename=filename, content_type=content_type)
     parsed = _run_with_timeout(_extract_questions_sync, raw, timeout_seconds=timeout_seconds)
 
+    from app.question_sets import PRESET_SET_LABELS, normalize_set_alias_token
+
     bid = batch_id or uuid4().hex[:12]
     stem = Path(filename or f"set_{bid}").stem
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (set_id_hint or stem).strip()).strip("-").lower() or f"set-{bid}"
-    q_prefix = re.sub(r"[^A-Za-z0-9]+", "", slug.split("-")[0]).upper()[:6] or "Q"
+    if set_id_hint and set_id_hint.strip():
+        slug = normalize_set_alias_token(set_id_hint) or f"set-{bid}"
+        suggested_label = PRESET_SET_LABELS.get(slug) or set_id_hint.strip()
+    else:
+        slug = "set-1"
+        suggested_label = PRESET_SET_LABELS["set-1"]
+
+    q_prefix = (
+        re.sub(r"[^A-Za-z0-9]+", "", slug).upper()[:6]
+        if slug.startswith("set-")
+        else (re.sub(r"[^A-Za-z0-9]+", "", slug.split("-")[0]).upper()[:6] or "Q")
+    )
 
     draft_questions: list[dict[str, Any]] = []
     for idx, q in enumerate(parsed["questions"], start=1):
@@ -776,7 +788,7 @@ def parse_question_paper_pdf(
     result_payload = {
         "batch_id": bid,
         "suggested_set_id": slug,
-        "suggested_label": stem.replace("_", " ").replace("-", " ").strip().title() or slug,
+        "suggested_label": suggested_label,
         "page_count": parsed["page_count"],
         "ollama_used": ollama_used,
         "total_questions": len(preview_questions),

@@ -36,6 +36,8 @@ class SessionStartResponse(BaseModel):
     student_id: str = ""
     student_name: str = ""
     question_set_id: str = ""
+    question_set_label: str = ""
+    question_set_version: int = 1
     attempt_number: int = 1
     max_attempts: int = 2
     identity_verified: bool
@@ -61,6 +63,8 @@ class StudentLookupResponse(BaseModel):
     student_id: str
     name: str
     question_set_id: str
+    question_set_label: str = ""
+    question_set_version: int = 1
     question_count: int
     attempt_number: int = 1
     max_attempts: int = 2
@@ -89,6 +93,8 @@ class StudentAssignmentOut(BaseModel):
     student_id: str
     name: str
     question_set_id: str
+    question_set_label: str = ""
+    question_set_version: int = 1
     enrollment_photo_path: str | None = None
     has_enrollment_photo: bool = False
     attempt_used: bool = False
@@ -111,7 +117,11 @@ class QuestionSetOut(BaseModel):
 
     id: str
     label: str
+    version: int = 1
     count: int
+    total_marks: float = 0.0
+    students_assigned: int = 0
+    locked: bool = False
     shuffle: bool = False
 
 
@@ -270,6 +280,8 @@ class SessionReportResponse(BaseModel):
     student: StudentReportOut
     attempt_number: int = 1
     question_set_id: str = ""
+    question_set_label: str = ""
+    question_set_version: int = 1
     identity_verified: bool
     subject_score_total: float
     communication_score_avg: float
@@ -301,6 +313,8 @@ class SessionSummaryOut(BaseModel):
     student_id: str
     student_name: str
     question_set_id: str
+    question_set_label: str = ""
+    question_set_version: int = 1
     attempt_number: int = 1
     status: str
     identity_verified: bool
@@ -337,7 +351,9 @@ class StudentDetailResponse(BaseModel):
     student_id: str
     name: str
     enrollment_photo_path: str | None = None
-    question_set_id: str = "dbms-quick"
+    question_set_id: str = ""
+    question_set_label: str = ""
+    question_set_version: int = 1
     max_attempts: int = 2
     current_attempt_number: int = 1
     failed_face_attempts: int = 0

@@ -135,6 +135,11 @@ def test_student_list_pdf_table_and_one_per_page_review_reupload_and_locks(
     face_multi = ASSETS_DIR / "two_faces.jpg"
     face_none = ASSETS_DIR / "no_face.jpg"
 
+    with SessionLocalTest() as db:
+        db.add(QuestionSet(id="os-v1", label="OS V1", version=1, shuffle=False))
+        db.add(QuestionSet(id="os-v2", label="OS V2", version=1, shuffle=False))
+        db.commit()
+
     pdf_bytes = _build_student_table_pdf(
         [
             ("STU-1", "Asha Nair", "os-v1", face_ok),

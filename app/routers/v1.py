@@ -18,8 +18,9 @@ from app.assignments import resolve_student_for_session_start
 from app.database import get_db
 from app.flow import get_expected_question_id, load_questions_for_set, restore_session_flow
 from app.identity import decode_image, load_identity_config, validate_reference_face, verify_identity
-from app.models import Answer, Incident, Session as SessionModel, Student
+from app.models import Answer, Incident, QuestionSet, Session as SessionModel, Student
 from app.monitor import load_monitor_config, record_event_snapshot_clip
+from app.question_sets import resolve_question_set
 from app.report import build_session_report, finalize_session_record, load_report_config
 from app.router_v1 import (
     ContractRouteTarget,
@@ -36,7 +37,7 @@ class V1SessionStartRequest(BaseModel):
     """PS5 contract start payload."""
 
     student_id: str = Field(..., min_length=1, max_length=64)
-    question_set_id: str = Field(..., min_length=1, max_length=64)
+    question_set_id: str = Field(default="", max_length=64)
     enrollment_photo: str | None = Field(default=None, description="Optional base64 JPEG/PNG reference photo.")
     frame: str | None = Field(default=None, description="Optional base64 JPEG/PNG live webcam frame.")
 
@@ -160,23 +161,37 @@ def v1_start_session(
     risk_cfg = load_report_config()
     id_cfg = load_identity_config()
     clean_sid = body.student_id.strip()
-    clean_qset = body.question_set_id.strip()
+    clean_qset = (body.question_set_id or "").strip()
 
     if not risk_cfg.contract_mode:
         student = resolve_student_for_session_start(db, clean_sid, log_failures=True)
-        effective_qset = student.question_set_id or clean_qset
+        requested_or_fallback = student.question_set_id or clean_qset or "set-1"
+        matched_qs = resolve_question_set(db, requested_or_fallback)
+        if matched_qs is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "question_set_not_found", "message": f"Question set '{requested_or_fallback}' not found."},
+            )
+        effective_qset = matched_qs.id
     else:
         student = db.get(Student, clean_sid)
+        target_raw = clean_qset or (student.question_set_id if student and student.question_set_id else "") or "set-1"
+        matched_qs = resolve_question_set(db, target_raw)
+        if matched_qs is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "question_set_not_found", "message": f"Question set '{target_raw}' not found."},
+            )
+        effective_qset = matched_qs.id
         if student is None:
             student = Student(
                 id=clean_sid,
                 name=clean_sid,
-                question_set_id=clean_qset,
+                question_set_id=effective_qset,
                 created_at=datetime.now(timezone.utc),
             )
             db.add(student)
             db.flush()
-        effective_qset = clean_qset
 
     identity_verified = False
     enroll_bytes = _decode_base64_image(body.enrollment_photo) if body.enrollment_photo else None

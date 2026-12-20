@@ -82,14 +82,14 @@ def _refine_and_persist(
         final_score = None
 
     refreshed_indicator: dict[str, Any] | None = None
-    if transcript and not has_cached_model_answer(str(question.get("q_id") or "")):
+    if transcript:
         try:
             refreshed_indicator = evaluate_copied_indicator(
                 transcript,
                 question,
                 comm_result=comm_result,
                 speech_timing=speech_timing,
-                allow_live_ollama=True,
+                allow_live_ollama=not has_cached_model_answer(str(question.get("q_id") or "")),
             )
         except Exception:
             refreshed_indicator = None

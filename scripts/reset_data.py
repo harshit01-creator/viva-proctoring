@@ -62,6 +62,10 @@ def reset_all_data(
     }
     db.commit()
     files_removed = sum(_clear_directory_contents(d) for d in media_dirs)
+    model_cache = REPO_ROOT / "data" / "model_answers_cache.json"
+    if model_cache.is_file():
+        model_cache.unlink(missing_ok=True)
+        files_removed += 1
     deleted["files_removed"] = files_removed
     return deleted
 

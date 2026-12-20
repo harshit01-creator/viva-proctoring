@@ -846,15 +846,19 @@ async def submit_session_answer(
 
     subject_result, pending_items = score_answer_initial(transcript, question)
     comm_result = communication_score(transcript, duration_seconds, speech_timing=speech_timing)
-    copied_indicator = evaluate_copied_indicator(
-        transcript,
-        question,
-        comm_result=comm_result,
-        speech_timing=speech_timing,
-        allow_live_ollama=False,
-    )
     has_pending = len(pending_items) > 0
     needs_bg_model_cache = bool(transcript.strip()) and not has_cached_model_answer(question_id)
+    # Defer instructor-only copied_indicator MiniLM encoding to the background worker whenever background work runs.
+    if has_pending or needs_bg_model_cache:
+        copied_indicator = None
+    else:
+        copied_indicator = evaluate_copied_indicator(
+            transcript,
+            question,
+            comm_result=comm_result,
+            speech_timing=speech_timing,
+            allow_live_ollama=False,
+        )
     refinement_status = "pending" if has_pending else "finalized"
 
     answer_row = Answer(
@@ -865,7 +869,7 @@ async def submit_session_answer(
         max_marks=subject_result["max_marks"],
         comm_score=comm_result["score_out_of_10"],
         concepts_json=json.dumps(subject_result["concepts"]),
-        copied_indicator_json=json.dumps(copied_indicator),
+        copied_indicator_json=json.dumps(copied_indicator) if copied_indicator is not None else None,
         comm_details_json=json.dumps(comm_result.get("confidence_details") or {"confidence": comm_result.get("confidence", 0.0), "confidence_note": comm_result.get("confidence_note")}),
         refinement_status=refinement_status,
         llm_refined=False,

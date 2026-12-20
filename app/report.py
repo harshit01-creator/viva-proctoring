@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session as OrmSession
 
 from app.models import Answer, AttemptGrant, Incident, QuestionSet, Session, Student
-from app.question_sets import format_set_display
+from app.question_sets import format_instructor_set_label, format_set_display
 from app.scorer import communication_score, get_question_by_id, score_answer
 
 DEFAULT_RISK_CONFIG_PATH = Path("data/risk_config.json")
@@ -350,8 +350,10 @@ def build_session_report(
     raw_vcount = getattr(session, "violation_count", None)
     violation_count = int(raw_vcount) if raw_vcount is not None and raw_vcount > 0 else len(incident_list)
     termination_reason = getattr(session, "termination_reason", None)
+    is_auto_set = bool(getattr(session, "question_set_auto", False))
     qset_obj = db.get(QuestionSet, session.question_set_id) if session.question_set_id else None
     qset_label, qset_version = format_set_display(qset_obj, session.question_set_id or "")
+    qset_display = format_instructor_set_label(qset_obj, session.question_set_id or "", is_auto=is_auto_set)
 
     return {
         "student": {
@@ -363,6 +365,8 @@ def build_session_report(
         "question_set_id": session.question_set_id,
         "question_set_label": qset_label,
         "question_set_version": qset_version,
+        "question_set_is_auto": is_auto_set,
+        "question_set_display": qset_display,
         "identity_verified": bool(session.identity_verified),
         "subject_score_total": subject_total,
         "communication_score_avg": comm_avg,
@@ -536,7 +540,7 @@ def render_report_html(report: dict[str, Any]) -> str:
   <div class="meta">
     <div><strong>Student:</strong> {html.escape(str(student['name']))} ({html.escape(str(student['id']))})</div>
     <div><strong>Attempt:</strong> #{int(report.get('attempt_number', 1))}</div>
-    <div><strong>Question Set:</strong> {html.escape(str(report.get('question_set_label') or report.get('question_set_id') or '-'))} (v{int(report.get('question_set_version', 1))}) &middot; <code>{html.escape(str(report.get('question_set_id') or '-'))}</code></div>
+    <div><strong>Question Set:</strong> {html.escape(str(report.get('question_set_display') or f"{report.get('question_set_label') or report.get('question_set_id') or '-'} (v{int(report.get('question_set_version', 1))})"))} &middot; <code>{html.escape(str(report.get('question_set_id') or '-'))}</code></div>
     <div><strong>Identity Verified:</strong> {html.escape(str(report['identity_verified']))}</div>
     <div><strong>Status:</strong> {html.escape(str(report['status']))}</div>
     <div><strong>Violations:</strong> {int(report.get('violation_count', len(report['incidents'])))} / {int(report.get('max_violations', 5))}</div>

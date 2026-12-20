@@ -20,7 +20,7 @@ from app.flow import get_expected_question_id, load_questions_for_set, restore_s
 from app.identity import decode_image, load_identity_config, validate_reference_face, verify_identity
 from app.models import Answer, Incident, QuestionSet, Session as SessionModel, Student
 from app.monitor import load_monitor_config, record_event_snapshot_clip
-from app.question_sets import resolve_question_set
+from app.question_sets import resolve_effective_question_set, resolve_question_set
 from app.report import build_session_report, finalize_session_record, load_report_config
 from app.router_v1 import (
     ContractRouteTarget,
@@ -37,7 +37,7 @@ class V1SessionStartRequest(BaseModel):
     """PS5 contract start payload."""
 
     student_id: str = Field(..., min_length=1, max_length=64)
-    question_set_id: str = Field(default="", max_length=64)
+    question_set_id: str | None = Field(default="", max_length=64)
     enrollment_photo: str | None = Field(default=None, description="Optional base64 JPEG/PNG reference photo.")
     frame: str | None = Field(default=None, description="Optional base64 JPEG/PNG live webcam frame.")
 
@@ -165,29 +165,49 @@ def v1_start_session(
 
     if not risk_cfg.contract_mode:
         student = resolve_student_for_session_start(db, clean_sid, log_failures=True)
-        requested_or_fallback = student.question_set_id or clean_qset or "set-1"
-        matched_qs = resolve_question_set(db, requested_or_fallback)
-        if matched_qs is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"code": "question_set_not_found", "message": f"Question set '{requested_or_fallback}' not found."},
-            )
-        effective_qset = matched_qs.id
+        assigned_raw = (student.question_set_id or "").strip()
+        if assigned_raw:
+            matched_qs = resolve_question_set(db, assigned_raw)
+            if matched_qs is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={"code": "question_set_not_found", "message": f"Question set '{assigned_raw}' not found."},
+                )
+            effective_qset = matched_qs.id
+            is_auto = False
+        elif clean_qset:
+            matched_qs = resolve_question_set(db, clean_qset)
+            if matched_qs is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={"code": "question_set_not_found", "message": f"Question set '{clean_qset}' not found."},
+                )
+            effective_qset = matched_qs.id
+            is_auto = False
+        else:
+            matched_qs, is_auto = resolve_effective_question_set(db, "")
+            effective_qset = matched_qs.id if matched_qs is not None else "general-viva-default"
     else:
         student = db.get(Student, clean_sid)
-        target_raw = clean_qset or (student.question_set_id if student and student.question_set_id else "") or "set-1"
-        matched_qs = resolve_question_set(db, target_raw)
-        if matched_qs is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"code": "question_set_not_found", "message": f"Question set '{target_raw}' not found."},
-            )
-        effective_qset = matched_qs.id
+        if clean_qset:
+            matched_qs = resolve_question_set(db, clean_qset)
+            if matched_qs is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={"code": "question_set_not_found", "message": f"Question set '{clean_qset}' not found."},
+                )
+            effective_qset = matched_qs.id
+            is_auto = False
+        else:
+            assigned_raw = student.question_set_id if student else ""
+            matched_qs, is_auto = resolve_effective_question_set(db, assigned_raw)
+            effective_qset = matched_qs.id if matched_qs is not None else "general-viva-default"
+
         if student is None:
             student = Student(
                 id=clean_sid,
                 name=clean_sid,
-                question_set_id=effective_qset,
+                question_set_id=effective_qset if clean_qset else "",
                 created_at=datetime.now(timezone.utc),
             )
             db.add(student)
@@ -227,6 +247,7 @@ def v1_start_session(
         id=session_id,
         student_id=clean_sid,
         question_set_id=effective_qset,
+        question_set_auto=is_auto,
         attempt_number=int(getattr(student, "current_attempt_number", 1) or 1),
         status="active",
         started_at=datetime.now(timezone.utc),

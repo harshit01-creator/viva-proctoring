@@ -22,6 +22,7 @@ from app.assignments import (
 )
 from app.auth import require_instructor
 from app.database import get_db
+from app.default_questions import DEFAULT_VIVA_SET_ID
 from app.flow import get_available_question_sets
 from app.identity import decode_image, load_identity_config, validate_reference_face
 from app.models import DeletionAuditLog, QuestionSet, Session, Student
@@ -29,8 +30,10 @@ from app.monitor import load_monitor_config
 from app.pdf_importer import MAX_PDF_BYTES, PdfValidationError, parse_student_list_pdf
 from app.question_sets import (
     compute_even_set_distribution,
+    format_instructor_set_label,
     format_set_display,
     normalize_set_alias_token,
+    resolve_effective_question_set,
     resolve_question_set,
 )
 from app.report import finalize_session_record
@@ -165,13 +168,11 @@ async def create_student_assignment(
     student_id = str(form.get("student_id") or "").strip()
     name = str(form.get("name") or "").strip()
     raw_qset = str(form.get("question_set_id") or "").strip()
-    matched_qs = resolve_question_set(db, raw_qset, fallback_set_id="set-1" if not raw_qset else None)
-    if matched_qs is not None:
-        question_set_id = matched_qs.id
-    elif raw_qset:
-        question_set_id = raw_qset
+    if raw_qset:
+        matched_qs = resolve_question_set(db, raw_qset)
+        question_set_id = matched_qs.id if matched_qs is not None else raw_qset
     else:
-        question_set_id = "set-1"
+        question_set_id = ""
     if not student_id or not name:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -253,11 +254,13 @@ async def update_student_assignment(
     new_photo_path: str | None = None
     raw_max_attempts: str | None = None
 
+    has_qset_field = False
     if "multipart/form-data" in content_type:
         form = await request.form()
         new_id = str(form.get("student_id") or student.id).strip()
         new_name = str(form.get("name") or student.name).strip()
-        new_qset = str(form.get("question_set_id") or student.question_set_id).strip()
+        has_qset_field = "question_set_id" in form
+        new_qset = str(form.get("question_set_id") if has_qset_field else student.question_set_id).strip()
         win_start_raw = form.get("window_start")
         win_end_raw = form.get("window_end")
         if "max_attempts" in form and str(form.get("max_attempts") or "").strip():
@@ -269,7 +272,8 @@ async def update_student_assignment(
         payload = await request.json()
         new_id = str(payload.get("student_id") if "student_id" in payload else student.id).strip()
         new_name = str(payload.get("name") if "name" in payload else student.name).strip()
-        new_qset = str(payload.get("question_set_id") if "question_set_id" in payload else student.question_set_id).strip()
+        has_qset_field = "question_set_id" in payload
+        new_qset = str(payload.get("question_set_id") if has_qset_field else student.question_set_id).strip()
         win_start_raw = payload.get("window_start") if "window_start" in payload else "__UNCHANGED__"
         win_end_raw = payload.get("window_end") if "window_end" in payload else "__UNCHANGED__"
         if "max_attempts" in payload and payload.get("max_attempts") is not None:
@@ -278,6 +282,8 @@ async def update_student_assignment(
     if new_qset:
         matched_qs = resolve_question_set(db, new_qset)
         resolved_qset_id = matched_qs.id if matched_qs is not None else new_qset
+    elif has_qset_field:
+        resolved_qset_id = ""
     else:
         resolved_qset_id = student.question_set_id
 
@@ -304,7 +310,7 @@ async def update_student_assignment(
             student.id = new_id
         if new_name:
             student.name = new_name
-        if new_qset:
+        if has_qset_field or new_qset:
             student.question_set_id = resolved_qset_id
         if new_photo_path is not None:
             student.enrollment_photo_path = new_photo_path
@@ -636,10 +642,15 @@ async def preview_student_list_pdf(
     for row in preview["rows"]:
         sid = row["student_id"]
         raw_qset = str(row.get("question_set_id") or "").strip()
-        matched_qs = resolve_question_set(db, raw_qset, fallback_set_id="set-1" if not raw_qset else None)
+        if raw_qset:
+            matched_qs = resolve_question_set(db, raw_qset)
+            is_auto = False
+        else:
+            matched_qs, is_auto = resolve_effective_question_set(db, "")
         if matched_qs is not None:
-            resolved_qset = matched_qs.id
-            set_label, set_version = format_set_display(matched_qs, matched_qs.id)
+            resolved_qset = "" if is_auto else matched_qs.id
+            _, set_version = format_set_display(matched_qs, matched_qs.id)
+            set_label = format_instructor_set_label(matched_qs, matched_qs.id, is_auto=is_auto)
             set_valid = True
             unknown_set = False
             set_error = None
@@ -753,16 +764,19 @@ async def commit_student_pdf_rows(
         sid = str(row.get("student_id") or "").strip()
         name = str(row.get("name") or "").strip()
         raw_qset = str(row.get("question_set_id") or "").strip()
-        matched_qs = resolve_question_set(db, raw_qset, fallback_set_id="set-1" if not raw_qset else None)
         if not sid or not name:
             skipped += 1
             errors.append(f"Row missing student_id or name (sid={sid!r}).")
             continue
-        if matched_qs is None:
-            rejected_unknown_set += 1
-            errors.append(f"{sid}: unknown question set {raw_qset!r}.")
-            continue
-        qset = matched_qs.id
+        if raw_qset:
+            matched_qs = resolve_question_set(db, raw_qset)
+            if matched_qs is None:
+                rejected_unknown_set += 1
+                errors.append(f"{sid}: unknown question set {raw_qset!r}.")
+                continue
+            qset = matched_qs.id
+        else:
+            qset = ""
 
         existing = db.get(Student, sid)
         if existing is not None:
@@ -875,8 +889,11 @@ def _resolve_bulk_target_sets(
             )
         return resolved
 
-    # Default Set 1..N ordered canonically (set-1, set-2, ... then others by id).
+    # Default Set 1..N ordered canonically; exclude built-in default when uploaded sets exist.
     all_sets = db.query(QuestionSet).order_by(QuestionSet.id.asc()).all()
+    non_default = [qs for qs in all_sets if qs.id != DEFAULT_VIVA_SET_ID]
+    if non_default:
+        return non_default
     if not all_sets:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -931,9 +948,13 @@ async def preview_bulk_assign_sets(
             continue
         locked = sid not in editable_ids
         cur_id = stu.question_set_id
-        cur_lbl, cur_ver = format_set_display(set_lookup.get(cur_id), cur_id)
+        if cur_id:
+            cur_display = format_instructor_set_label(set_lookup.get(cur_id), cur_id, is_auto=False)
+        else:
+            eff_cur, eff_auto = resolve_effective_question_set(db, "")
+            cur_display = format_instructor_set_label(eff_cur, eff_cur.id if eff_cur else "", is_auto=eff_auto)
         prop_id = cur_id if locked else proposed_map[sid]
-        prop_lbl, prop_ver = format_set_display(set_lookup.get(prop_id), prop_id)
+        prop_display = format_instructor_set_label(set_lookup.get(prop_id), prop_id, is_auto=False) if prop_id else cur_display
         if not locked and prop_id in counts:
             counts[prop_id] += 1
         preview_rows.append(
@@ -942,9 +963,9 @@ async def preview_bulk_assign_sets(
                 "name": stu.name,
                 "locked": locked,
                 "current_set_id": cur_id,
-                "current_set_label": f"{cur_lbl} (v{cur_ver})",
+                "current_set_label": cur_display,
                 "proposed_set_id": prop_id,
-                "proposed_set_label": f"{prop_lbl} (v{prop_ver})",
+                "proposed_set_label": prop_display,
                 "will_change": (not locked) and (prop_id != cur_id),
             }
         )

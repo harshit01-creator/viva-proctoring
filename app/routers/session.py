@@ -29,7 +29,11 @@ from app.flow import (
 )
 from app.identity import decode_image, load_identity_config, verify_identity
 from app.models import Answer, Incident, QuestionSet, Session, Student
-from app.question_sets import format_set_display
+from app.question_sets import (
+    format_instructor_set_label,
+    format_set_display,
+    resolve_effective_question_set,
+)
 from app.monitor import (
     _save_incident_frame,
     evaluate_periodic_identity_recheck,
@@ -312,15 +316,19 @@ def lookup_assignment_by_id(
     student = resolve_student_for_session_start(
         db, payload.student_id, log_failures=False
     )
-    questions = load_questions_for_set(student.question_set_id, db=db)
-    qs_obj = db.get(QuestionSet, student.question_set_id) if student.question_set_id else None
-    qset_label, qset_ver = format_set_display(qs_obj, student.question_set_id or "")
+    eff_qs, is_auto = resolve_effective_question_set(db, student.question_set_id)
+    eff_qset_id = eff_qs.id if eff_qs is not None else (student.question_set_id or "")
+    questions = load_questions_for_set(eff_qset_id, db=db)
+    qset_label, qset_ver = format_set_display(eff_qs, eff_qset_id)
+    qset_display = format_instructor_set_label(eff_qs, eff_qset_id, is_auto=is_auto)
     return StudentLookupResponse(
         student_id=student.id,
         name=student.name,
-        question_set_id=student.question_set_id,
+        question_set_id=eff_qset_id,
         question_set_label=qset_label,
         question_set_version=qset_ver,
+        question_set_is_auto=is_auto,
+        question_set_display=qset_display,
         question_count=len(questions),
         attempt_number=int(getattr(student, "current_attempt_number", 1) or 1),
         max_attempts=int(getattr(student, "max_attempts", 2) or 2),
@@ -334,19 +342,21 @@ def _detect_tamper_attempt(
     sent_name: str | None,
     sent_question_set_id: str | None,
     sent_attempt: str | None = None,
+    effective_question_set_id: str | None = None,
 ) -> dict[str, object] | None:
     """Return tamper metadata if client attempted to override assigned name, paper, or attempt."""
     mismatches: dict[str, dict[str, str]] = {}
     if sent_name and sent_name.strip() and sent_name.strip() != student.name:
         mismatches["name"] = {"sent": sent_name.strip(), "assigned": student.name}
+    expected_set = effective_question_set_id or student.question_set_id
     if (
         sent_question_set_id
         and sent_question_set_id.strip()
-        and sent_question_set_id.strip() != student.question_set_id
+        and sent_question_set_id.strip() not in (student.question_set_id, expected_set)
     ):
         mismatches["question_set_id"] = {
             "sent": sent_question_set_id.strip(),
-            "assigned": student.question_set_id,
+            "assigned": student.question_set_id or expected_set,
         }
     if sent_attempt and sent_attempt.strip():
         try:
@@ -396,7 +406,11 @@ async def start_session(
 
     student = resolve_student_for_session_start(db, student_id, log_failures=True)
     _ensure_no_duplicate_active_session(db, student.id)
-    tamper_info = _detect_tamper_attempt(student, sent_name, sent_qset, sent_attempt)
+    eff_qs, is_auto = resolve_effective_question_set(db, student.question_set_id)
+    eff_qset_id = eff_qs.id if eff_qs is not None else (student.question_set_id or "")
+    tamper_info = _detect_tamper_attempt(
+        student, sent_name, sent_qset, sent_attempt, effective_question_set_id=eff_qset_id
+    )
 
     enroll_path = Path(student.enrollment_photo_path or "")
     if not student.enrollment_photo_path or not enroll_path.is_file():
@@ -464,13 +478,14 @@ async def start_session(
 
     session_id = str(uuid4())
     session_token = secrets.token_urlsafe(32)
-    first_q = init_session_flow(session_id, student.question_set_id, db=db)
+    first_q = init_session_flow(session_id, eff_qset_id, db=db)
     ordered_ids = get_session_question_order(session_id)
 
     session = Session(
         id=session_id,
         student_id=student.id,
-        question_set_id=student.question_set_id,
+        question_set_id=eff_qset_id,
+        question_set_auto=is_auto,
         attempt_number=attempt_num,
         session_token=session_token,
         question_order_json=json.dumps(ordered_ids) if ordered_ids else None,
@@ -498,17 +513,19 @@ async def start_session(
         session.violation_count = 1
     db.commit()
 
-    qs_obj = db.get(QuestionSet, student.question_set_id) if student.question_set_id else None
-    qset_label, qset_ver = format_set_display(qs_obj, student.question_set_id or "")
+    qset_label, qset_ver = format_set_display(eff_qs, eff_qset_id)
+    qset_display = format_instructor_set_label(eff_qs, eff_qset_id, is_auto=is_auto)
 
     return SessionStartResponse(
         session_id=session.id,
         session_token=session_token,
         student_id=student.id,
         student_name=student.name,
-        question_set_id=student.question_set_id,
+        question_set_id=eff_qset_id,
         question_set_label=qset_label,
         question_set_version=qset_ver,
+        question_set_is_auto=is_auto,
+        question_set_display=qset_display,
         attempt_number=attempt_num,
         max_attempts=int(getattr(student, "max_attempts", 2) or 2),
         identity_verified=True,

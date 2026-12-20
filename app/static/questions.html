@@ -204,10 +204,13 @@
         const lockHtml = s.locked
           ? `<span class="lock-badge">🔒 Read-only (session started)</span>`
           : `<span class="badge badge-ok">Editable</span>`;
+        const defaultBadge = s.is_default
+          ? ` <span class="badge badge-ok" style="background:#dbeafe;color:#1d4ed8;">Default</span>`
+          : "";
         return `
           <tr>
             <td><code>${esc(s.id)}</code></td>
-            <td><strong>${esc(s.label)}</strong></td>
+            <td><strong>${esc(s.label)}</strong>${defaultBadge}</td>
             <td>v${Number(s.version || 1)}</td>
             <td>${Number(s.question_count)}</td>
             <td>${Number(s.total_marks || 0).toFixed(1)}</td>
@@ -218,7 +221,7 @@
                 <button type="button" class="secondary" onclick="openSetEditor('${esc(s.id)}')">${s.locked ? "View" : "Edit"}</button>
                 <button type="button" class="secondary" onclick="duplicateSet('${esc(s.id)}')">Duplicate</button>
                 <button type="button" style="background:#0f766e;" onclick="createNewVersion('${esc(s.id)}')">New Version</button>
-                <button type="button" class="danger" onclick="deleteSet('${esc(s.id)}')" ${s.locked ? "disabled" : ""}>Delete</button>
+                <button type="button" class="danger" onclick="deleteSet('${esc(s.id)}')" ${(s.locked || s.is_default) ? "disabled" : ""}>Delete</button>
               </div>
             </td>
           </tr>`;

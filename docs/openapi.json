@@ -854,6 +854,22 @@
             }
           },
           {
+            "name": "student_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Student Id"
+            }
+          },
+          {
             "name": "sort",
             "in": "query",
             "required": false,
@@ -1287,8 +1303,98 @@
           "students"
         ],
         "summary": "Delete Student Assignment",
-        "description": "Delete a student assignment if no non-blocked sessions have started.",
+        "description": "Hard-delete a student (including locked students), all sessions/files, and log non-PII audit.",
         "operationId": "delete_student_assignment_api_students__student_id__delete",
+        "parameters": [
+          {
+            "name": "student_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Student Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Student Assignment Api Students  Student Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{student_id}/delete-summary": {
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "summary": "Get Delete Student Summary",
+        "description": "Return deletion preview counts, active session status, and downloadable report URLs.",
+        "operationId": "get_delete_student_summary_api_students__student_id__delete_summary_get",
+        "parameters": [
+          {
+            "name": "student_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Student Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Delete Student Summary Api Students  Student Id  Delete Summary Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/{student_id}/end-active-session": {
+      "post": {
+        "tags": [
+          "students"
+        ],
+        "summary": "Force End Student Active Session",
+        "description": "Instructor action to immediately end an in-progress session for a student.",
+        "operationId": "force_end_student_active_session_api_students__student_id__end_active_session_post",
         "parameters": [
           {
             "name": "student_id",
@@ -1310,7 +1416,80 @@
                   "additionalProperties": {
                     "type": "string"
                   },
-                  "title": "Response Delete Student Assignment Api Students  Student Id  Delete"
+                  "title": "Response Force End Student Active Session Api Students  Student Id  End Active Session Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/students/bulk-delete": {
+      "post": {
+        "tags": [
+          "students"
+        ],
+        "summary": "Bulk Delete Students",
+        "description": "Hard-delete multiple selected students atomically after typed ID confirmation.",
+        "operationId": "bulk_delete_students_api_students_bulk_delete_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Bulk Delete Students Api Students Bulk Delete Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/audit/deletions": {
+      "get": {
+        "tags": [
+          "students"
+        ],
+        "summary": "List Deletion Audit Logs",
+        "description": "Return privacy-safe deletion audit entries (newest first, instructor-only).",
+        "operationId": "list_deletion_audit_logs_api_audit_deletions_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Deletion Audit Logs Api Audit Deletions Get"
                 }
               }
             }
@@ -1874,7 +2053,7 @@
           "questions"
         ],
         "summary": "Delete Question Set",
-        "description": "Delete an unlocked question set; returns 409 if any session has started with it.",
+        "description": "Delete an unlocked non-default question set; returns 409 if protected or locked.",
         "operationId": "delete_question_set_api_questions_sets__set_id__delete",
         "parameters": [
           {
@@ -3707,6 +3886,11 @@
             "title": "Locked",
             "default": false
           },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "default": false
+          },
           "shuffle": {
             "type": "boolean",
             "title": "Shuffle",
@@ -4039,6 +4223,16 @@
             "title": "Question Set Version",
             "default": 1
           },
+          "question_set_is_auto": {
+            "type": "boolean",
+            "title": "Question Set Is Auto",
+            "default": false
+          },
+          "question_set_display": {
+            "type": "string",
+            "title": "Question Set Display",
+            "default": ""
+          },
           "identity_verified": {
             "type": "boolean",
             "title": "Identity Verified"
@@ -4214,6 +4408,16 @@
             "title": "Question Set Version",
             "default": 1
           },
+          "question_set_is_auto": {
+            "type": "boolean",
+            "title": "Question Set Is Auto",
+            "default": false
+          },
+          "question_set_display": {
+            "type": "string",
+            "title": "Question Set Display",
+            "default": ""
+          },
           "attempt_number": {
             "type": "integer",
             "title": "Attempt Number",
@@ -4350,6 +4554,16 @@
             "type": "integer",
             "title": "Question Set Version",
             "default": 1
+          },
+          "question_set_is_auto": {
+            "type": "boolean",
+            "title": "Question Set Is Auto",
+            "default": false
+          },
+          "question_set_display": {
+            "type": "string",
+            "title": "Question Set Display",
+            "default": ""
           },
           "attempt_number": {
             "type": "integer",
@@ -4510,6 +4724,11 @@
             "type": "string",
             "title": "Question Set Id"
           },
+          "assigned_question_set_id": {
+            "type": "string",
+            "title": "Assigned Question Set Id",
+            "default": ""
+          },
           "question_set_label": {
             "type": "string",
             "title": "Question Set Label",
@@ -4519,6 +4738,16 @@
             "type": "integer",
             "title": "Question Set Version",
             "default": 1
+          },
+          "question_set_is_auto": {
+            "type": "boolean",
+            "title": "Question Set Is Auto",
+            "default": false
+          },
+          "question_set_display": {
+            "type": "string",
+            "title": "Question Set Display",
+            "default": ""
           },
           "enrollment_photo_path": {
             "anyOf": [
@@ -4670,6 +4899,11 @@
             "title": "Question Set Id",
             "default": ""
           },
+          "assigned_question_set_id": {
+            "type": "string",
+            "title": "Assigned Question Set Id",
+            "default": ""
+          },
           "question_set_label": {
             "type": "string",
             "title": "Question Set Label",
@@ -4679,6 +4913,16 @@
             "type": "integer",
             "title": "Question Set Version",
             "default": 1
+          },
+          "question_set_is_auto": {
+            "type": "boolean",
+            "title": "Question Set Is Auto",
+            "default": false
+          },
+          "question_set_display": {
+            "type": "string",
+            "title": "Question Set Display",
+            "default": ""
           },
           "max_attempts": {
             "type": "integer",
@@ -4770,6 +5014,16 @@
             "type": "integer",
             "title": "Question Set Version",
             "default": 1
+          },
+          "question_set_is_auto": {
+            "type": "boolean",
+            "title": "Question Set Is Auto",
+            "default": false
+          },
+          "question_set_display": {
+            "type": "string",
+            "title": "Question Set Display",
+            "default": ""
           },
           "question_count": {
             "type": "integer",
@@ -5076,8 +5330,15 @@
             "title": "Student Id"
           },
           "question_set_id": {
-            "type": "string",
-            "maxLength": 64,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Question Set Id",
             "default": ""
           },

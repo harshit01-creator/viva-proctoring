@@ -10,11 +10,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base, get_db
+from app.default_questions import DEFAULT_VIVA_SET_ID, ensure_default_question_set
 from app.flow import get_available_question_sets, reset_flow_state
 from app.main import create_app
 from app.models import (
     Answer,
     AttemptGrant,
+    DeletionAuditLog,
     Incident,
     Question,
     QuestionSet,
@@ -46,10 +48,17 @@ def test_fresh_unseeded_app_has_zero_rows_and_empty_state_ui(tmp_path: Path) -> 
             db.close()
 
     with TestingSessionLocal() as db:
-        for model in (Student, VivaSession, Incident, Answer, AttemptGrant, QuestionSet, Question):
+        ensure_default_question_set(db)
+        for model in (Student, VivaSession, Incident, Answer, AttemptGrant, DeletionAuditLog):
             assert db.query(model).count() == 0
-        assert load_question_bank(db=db) == []
-        assert get_available_question_sets(db=db) == []
+        sets = db.query(QuestionSet).all()
+        assert [s.id for s in sets] == [DEFAULT_VIVA_SET_ID]
+        assert db.query(Question).filter(Question.question_set_id == DEFAULT_VIVA_SET_ID).count() == 8
+        assert len(load_question_bank(db=db)) == 8
+        avail = get_available_question_sets(db=db)
+        assert len(avail) == 1
+        assert avail[0]["id"] == DEFAULT_VIVA_SET_ID
+        assert avail[0]["is_default"] is True
 
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
@@ -61,7 +70,10 @@ def test_fresh_unseeded_app_has_zero_rows_and_empty_state_ui(tmp_path: Path) -> 
 
         r_qsets = client.get("/api/question-sets")
         assert r_qsets.status_code == 200
-        assert r_qsets.json() == []
+        qsets = r_qsets.json()
+        assert len(qsets) == 1
+        assert qsets[0]["id"] == DEFAULT_VIVA_SET_ID
+        assert qsets[0]["count"] == 8
 
         r_page = client.get("/dashboard/students")
         assert r_page.status_code == 200
@@ -108,6 +120,9 @@ def test_load_demo_data_requires_dev_mode_and_reset_data_wipes_all(
         summary = reset_all_data(db, media_dirs=(enroll_dir, inc_dir))
         assert summary["students"] == 2
         assert summary["files_removed"] >= 2
-        for model in (Student, VivaSession, Incident, Answer, AttemptGrant, QuestionSet, Question):
+        for model in (Student, VivaSession, Incident, Answer, AttemptGrant, DeletionAuditLog):
             assert db.query(model).count() == 0
+        remaining_sets = [s.id for s in db.query(QuestionSet).all()]
+        assert remaining_sets == [DEFAULT_VIVA_SET_ID]
+        assert db.query(Question).count() == 8
         assert not (inc_dir / "sample.jpg").exists()

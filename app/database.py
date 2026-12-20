@@ -57,6 +57,10 @@ def init_db() -> None:
             )
         if sess_cols and "duration_seconds" not in sess_cols:
             conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN duration_seconds FLOAT")
+        if sess_cols and "question_set_auto" not in sess_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE sessions ADD COLUMN question_set_auto BOOLEAN NOT NULL DEFAULT 0"
+            )
 
         stu_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(students)").fetchall()]
         if stu_cols and "question_set_id" not in stu_cols:
@@ -177,6 +181,11 @@ def init_db() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE question_sets ADD COLUMN version INTEGER NOT NULL DEFAULT 1"
             )
+
+    from app.default_questions import ensure_default_question_set
+
+    with SessionLocal() as db:
+        ensure_default_question_set(db)
 
 
 def get_db() -> Generator[Session, None, None]:

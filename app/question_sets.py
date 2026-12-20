@@ -1,4 +1,4 @@
-"""Shared helpers for question-set slugs, aliases ("Set 1" / "1" / "set-1"), versions, and distribution."""
+"""Shared helpers for question-set slugs, aliases ('Set 1' / '1' / 'set-1'), fallback, and distribution."""
 
 from __future__ import annotations
 
@@ -8,6 +8,11 @@ from typing import Iterable
 
 from sqlalchemy.orm import Session as OrmSession
 
+from app.default_questions import (
+    DEFAULT_VIVA_SET_ID,
+    DEFAULT_VIVA_SET_LABEL,
+    ensure_default_question_set,
+)
 from app.models import QuestionSet
 
 PRESET_SET_OPTIONS: list[tuple[str, str]] = [
@@ -16,7 +21,10 @@ PRESET_SET_OPTIONS: list[tuple[str, str]] = [
     ("set-3", "Set 3"),
     ("set-4", "Set 4"),
 ]
-PRESET_SET_LABELS: dict[str, str] = dict(PRESET_SET_OPTIONS)
+PRESET_SET_LABELS: dict[str, str] = {
+    **dict(PRESET_SET_OPTIONS),
+    DEFAULT_VIVA_SET_ID: DEFAULT_VIVA_SET_LABEL,
+}
 
 
 def slugify_set_id(raw: str) -> str:
@@ -42,6 +50,8 @@ def normalize_set_alias_token(raw: str | None) -> str:
     cleaned = (raw or "").strip()
     if not cleaned:
         return ""
+    if cleaned.lower() in ("default", "general viva", "general viva (default)", DEFAULT_VIVA_SET_ID):
+        return DEFAULT_VIVA_SET_ID
     m_ver = re.fullmatch(r"set[\s_-]*(\d+)[\s_-]*v(\d+)", cleaned, re.IGNORECASE)
     if m_ver:
         return f"set-{int(m_ver.group(1))}-v{int(m_ver.group(2))}"
@@ -64,7 +74,9 @@ def resolve_question_set(
     candidate = (raw or "").strip()
     if not candidate:
         fb = (fallback_set_id or "").strip()
-        candidate = fb if fb else "set-1"
+        if not fb:
+            return None
+        candidate = fb
 
     sets = db.query(QuestionSet).all()
     if not sets:
@@ -93,6 +105,30 @@ def resolve_question_set(
     return None
 
 
+def resolve_effective_question_set(
+    db: OrmSession,
+    assigned_set_id: str | None,
+    *,
+    create_default_if_missing: bool = True,
+) -> tuple[QuestionSet | None, bool]:
+    """Resolve effective question set using: (a) assigned -> (b) Set 1 -> (c) General viva (default).
+
+    Returns (QuestionSet, is_auto).
+    """
+    raw = (assigned_set_id or "").strip()
+    if raw:
+        return resolve_question_set(db, raw), False
+
+    set_one = resolve_question_set(db, "set-1")
+    if set_one is not None:
+        return set_one, True
+
+    default_qs = db.get(QuestionSet, DEFAULT_VIVA_SET_ID)
+    if default_qs is None and create_default_if_missing:
+        default_qs = ensure_default_question_set(db)
+    return default_qs, True
+
+
 def format_set_display(qs: QuestionSet | None, fallback_id: str = "") -> tuple[str, int]:
     """Return display (label, version) for a QuestionSet or fallback ID."""
     if qs is not None:
@@ -106,6 +142,24 @@ def format_set_display(qs: QuestionSet | None, fallback_id: str = "") -> tuple[s
         base_lbl = PRESET_SET_LABELS[base_no_v]
         return (f"{base_lbl} v{ver}" if ver > 1 else base_lbl), ver
     return (clean_fb or "-"), ver
+
+
+def format_instructor_set_label(
+    qs: QuestionSet | None,
+    fallback_id: str = "",
+    *,
+    is_auto: bool = False,
+) -> str:
+    """Format set label for instructor views (e.g. 'Set 1 (auto)' or 'General viva (default, auto)')."""
+    lbl, ver = format_set_display(qs, fallback_id)
+    set_id = qs.id if qs is not None else fallback_id
+    if is_auto:
+        if set_id == DEFAULT_VIVA_SET_ID or lbl == DEFAULT_VIVA_SET_LABEL:
+            return "General viva (default, auto)"
+        return f"{lbl} (auto)"
+    if set_id == DEFAULT_VIVA_SET_ID and ver <= 1:
+        return lbl
+    return f"{lbl} (v{ver})"
 
 
 def compute_even_set_distribution(

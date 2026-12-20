@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session as OrmSession
 
 from app.auth import require_instructor
 from app.database import get_db
+from app.default_questions import DEFAULT_VIVA_SET_ID
 from app.identity import load_identity_config
 from app.models import Question, QuestionSet, Session as VivaSession, Student
 from app.pdf_importer import (
@@ -28,6 +29,7 @@ from app.question_sets import (
     extract_set_version_number,
     format_set_display,
     normalize_set_alias_token,
+    resolve_effective_question_set,
     slugify_set_id,
 )
 
@@ -211,7 +213,7 @@ def _validate_and_save_questions(
 
     db.commit()
     total_marks = round(sum(float(q.max_marks) for q in questions), 2)
-    stu_cnt = db.query(Student.id).filter(Student.question_set_id == clean_id).count()
+    stu_cnt = _count_students_for_set(db, clean_id)
     return {
         "question_set_id": clean_id,
         "label": qset.label,
@@ -228,6 +230,15 @@ def _validate_and_save_questions(
 def instructor_questions_page() -> HTMLResponse:
     """Serve the instructor Question Paper PDF uploader and rubric review page."""
     return HTMLResponse(content=(STATIC_DIR / "questions.html").read_text(encoding="utf-8"))
+
+
+def _count_students_for_set(db: OrmSession, set_id: str) -> int:
+    """Count students explicitly assigned to set_id plus unassigned students if set_id is the auto target."""
+    cnt = db.query(Student.id).filter(Student.question_set_id == set_id).count()
+    auto_qs, _ = resolve_effective_question_set(db, "")
+    if auto_qs is not None and auto_qs.id == set_id:
+        cnt += db.query(Student.id).filter(Student.question_set_id == "").count()
+    return int(cnt)
 
 
 @router.get("/api/questions/presets")
@@ -248,7 +259,7 @@ def list_question_sets_detailed(db: OrmSession = Depends(get_db)) -> list[dict[s
         q_rows = db.query(Question.max_marks).filter(Question.question_set_id == qs.id).all()
         count = len(q_rows)
         total_marks = round(sum(float(r[0] or 0.0) for r in q_rows), 2)
-        stu_cnt = db.query(Student.id).filter(Student.question_set_id == qs.id).count()
+        stu_cnt = _count_students_for_set(db, qs.id)
         lbl, ver = format_set_display(qs, qs.id)
         out.append(
             {
@@ -260,6 +271,7 @@ def list_question_sets_detailed(db: OrmSession = Depends(get_db)) -> list[dict[s
                 "total_marks": total_marks,
                 "students_assigned": int(stu_cnt),
                 "locked": is_question_set_locked(db, qs.id),
+                "is_default": qs.id == DEFAULT_VIVA_SET_ID,
                 "created_at": qs.created_at.isoformat() if qs.created_at else None,
             }
         )
@@ -280,7 +292,7 @@ def get_question_set_detail(set_id: str, db: OrmSession = Depends(get_db)) -> di
     )
     lbl, ver = format_set_display(qs, qs.id)
     total_marks = round(sum(float(r.max_marks or 0.0) for r in rows), 2)
-    stu_cnt = db.query(Student.id).filter(Student.question_set_id == qs.id).count()
+    stu_cnt = _count_students_for_set(db, qs.id)
     return {
         "id": qs.id,
         "label": lbl,
@@ -290,6 +302,7 @@ def get_question_set_detail(set_id: str, db: OrmSession = Depends(get_db)) -> di
         "total_marks": total_marks,
         "students_assigned": int(stu_cnt),
         "locked": is_question_set_locked(db, set_id),
+        "is_default": qs.id == DEFAULT_VIVA_SET_ID,
         "questions": [_serialize_question_row(r) for r in rows],
     }
 
@@ -531,7 +544,15 @@ def create_question_set_version(
 
 @router.delete("/api/questions/sets/{set_id}")
 def delete_question_set(set_id: str, db: OrmSession = Depends(get_db)) -> dict[str, str]:
-    """Delete an unlocked question set; returns 409 if any session has started with it."""
+    """Delete an unlocked non-default question set; returns 409 if protected or locked."""
+    if set_id == DEFAULT_VIVA_SET_ID:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "default_set_protected",
+                "message": "Built-in default question set cannot be deleted.",
+            },
+        )
     qs = db.get(QuestionSet, set_id)
     if qs is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Question set '{set_id}' not found.")

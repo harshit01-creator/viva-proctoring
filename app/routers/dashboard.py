@@ -20,7 +20,12 @@ from app.database import get_db
 from app.flow import get_available_question_sets, init_session_flow
 from app.models import Answer, AttemptGrant, Incident, QuestionSet, Session, Student
 from app.monitor import load_monitor_config
-from app.question_sets import format_set_display, resolve_question_set
+from app.question_sets import (
+    format_instructor_set_label,
+    format_set_display,
+    resolve_effective_question_set,
+    resolve_question_set,
+)
 from app.report import (
     SECURITY_EVENT_TYPES,
     _compute_duration_seconds,
@@ -134,9 +139,16 @@ def _build_filtered_session_summaries(
                 except json.JSONDecodeError:
                     pass
 
+        is_auto_set = bool(getattr(sess, "question_set_auto", False))
+        qset_obj = qsets_map.get(sess.question_set_id)
         qset_label, qset_version = format_set_display(
-            qsets_map.get(sess.question_set_id),
+            qset_obj,
             sess.question_set_id,
+        )
+        qset_display = format_instructor_set_label(
+            qset_obj,
+            sess.question_set_id,
+            is_auto=is_auto_set,
         )
         summaries.append(
             SessionSummaryOut(
@@ -146,6 +158,8 @@ def _build_filtered_session_summaries(
                 question_set_id=sess.question_set_id,
                 question_set_label=qset_label,
                 question_set_version=qset_version,
+                question_set_is_auto=is_auto_set,
+                question_set_display=qset_display,
                 attempt_number=int(getattr(sess, "attempt_number", 1) or 1),
                 status=sess.status,
                 identity_verified=bool(sess.identity_verified),
@@ -285,6 +299,7 @@ def export_sessions_csv(
             "question_set_id",
             "question_set_label",
             "question_set_version",
+            "question_set_display",
             "status",
             "violation_count",
             "max_violations",
@@ -305,6 +320,7 @@ def export_sessions_csv(
                 row.question_set_id,
                 row.question_set_label,
                 row.question_set_version,
+                row.question_set_display or row.question_set_label,
                 row.status,
                 row.violation_count,
                 row.max_violations,
@@ -350,9 +366,11 @@ def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> Stu
         .order_by(AttemptGrant.attempt_number.asc())
         .all()
     )
-    stu_qset_id = student.question_set_id if student else ""
-    qs_obj = db.get(QuestionSet, stu_qset_id) if stu_qset_id else None
-    stu_qset_lbl, stu_qset_ver = format_set_display(qs_obj, stu_qset_id)
+    assigned_qset_id = (student.question_set_id if student else "") or ""
+    eff_qs, is_auto_set = resolve_effective_question_set(db, assigned_qset_id)
+    stu_qset_id = eff_qs.id if eff_qs is not None else assigned_qset_id
+    stu_qset_lbl, stu_qset_ver = format_set_display(eff_qs, stu_qset_id)
+    stu_qset_display = format_instructor_set_label(eff_qs, stu_qset_id, is_auto=is_auto_set)
     return StudentDetailResponse(
         student_id=student_id,
         name=student.name if student else f"Student {student_id}",
@@ -360,6 +378,8 @@ def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> Stu
         question_set_id=stu_qset_id,
         question_set_label=stu_qset_lbl,
         question_set_version=stu_qset_ver,
+        question_set_is_auto=is_auto_set,
+        question_set_display=stu_qset_display,
         max_attempts=int(getattr(student, "max_attempts", 2) or 2) if student else 2,
         current_attempt_number=int(getattr(student, "current_attempt_number", 1) or 1) if student else 1,
         failed_face_attempts=int(getattr(student, "failed_face_attempts", 0) or 0) if student else 0,

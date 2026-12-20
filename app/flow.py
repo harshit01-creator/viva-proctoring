@@ -83,6 +83,7 @@ def get_available_question_sets(
         return items
 
     from app.database import SessionLocal
+    from app.default_questions import DEFAULT_VIVA_SET_ID
     from app.models import Question, QuestionSet, Session as VivaSession, Student
     from app.question_sets import format_set_display
 
@@ -112,6 +113,7 @@ def get_available_question_sets(
                     "total_marks": total_marks,
                     "students_assigned": int(stu_cnt),
                     "locked": locked,
+                    "is_default": qs.id == DEFAULT_VIVA_SET_ID,
                     "shuffle": bool(qs.shuffle),
                 }
             )

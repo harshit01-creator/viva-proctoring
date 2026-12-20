@@ -24,7 +24,12 @@ from app.models import (
     Student,
 )
 from app.monitor import reset_session_state
-from app.question_sets import format_set_display, resolve_question_set
+from app.question_sets import (
+    format_instructor_set_label,
+    format_set_display,
+    resolve_effective_question_set,
+    resolve_question_set,
+)
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -75,15 +80,21 @@ def get_student_session_summary(db: OrmSession, student: Student) -> dict[str, A
         .all()
     )
 
-    qset_obj = db.get(QuestionSet, student.question_set_id) if student.question_set_id else None
-    qset_label, qset_version = format_set_display(qset_obj, student.question_set_id or "")
+    assigned_qset_id = (student.question_set_id or "").strip()
+    eff_qs, is_auto = resolve_effective_question_set(db, assigned_qset_id)
+    eff_qset_id = eff_qs.id if eff_qs is not None else assigned_qset_id
+    qset_label, qset_version = format_set_display(eff_qs, eff_qset_id)
+    qset_display = format_instructor_set_label(eff_qs, eff_qset_id, is_auto=is_auto)
 
     return {
         "student_id": student.id,
         "name": student.name,
-        "question_set_id": student.question_set_id,
+        "question_set_id": eff_qset_id,
+        "assigned_question_set_id": assigned_qset_id,
         "question_set_label": qset_label,
         "question_set_version": qset_version,
+        "question_set_is_auto": is_auto,
+        "question_set_display": qset_display,
         "enrollment_photo_path": student.enrollment_photo_path,
         "has_enrollment_photo": bool(student.enrollment_photo_path),
         "attempt_used": bool(getattr(student, "attempt_used", False)),
@@ -325,13 +336,16 @@ def import_roster_csv_stream(handle: TextIO, db: OrmSession) -> dict[str, Any]:
             or norm_row.get("set")
             or ""
         ).strip()
-        matched_qs = resolve_question_set(db, raw_qset, fallback_set_id="set-1" if not raw_qset else None)
-        if matched_qs is None:
-            skipped += 1
-            unknown_set_skipped += 1
-            unknown_sets.append({"student_id": sid, "question_set": raw_qset or "(empty)"})
-            continue
-        qset = matched_qs.id
+        if raw_qset:
+            matched_qs = resolve_question_set(db, raw_qset)
+            if matched_qs is None:
+                skipped += 1
+                unknown_set_skipped += 1
+                unknown_sets.append({"student_id": sid, "question_set": raw_qset})
+                continue
+            qset = matched_qs.id
+        else:
+            qset = ""
         raw_photo = str(norm_row.get("enrollment_photo_path") or "").strip()
         photo_path = raw_photo or None
 

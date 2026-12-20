@@ -14,7 +14,17 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from app.database import SessionLocal, init_db
-from app.models import Answer, AttemptGrant, Incident, Question, QuestionSet, Session as VivaSession, Student
+from app.default_questions import DEFAULT_VIVA_SET_ID, ensure_default_question_set
+from app.models import (
+    Answer,
+    AttemptGrant,
+    DeletionAuditLog,
+    Incident,
+    Question,
+    QuestionSet,
+    Session as VivaSession,
+    Student,
+)
 
 DEFAULT_CLEAN_DIRS = (
     REPO_ROOT / "data" / "incidents",
@@ -50,17 +60,19 @@ def reset_all_data(
     *,
     media_dirs: tuple[Path, ...] = DEFAULT_CLEAN_DIRS,
 ) -> dict[str, int]:
-    """Delete all database rows and incident/upload media files."""
+    """Delete all students/sessions/incidents/uploaded sets and media while keeping the default question set."""
     deleted = {
         "incidents": db.query(Incident).delete(synchronize_session=False),
         "answers": db.query(Answer).delete(synchronize_session=False),
         "sessions": db.query(VivaSession).delete(synchronize_session=False),
         "attempt_grants": db.query(AttemptGrant).delete(synchronize_session=False),
         "students": db.query(Student).delete(synchronize_session=False),
-        "questions": db.query(Question).delete(synchronize_session=False),
-        "question_sets": db.query(QuestionSet).delete(synchronize_session=False),
+        "deletion_audit_logs": db.query(DeletionAuditLog).delete(synchronize_session=False),
+        "questions": db.query(Question).filter(Question.question_set_id != DEFAULT_VIVA_SET_ID).delete(synchronize_session=False),
+        "question_sets": db.query(QuestionSet).filter(QuestionSet.id != DEFAULT_VIVA_SET_ID).delete(synchronize_session=False),
     }
     db.commit()
+    ensure_default_question_set(db)
     files_removed = sum(_clear_directory_contents(d) for d in media_dirs)
     model_cache = REPO_ROOT / "data" / "model_answers_cache.json"
     if model_cache.is_file():

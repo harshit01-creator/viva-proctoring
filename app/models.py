@@ -62,6 +62,7 @@ class Session(Base):
         index=True,
     )
     question_set_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    question_set_auto: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     session_token: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     question_order_json: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -309,13 +309,16 @@
       if (!res.ok) return;
       const sets = await res.json();
       availableSetsCache = sets;
-      let opts;
+      let opts = '<option value="">Auto (Set 1 -> General viva default)</option>';
       if (sets.length) {
-        // Put set-1 first so Set 1 is always the default when present.
-        const sorted = [...sets].sort((a, b) => (a.id === "set-1" ? -1 : (b.id === "set-1" ? 1 : 0)));
-        opts = sorted.map(s => `<option value="${esc(s.id)}">${esc(s.label)} (v${Number(s.version || 1)} — ${esc(s.id)})</option>`).join("");
-      } else {
-        opts = '<option value="set-1">Set 1 (default — upload Set 1 on /dashboard/questions)</option>';
+        const sorted = [...sets].sort((a, b) => {
+          if (a.is_default && !b.is_default) return 1;
+          if (!a.is_default && b.is_default) return -1;
+          if (a.id === "set-1" && b.id !== "set-1") return -1;
+          if (a.id !== "set-1" && b.id === "set-1") return 1;
+          return 0;
+        });
+        opts += sorted.map(s => `<option value="${esc(s.id)}">${esc(s.label)} (v${Number(s.version || 1)} — ${esc(s.id)})</option>`).join("");
       }
       document.getElementById("stu-qset").innerHTML = opts;
       document.getElementById("edit-qset").innerHTML = opts;
@@ -364,7 +367,9 @@
           : `<span class="muted">Missing</span>`;
         const grantsHtml = (s.reaccess_grants || []).map(g => `<div class="muted" style="font-size:0.72rem;">Attempt ${g.attempt_number}: ${esc(g.reason)}</div>`).join("");
         const canReaccess = s.session_status !== "active" && (s.current_attempt_number < s.max_attempts);
-        const setDisplay = s.question_set_label ? `${esc(s.question_set_label)} (v${Number(s.question_set_version || 1)})` : esc(s.question_set_id);
+        const setDisplay = s.question_set_display
+          ? esc(s.question_set_display)
+          : (s.question_set_label ? `${esc(s.question_set_label)} (v${Number(s.question_set_version || 1)})` : esc(s.question_set_id));
         const checked = selectedStudentIds.has(s.student_id) ? "checked" : "";
         return `
           <tr>
@@ -503,7 +508,9 @@
       editingStudentId = studentId;
       document.getElementById("edit-id").value = stu.student_id;
       document.getElementById("edit-name").value = stu.name;
-      document.getElementById("edit-qset").value = stu.question_set_id;
+      document.getElementById("edit-qset").value = stu.question_set_is_auto
+        ? ""
+        : (stu.assigned_question_set_id || stu.question_set_id);
       document.getElementById("edit-max-attempts").value = stu.max_attempts || 2;
       document.getElementById("edit-win-start").value = toLocalInput(stu.window_start);
       document.getElementById("edit-win-end").value = toLocalInput(stu.window_end);
@@ -620,9 +627,9 @@
         const disableRow = r.locked ? "disabled" : "";
         let setControl;
         if (availSets.length) {
-          const opts = (r.unknown_set ? `<option value="">-- Fix unknown set '${esc(r.raw_question_set || '')}' --</option>` : "")
-            + availSets.map(s => `<option value="${esc(s.id)}" ${s.id === r.question_set_id ? "selected" : ""}>${esc(s.label)} (v${Number(s.version || 1)} — ${esc(s.id)})</option>`).join("");
-          setControl = `<select onchange="pdfPreviewState.rows[${i}].question_set_id=this.value;pdfPreviewState.rows[${i}].unknown_set=!this.value;" ${disableRow}>${opts}</select>${setBadge}`;
+          const opts = (r.unknown_set ? `<option value="__unknown__">-- Fix unknown set '${esc(r.raw_question_set || '')}' --</option>` : '<option value="">Auto (Set 1 -> General viva default)</option>')
+            + availSets.map(s => `<option value="${esc(s.id)}" ${(!r.unknown_set && s.id === r.question_set_id) ? "selected" : ""}>${esc(s.label)} (v${Number(s.version || 1)} — ${esc(s.id)})</option>`).join("");
+          setControl = `<select onchange="pdfPreviewState.rows[${i}].question_set_id=this.value;pdfPreviewState.rows[${i}].unknown_set=(this.value==='__unknown__');" ${disableRow}>${opts}</select>${setBadge}`;
         } else {
           setControl = `<input value="${esc(r.question_set_id)}" oninput="pdfPreviewState.rows[${i}].question_set_id = this.value" ${disableRow} />${setBadge}`;
         }

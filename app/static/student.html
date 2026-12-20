@@ -101,7 +101,7 @@
         `<div>${photoPreview}</div>` +
         `<div style="flex:1;">` +
         `<div><strong>Student ID:</strong> ${esc(data.student_id)} &bull; <strong>Name:</strong> ${esc(data.name)}${lockHtml}</div>` +
-        `<div><strong>Assigned Question Set:</strong> ${esc(data.question_set_label || data.question_set_id || "-")} (v${Number(data.question_set_version || 1)}) &bull; <strong>Attempt Progress:</strong> ${Number(data.current_attempt_number || 1)} / ${Number(data.max_attempts || 2)}</div>` +
+        `<div><strong>Assigned Question Set:</strong> ${esc(data.question_set_display || `${data.question_set_label || data.question_set_id || "-"} (v${Number(data.question_set_version || 1)})`)} &bull; <strong>Attempt Progress:</strong> ${Number(data.current_attempt_number || 1)} / ${Number(data.max_attempts || 2)}</div>` +
         `<div><strong>Total Sessions:</strong> ${(data.sessions || []).length}</div>` +
         `</div>` +
         `<div><button type="button" style="background:#dc2626;color:#fff;border:none;padding:0.45rem 0.85rem;border-radius:6px;cursor:pointer;font-weight:600;" onclick="openSingleDeleteModal('${esc(data.student_id)}')">Delete student</button></div>` +
@@ -111,7 +111,7 @@
         <tr>
           <td><strong>#${Number(s.attempt_number || 1)}</strong></td>
           <td>${esc(s.session_id)}</td>
-          <td>${esc(s.question_set_label || s.question_set_id)} (v${Number(s.question_set_version || 1)})</td>
+          <td>${esc(s.question_set_display || `${s.question_set_label || s.question_set_id} (v${Number(s.question_set_version || 1)})`)}</td>
           <td><span class="badge status-${esc(s.status)}">${esc(s.status)}</span></td>
           <td>${Number(s.violation_count || 0)} / ${Number(s.max_violations || 5)}</td>
           <td><span class="badge risk-${esc(s.overall_risk)}">${esc(s.overall_risk)}</span></td>

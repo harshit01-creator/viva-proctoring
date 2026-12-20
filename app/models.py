@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for students, sessions, incidents, and answers."""
+"""SQLAlchemy ORM models for students, attempts, sessions, incidents, and answers."""
 
 from datetime import datetime
 
@@ -9,7 +9,7 @@ from app.database import Base
 
 
 class Student(Base):
-    """Registered student record with assigned paper, access code, and exam window."""
+    """Registered student assignment with hashed access code, attempt tracking, and face lock state."""
 
     __tablename__ = "students"
 
@@ -17,17 +17,44 @@ class Student(Base):
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     enrollment_photo_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
     question_set_id: Mapped[str] = mapped_column(String(64), nullable=False, default="dbms-quick")
-    access_code: Mapped[str | None] = mapped_column(String(16), nullable=True, unique=True, index=True)
+    # Retained nullable only for legacy schema compatibility; always NULL (never plaintext).
+    access_code: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    access_code_hash: Mapped[str | None] = mapped_column(String(256), nullable=True)
     access_code_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    access_code_revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    current_attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    failed_face_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    face_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     window_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     sessions: Mapped[list["Session"]] = relationship(back_populates="student")
+    attempt_grants: Mapped[list["AttemptGrant"]] = relationship(back_populates="student")
+
+
+class AttemptGrant(Base):
+    """Instructor-authorized re-access attempt log with mandatory reason."""
+
+    __tablename__ = "attempt_grants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    student_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("students.id"),
+        nullable=False,
+        index=True,
+    )
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(256), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    student: Mapped[Student] = relationship(back_populates="attempt_grants")
 
 
 class Session(Base):
-    """Viva examination session record."""
+    """Viva examination session attempt record."""
 
     __tablename__ = "sessions"
 
@@ -39,12 +66,14 @@ class Session(Base):
         index=True,
     )
     question_set_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     access_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
     session_token: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     question_order_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     identity_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     violation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     termination_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
@@ -56,17 +85,19 @@ class Session(Base):
 
 
 class Incident(Base):
-    """Proctoring violation or flagged event recorded during a session."""
+    """Proctoring violation, identity mismatch, reuse, or tamper event."""
 
     __tablename__ = "incidents"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    session_id: Mapped[str] = mapped_column(
+    session_id: Mapped[str | None] = mapped_column(
         String(64),
         ForeignKey("sessions.id"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
+    student_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    attempt_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     type: Mapped[str] = mapped_column(String(64), nullable=False)
     timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
     frame_path: Mapped[str | None] = mapped_column(String(256), nullable=True)
@@ -75,7 +106,7 @@ class Incident(Base):
     seconds_away: Mapped[float | None] = mapped_column(Float, nullable=True)
     data_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    session: Mapped[Session] = relationship(back_populates="incidents")
+    session: Mapped[Session | None] = relationship(back_populates="incidents")
 
 
 class Answer(Base):

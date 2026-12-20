@@ -143,11 +143,8 @@ def test_session_start_multipart_verified_and_blocked(
     ):
         ok_resp = client.post(
             "/session/start",
-            data={"access_code": code1},
-            files={
-                "enrollment_photo": ("enroll.jpg", img_bytes, "image/jpeg"),
-                "frame": ("frame.jpg", img_bytes, "image/jpeg"),
-            },
+            data={"student_id": "stu-id-1", "access_code": code1},
+            files={"frame": ("frame.jpg", img_bytes, "image/jpeg")},
         )
     assert ok_resp.status_code == 200
     ok_body = ok_resp.json()
@@ -161,39 +158,22 @@ def test_session_start_multipart_verified_and_blocked(
     ):
         blocked_resp = client.post(
             "/session/start",
-            data={"access_code": code2},
-            files={
-                "enrollment_photo": ("enroll.jpg", img_bytes, "image/jpeg"),
-                "frame": ("frame.jpg", img_bytes, "image/jpeg"),
-            },
+            data={"student_id": "stu-id-2", "access_code": code2},
+            files={"frame": ("frame.jpg", img_bytes, "image/jpeg")},
         )
     assert blocked_resp.status_code == 403
     detail = blocked_resp.json()["detail"]
     assert detail["identity_verified"] is False
-    assert detail["status"] == "blocked"
-    blocked_session_id = detail["session_id"]
+    assert detail["status"] == "rejected"
+    assert detail["failed_face_attempts"] == 1
+    assert "session_id" not in detail
 
     db = SessionMaker()
     try:
-        stored = db.get(SessionModel, blocked_session_id)
-        assert stored is not None
-        assert stored.identity_verified is False
-        assert stored.status == "blocked"
+        # Mismatch must NOT start a session and must preserve unused code.
+        assert db.query(SessionModel).filter(SessionModel.student_id == "stu-id-2").count() == 0
     finally:
         db.close()
-
-    # Blocked session rejects subsequent events and answers.
-    ev_resp = client.post(
-        f"/session/{blocked_session_id}/event",
-        json={"type": "test", "timestamp": "2026-12-18T20:00:00Z", "data": {}},
-    )
-    assert ev_resp.status_code == 403
-
-    ans_resp = client.post(
-        f"/session/{blocked_session_id}/answer",
-        json={"question_id": "DBMS-01", "transcript": "Normalization reduces redundancy.", "duration_seconds": 5.0},
-    )
-    assert ans_resp.status_code == 403
 
 
 def test_real_identity_photos_and_threshold_margin() -> None:

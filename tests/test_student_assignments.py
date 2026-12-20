@@ -1,4 +1,4 @@
-"""Tests for Part 2: Instructor student assignments, CSV import, access codes, tamper logging, and fixed papers."""
+"""Tests for hashed access codes, 1-face photo validation, reuse/tamper/mismatch logging, and re-access."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base, get_db
 from app.flow import load_questions_for_set, reset_flow_state
 from app.identity import IdentityConfig
 from app.main import create_app
+from app.models import Incident, Session as SessionModel
 from app.monitor import MonitorConfig, reset_session_state
 from tests.conftest import login_instructor
 
@@ -25,8 +26,8 @@ ASSETS_DIR = Path("tests/assets")
 @pytest.fixture()
 def assign_client(
     tmp_path: Path,
-) -> Generator[tuple[TestClient, IdentityConfig, MonitorConfig], None, None]:
-    """Isolated TestClient for assignment, access-code, and tamper-detection tests."""
+) -> Generator[tuple[TestClient, sessionmaker, IdentityConfig, MonitorConfig], None, None]:
+    """Isolated TestClient for assignment, hashed code, face-lock, and re-access tests."""
     reset_session_state()
     reset_flow_state()
     db_file = tmp_path / "test_assignments.db"
@@ -52,220 +53,371 @@ def assign_client(
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
         login_instructor(client)
-        yield client, id_cfg, mon_cfg
+        yield client, TestingSessionLocal, id_cfg, mon_cfg
     reset_session_state()
     reset_flow_state()
 
 
-def test_student_crud_csv_import_and_assignment_locked_after_start(
-    assign_client: tuple[TestClient, IdentityConfig, MonitorConfig],
+def test_hashed_code_custom_rules_and_reference_face_validation(
+    assign_client: tuple[TestClient, sessionmaker, IdentityConfig, MonitorConfig],
 ) -> None:
-    """Instructor can add/edit/delete/import students before start; ID/name/set lock once session starts."""
-    client, id_cfg, _ = assign_client
+    """Codes are hashed (no plaintext in DB), custom rules enforced, and 0/several-face photos rejected."""
+    client, SessionMaker, id_cfg, _ = assign_client
+    face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
+    no_face_bytes = (ASSETS_DIR / "no_face.jpg").read_bytes()
+    two_faces_bytes = (ASSETS_DIR / "two_faces.jpg").read_bytes()
 
-    page = client.get("/dashboard/students")
-    assert page.status_code == 200
-    assert "Print Access Codes" in page.text
-    assert "Bulk Import CSV" in page.text
-
-    # 1. Create student with unique ID
     with patch("app.routers.students.load_identity_config", return_value=id_cfg):
-        create_resp = client.post(
-            "/api/students",
-            json={"student_id": "22CS100", "name": "Priya Menon", "question_set_id": "dbms-set-1"},
+        # Missing reference photo -> 422
+        assert (
+            client.post(
+                "/api/students",
+                data={"student_id": "22NOIMG", "name": "No Photo", "question_set_id": "dbms-quick"},
+            ).status_code
+            == 422
         )
-    assert create_resp.status_code == 201
-    stu = create_resp.json()
-    assert stu["student_id"] == "22CS100"
-    assert 6 <= len(stu["access_code"]) <= 8
-    assert stu["locked"] is False
 
-    # Duplicate student_id rejected
-    dup_resp = client.post(
-        "/api/students",
-        json={"student_id": "22CS100", "name": "Duplicate", "question_set_id": "dbms-quick"},
+        # No-face photo -> 422
+        r_noface = client.post(
+            "/api/students",
+            data={"student_id": "22NOFACE", "name": "No Face", "question_set_id": "dbms-quick"},
+            files={"enrollment_photo": ("empty.jpg", no_face_bytes, "image/jpeg")},
+        )
+        assert r_noface.status_code == 422
+        assert "no_face" in r_noface.json()["detail"]["code"]
+
+        # Several-faces photo -> 422
+        r_two = client.post(
+            "/api/students",
+            data={"student_id": "22TWOFACE", "name": "Two Faces", "question_set_id": "dbms-quick"},
+            files={"enrollment_photo": ("two.jpg", two_faces_bytes, "image/jpeg")},
+        )
+        assert r_two.status_code == 422
+        assert "multiple_faces" in r_two.json()["detail"]["code"]
+
+        # Invalid custom code (too short / symbols) -> 422
+        assert (
+            client.post(
+                "/api/students",
+                data={"student_id": "22BAD1", "name": "Bad Code", "question_set_id": "dbms-quick", "access_code": "ABC"},
+                files={"enrollment_photo": ("ok.jpg", face_bytes, "image/jpeg")},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/students",
+                data={"student_id": "22BAD2", "name": "Bad Code", "question_set_id": "dbms-quick", "access_code": "ABC-123"},
+                files={"enrollment_photo": ("ok.jpg", face_bytes, "image/jpeg")},
+            ).status_code
+            == 422
+        )
+
+        # Valid 1-face photo + custom 6-12 alnum code -> 201, code shown once only
+        custom = "VIVA2026PASS"
+        created = client.post(
+            "/api/students",
+            data={"student_id": "22HASH01", "name": "Asha Nair", "question_set_id": "dbms-set-1", "access_code": custom.lower()},
+            files={"enrollment_photo": ("asha.jpg", face_bytes, "image/jpeg")},
+        )
+        assert created.status_code == 201
+        c_body = created.json()
+        assert c_body["issued_access_code"] == custom
+        assert "access_code" not in c_body
+
+        # Duplicate custom code among active unused codes rejected with 409
+        dup_code = client.post(
+            "/api/students",
+            data={"student_id": "22HASH02", "name": "Ravi K", "question_set_id": "dbms-quick", "access_code": custom},
+            files={"enrollment_photo": ("ravi.jpg", face_bytes, "image/jpeg")},
+        )
+        assert dup_code.status_code == 409
+
+        # Preview endpoint serves saved reference photo
+        prev = client.get("/api/students/22HASH01/photo")
+        assert prev.status_code == 200
+        assert prev.headers["content-type"].startswith("image/jpeg")
+
+    # GET /api/students must NEVER return plaintext codes; SQLite rows must contain NO plaintext code
+    rows = client.get("/api/students").json()
+    assert len(rows) == 1
+    assert rows[0]["issued_access_code"] is None
+    assert rows[0]["access_code_set"] is True
+    assert rows[0]["code_status"] == "unused"
+
+    db = SessionMaker()
+    try:
+        raw_row = db.execute(
+            text("SELECT access_code, access_code_hash FROM students WHERE id = '22HASH01'")
+        ).fetchone()
+        assert raw_row is not None
+        assert raw_row[0] is None
+        assert str(raw_row[1]).startswith("pbkdf2_sha256$")
+        assert custom not in str(raw_row[1])
+    finally:
+        db.close()
+
+    # Set code -> Regenerate -> Revoke lifecycle on unused student
+    set_resp = client.post("/api/students/22HASH01/set-code", json={"access_code": "NEWCODE99"})
+    assert set_resp.status_code == 200
+    assert set_resp.json()["issued_access_code"] == "NEWCODE99"
+
+    reg_resp = client.post("/api/students/22HASH01/regenerate-code")
+    assert reg_resp.status_code == 200
+    new_code = reg_resp.json()["issued_access_code"]
+    assert new_code != "NEWCODE99"
+
+    rev_resp = client.post("/api/students/22HASH01/revoke-code")
+    assert rev_resp.status_code == 200
+    assert rev_resp.json()["code_status"] == "revoked"
+    assert (
+        client.post(
+            "/session/start",
+            data={"student_id": "22HASH01", "access_code": new_code},
+            files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+        ).status_code
+        == 410
     )
-    assert dup_resp.status_code == 409
-
-    # Edit allowed before start
-    edit_resp = client.put(
-        "/api/students/22CS100",
-        json={"name": "Priya K Menon", "question_set_id": "dbms-quick"},
-    )
-    assert edit_resp.status_code == 200
-    assert edit_resp.json()["name"] == "Priya K Menon"
-    assert edit_resp.json()["question_set_id"] == "dbms-quick"
-
-    # CSV bulk import creates new students and updates unlocked ones
-    csv_payload = "student_id,name,question_set_id\n22CS201,Ravi Kumar,dbms-core\n22CS202,Meena S,dbms-quick\n"
-    imp_resp = client.post(
-        "/api/students/import",
-        files={"file": ("roster.csv", csv_payload.encode("utf-8"), "text/csv")},
-    )
-    assert imp_resp.status_code == 200
-    assert imp_resp.json()["created"] == 2
-
-    # Delete allowed before session start
-    del_resp = client.delete("/api/students/22CS202")
-    assert del_resp.status_code == 200
-
-    # Start session for 22CS100 -> assignment locks
-    start_resp = client.post("/session/start", json={"access_code": stu["access_code"]})
-    assert start_resp.status_code == 200
-
-    locked_edit = client.put(
-        "/api/students/22CS100",
-        json={"name": "Changed Name", "question_set_id": "dbms"},
-    )
-    assert locked_edit.status_code == 409
-    assert locked_edit.json()["detail"]["code"] == "assignment_locked"
-
-    locked_del = client.delete("/api/students/22CS100")
-    assert locked_del.status_code == 409
-
-    rows = {r["student_id"]: r for r in client.get("/api/students").json()}
-    assert rows["22CS100"]["locked"] is True
 
 
-def test_access_code_lifecycle_valid_used_expired_and_regenerated(
-    assign_client: tuple[TestClient, IdentityConfig, MonitorConfig],
+def test_one_time_reuse_refused_logged_and_grant_reaccess_creates_attempt_2(
+    assign_client: tuple[TestClient, sessionmaker, IdentityConfig, MonitorConfig],
 ) -> None:
-    """Validate 404 unknown, 409 used, 410 expired (window & ended session), and code regeneration."""
-    client, _, _ = assign_client
-    now = datetime.now(timezone.utc)
-
-    # Unknown code -> 404
-    assert client.get("/session/code/BADCODE1").status_code == 404
-    assert client.post("/session/start", json={"access_code": "BADCODE1"}).status_code == 404
-
-    # Expired window -> 410
-    exp_stu = client.post(
-        "/api/students",
-        json={
-            "student_id": "22EXP01",
-            "name": "Expired Student",
-            "question_set_id": "dbms-quick",
-            "window_start": (now - timedelta(hours=2)).isoformat(),
-            "window_end": (now - timedelta(minutes=5)).isoformat(),
-        },
-    ).json()
-    assert client.get(f"/session/code/{exp_stu['access_code']}").status_code == 410
-    assert client.post("/session/start", json={"access_code": exp_stu["access_code"]}).status_code == 410
-
-    # Valid code lookup -> 200 read-only metadata, start -> 200, reuse while active -> 409
-    valid_stu = client.post(
-        "/api/students",
-        json={
-            "student_id": "22VAL01",
-            "name": "Valid Student",
-            "question_set_id": "dbms-quick",
-            "window_start": (now - timedelta(minutes=10)).isoformat(),
-            "window_end": (now + timedelta(hours=1)).isoformat(),
-        },
-    ).json()
-    code_1 = valid_stu["access_code"]
-
-    lookup = client.get(f"/session/code/{code_1}")
-    assert lookup.status_code == 200
-    assert lookup.json()["student_id"] == "22VAL01"
-    assert lookup.json()["name"] == "Valid Student"
-    assert lookup.json()["question_set_id"] == "dbms-quick"
-
-    s1 = client.post("/session/start", json={"access_code": code_1})
-    assert s1.status_code == 200
-    sid = s1.json()["session_id"]
-
-    # Reuse while active -> 409
-    assert client.post("/session/start", json={"access_code": code_1}).status_code == 409
-
-    # Regenerate blocked while active -> 409
-    assert client.post("/api/students/22VAL01/regenerate-code").status_code == 409
-
-    # End session -> code expired -> 410
-    client.post(f"/session/{sid}/end")
-    assert client.post("/session/start", json={"access_code": code_1}).status_code == 410
-
-    # Regenerate after end issues new unused code; old code becomes 404, new code becomes 200
-    regen = client.post("/api/students/22VAL01/regenerate-code")
-    assert regen.status_code == 200
-    code_2 = regen.json()["access_code"]
-    assert code_2 != code_1
-    assert client.post("/session/start", json={"access_code": code_1}).status_code == 404
-    assert client.post("/session/start", json={"access_code": code_2}).status_code == 200
-
-
-def test_tampered_student_id_or_question_set_ignored_and_logged(
-    assign_client: tuple[TestClient, IdentityConfig, MonitorConfig],
-) -> None:
-    """Browser overrides for student_id/question_set_id are ignored and recorded as tamper_attempt."""
-    client, id_cfg, mon_cfg = assign_client
+    """Used code cannot be reused (logged reuse_attempt); Grant re-access issues attempt 2 and honors max_attempts."""
+    client, SessionMaker, id_cfg, mon_cfg = assign_client
     face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
 
     with patch("app.routers.students.load_identity_config", return_value=id_cfg):
         stu = client.post(
             "/api/students",
-            data={
-                "student_id": "22REAL01",
-                "name": "Real Assigned Student",
-                "question_set_id": "dbms-quick",
-            },
-            files={"enrollment_photo": ("real.jpg", face_bytes, "image/jpeg")},
+            data={"student_id": "22ONCE01", "name": "Dev Student", "question_set_id": "dbms-quick", "max_attempts": "2"},
+            files={"enrollment_photo": ("ref.jpg", face_bytes, "image/jpeg")},
+        ).json()
+    code_1 = stu["issued_access_code"]
+
+    with patch("app.routers.session.load_identity_config", return_value=id_cfg), patch(
+        "app.routers.session.load_monitor_config", return_value=mon_cfg
+    ):
+        s1 = client.post(
+            "/session/start",
+            data={"student_id": "22ONCE01", "access_code": code_1},
+            files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+        )
+        assert s1.status_code == 200
+        sid_1 = s1.json()["session_id"]
+        tok_1 = s1.json()["session_token"]
+        assert s1.json()["attempt_number"] == 1
+
+        # End attempt 1 -> code 1 stays permanently used and never works again
+        assert client.post(f"/session/{sid_1}/end", headers={"X-Session-Token": tok_1}).status_code == 200
+        reuse = client.post(
+            "/session/start",
+            data={"student_id": "22ONCE01", "access_code": code_1},
+            files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+        )
+        assert reuse.status_code == 409
+        assert "already been used" in reuse.json()["detail"]["message"]
+
+        # Verify reuse_attempt incident logged and visible to instructor
+        rep_1 = client.get(f"/session/{sid_1}/report").json()
+        assert any(i["type"] == "reuse_attempt" for i in rep_1["incidents"])
+
+        # Reason is required for Grant re-access
+        assert client.post("/api/students/22ONCE01/grant-reaccess", json={"reason": "   "}).status_code == 422
+
+        # Grant re-access creates Attempt 2 with new code while keeping Attempt 1
+        grant = client.post(
+            "/api/students/22ONCE01/grant-reaccess",
+            json={"reason": "Mic dropped mid-viva", "access_code": "RETRY222"},
+        )
+        assert grant.status_code == 200
+        g_body = grant.json()
+        assert g_body["current_attempt_number"] == 2
+        assert g_body["issued_access_code"] == "RETRY222"
+
+        # Old code cannot start Attempt 2; Attempt 2 code starts Attempt 2 cleanly
+        assert (
+            client.post(
+                "/session/start",
+                data={"student_id": "22ONCE01", "access_code": code_1},
+                files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+            ).status_code
+            == 403
+        )
+        s2 = client.post(
+            "/session/start",
+            data={"student_id": "22ONCE01", "access_code": "RETRY222"},
+            files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+        )
+        assert s2.status_code == 200
+        assert s2.json()["attempt_number"] == 2
+        sid_2 = s2.json()["session_id"]
+        assert sid_2 != sid_1
+        client.post(f"/session/{sid_2}/end", headers={"X-Session-Token": s2.json()["session_token"]})
+
+        # Max attempts (2) enforced on 3rd grant attempt
+        cap = client.post("/api/students/22ONCE01/grant-reaccess", json={"reason": "3rd attempt?"})
+        assert cap.status_code == 409
+        assert cap.json()["detail"]["code"] == "max_attempts_reached"
+
+    db = SessionMaker()
+    try:
+        all_sessions = db.query(SessionModel).filter(SessionModel.student_id == "22ONCE01").order_by(SessionModel.attempt_number.asc()).all()
+        assert [s.attempt_number for s in all_sessions] == [1, 2]
+    finally:
+        db.close()
+
+
+def test_face_mismatch_preserves_code_logs_photo_and_locks_after_3_failures(
+    assign_client: tuple[TestClient, sessionmaker, IdentityConfig, MonitorConfig],
+) -> None:
+    """Mismatch does not start or consume code, logs identity_mismatch photo, locks on 3rd failure."""
+    client, SessionMaker, id_cfg, mon_cfg = assign_client
+    face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
+
+    with patch("app.routers.students.load_identity_config", return_value=id_cfg):
+        stu = client.post(
+            "/api/students",
+            data={"student_id": "22LOCK01", "name": "Lock Candidate", "question_set_id": "dbms-quick"},
+            files={"enrollment_photo": ("ref.jpg", face_bytes, "image/jpeg")},
+        ).json()
+    code = stu["issued_access_code"]
+
+    with (
+        patch("app.routers.session.load_identity_config", return_value=id_cfg),
+        patch("app.routers.session.load_monitor_config", return_value=mon_cfg),
+        patch(
+            "app.routers.session.verify_identity",
+            return_value={"verified": False, "distance": 0.91, "threshold": 0.60, "reason": "mismatch"},
+        ),
+    ):
+        for attempt in (1, 2):
+            r = client.post(
+                "/session/start",
+                data={"student_id": "22LOCK01", "access_code": code},
+                files={"frame": (f"bad{attempt}.jpg", face_bytes, "image/jpeg")},
+            )
+            assert r.status_code == 403
+            d = r.json()["detail"]
+            assert d["message"] == "Face does not match the registered photo"
+            assert d["failed_face_attempts"] == attempt
+            assert d["face_locked"] is False
+
+        # 3rd mismatch locks student entry
+        r3 = client.post(
+            "/session/start",
+            data={"student_id": "22LOCK01", "access_code": code},
+            files={"frame": ("bad3.jpg", face_bytes, "image/jpeg")},
+        )
+        assert r3.status_code == 403
+        assert r3.json()["detail"]["face_locked"] is True
+
+    # While locked, even matching face cannot start (423 Locked)
+    with patch("app.routers.session.load_identity_config", return_value=id_cfg):
+        locked_start = client.post(
+            "/session/start",
+            data={"student_id": "22LOCK01", "access_code": code},
+            files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+        )
+        assert locked_start.status_code == 423
+
+    # Code was NEVER consumed; 3 identity_mismatch incidents with saved frames exist
+    db = SessionMaker()
+    try:
+        assert db.query(SessionModel).filter(SessionModel.student_id == "22LOCK01").count() == 0
+        mismatches = (
+            db.query(Incident)
+            .filter(Incident.student_id == "22LOCK01", Incident.type == "identity_mismatch")
+            .all()
+        )
+        assert len(mismatches) == 3
+        for m in mismatches:
+            assert m.frame_path and Path(m.frame_path).is_file()
+    finally:
+        db.close()
+
+    # Instructor sees face_locked badge and unlocks -> candidate can now start with same unconsumed code!
+    stus = {s["student_id"]: s for s in client.get("/api/students").json()}
+    assert stus["22LOCK01"]["face_locked"] is True
+    assert stus["22LOCK01"]["code_status"] == "unused"
+
+    assert client.post("/api/students/22LOCK01/unlock").status_code == 200
+    with patch("app.routers.session.load_identity_config", return_value=id_cfg):
+        ok = client.post(
+            "/session/start",
+            data={"student_id": "22LOCK01", "access_code": code},
+            files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+        )
+        assert ok.status_code == 200
+
+
+def test_tamper_attempt_and_fixed_paper_order(
+    assign_client: tuple[TestClient, sessionmaker, IdentityConfig, MonitorConfig],
+) -> None:
+    """Browser overrides for name/question_set/other code are ignored and logged as tamper_attempt; skip returns 409."""
+    client, SessionMaker, id_cfg, mon_cfg = assign_client
+    face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
+
+    with patch("app.routers.students.load_identity_config", return_value=id_cfg):
+        s_a = client.post(
+            "/api/students",
+            data={"student_id": "22TAMP-A", "name": "Real A", "question_set_id": "dbms-set-1"},
+            files={"enrollment_photo": ("a.jpg", face_bytes, "image/jpeg")},
+        ).json()
+        s_b = client.post(
+            "/api/students",
+            data={"student_id": "22TAMP-B", "name": "Real B", "question_set_id": "dbms-quick"},
+            files={"enrollment_photo": ("b.jpg", face_bytes, "image/jpeg")},
         ).json()
 
     with patch("app.routers.session.load_identity_config", return_value=id_cfg), patch(
         "app.routers.session.load_monitor_config", return_value=mon_cfg
     ):
-        start_resp = client.post(
+        # Cross-student access code substitution refused & logged as tamper_attempt
+        cross = client.post(
+            "/session/start",
+            data={"student_id": "22TAMP-A", "access_code": s_b["issued_access_code"]},
+            files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+        )
+        assert cross.status_code == 403
+
+        # Spoofed name/question_set_id ignored, assigned values used, tamper_attempt logged
+        start = client.post(
             "/session/start",
             data={
-                "access_code": stu["access_code"],
-                "student_id": "SPOOFED-999",
-                "name": "Fake Name",
+                "student_id": "22TAMP-A",
+                "access_code": s_a["issued_access_code"],
+                "name": "Spoofed Name",
                 "question_set_id": "dbms",
             },
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
+        assert start.status_code == 200
+        body = start.json()
+        assert body["student_id"] == "22TAMP-A"
+        assert body["student_name"] == "Real A"
+        assert body["question_set_id"] == "dbms-set-1"
 
-    assert start_resp.status_code == 200
-    body = start_resp.json()
-    assert body["student_id"] == "22REAL01"
-    assert body["student_name"] == "Real Assigned Student"
-    assert body["question_set_id"] == "dbms-quick"
+        rep = client.get(f"/session/{body['session_id']}/report").json()
+        tampers = [i for i in rep["incidents"] if i["type"] == "tamper_attempt"]
+        assert len(tampers) == 1
+        assert tampers[0]["data"]["question_set_id"]["sent"] == "dbms"
 
-    rep = client.get(f"/session/{body['session_id']}/report").json()
-    assert rep["student"]["id"] == "22REAL01"
-    assert rep["student"]["name"] == "Real Assigned Student"
-    tamper_incidents = [inc for inc in rep["incidents"] if inc["type"] == "tamper_attempt"]
-    assert len(tamper_incidents) == 1
-    assert tamper_incidents[0]["data"]["student_id"]["sent"] == "SPOOFED-999"
-    assert tamper_incidents[0]["data"]["question_set_id"]["sent"] == "dbms"
-    assert Path(tamper_incidents[0]["frame_path"]).is_file()
+        # Fixed paper order rejects skipping to DBMS-03
+        skip = client.post(
+            f"/session/{body['session_id']}/answer",
+            headers={"X-Session-Token": body["session_token"]},
+            json={"question_id": "DBMS-03", "transcript": "Skip.", "duration_seconds": 5.0},
+        )
+        assert skip.status_code == 409
 
+    db = SessionMaker()
+    try:
+        all_tampers = db.query(Incident).filter(Incident.student_id == "22TAMP-A", Incident.type == "tamper_attempt").all()
+        assert len(all_tampers) == 2
+    finally:
+        db.close()
 
-def test_fixed_paper_order_rejects_skip_and_seeded_shuffle_is_stable(
-    assign_client: tuple[TestClient, IdentityConfig, MonitorConfig],
-) -> None:
-    """Out-of-order question submission is rejected with 409; optional seeded shuffle is repeatable."""
-    client, _, _ = assign_client
-    stu = client.post(
-        "/api/students",
-        json={"student_id": "22ORD01", "name": "Order Student", "question_set_id": "dbms-set-1"},
-    ).json()
-
-    sid = client.post("/session/start", json={"access_code": stu["access_code"]}).json()["session_id"]
-
-    # Trying to jump directly to DBMS-03 when DBMS-01 is expected must fail with 409.
-    skip_resp = client.post(
-        f"/session/{sid}/answer",
-        json={"question_id": "DBMS-03", "transcript": "Skipping ahead.", "duration_seconds": 6.0},
-    )
-    assert skip_resp.status_code == 409
-    assert skip_resp.json()["detail"]["code"] == "wrong_question_order"
-
-    # Seeded shuffle unit check: same seed gives identical order, default off preserves set order.
-    unshuffled = [q["q_id"] for q in load_questions_for_set("dbms-core", shuffle=False)]
-    assert unshuffled == ["DBMS-01", "DBMS-02", "DBMS-03", "DBMS-04", "DBMS-05"]
-    shuf_a = [q["q_id"] for q in load_questions_for_set("dbms-core", shuffle=True, seed="sess-seed-1")]
-    shuf_b = [q["q_id"] for q in load_questions_for_set("dbms-core", shuffle=True, seed="sess-seed-1")]
+    shuf_a = [q["q_id"] for q in load_questions_for_set("dbms-core", shuffle=True, seed="seed-1")]
+    shuf_b = [q["q_id"] for q in load_questions_for_set("dbms-core", shuffle=True, seed="seed-1")]
     assert shuf_a == shuf_b
-    assert set(shuf_a) == set(unshuffled)

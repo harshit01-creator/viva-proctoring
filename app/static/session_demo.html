@@ -89,31 +89,30 @@
       <canvas id="snap-canvas" style="display:none;"></canvas>
       <div id="gaze-calibrating-banner" class="calib-banner">Look at the screen — center your face inside the outline (3 s)...</div>
 
-      <div class="form-row" style="grid-template-columns: 1.3fr auto; align-items: end; gap: 0.5rem;">
+      <div class="form-row" style="grid-template-columns: 1fr 1fr auto; align-items: end; gap: 0.5rem;">
         <div>
-          <label for="access-code">One-Time Access Code</label>
-          <input id="access-code" value="" placeholder="Enter access code (e.g. A7K9P2Q4)" autocomplete="off" style="text-transform:uppercase;font-family:ui-monospace,monospace;" required />
+          <label for="student-id">Student ID</label>
+          <input id="student-id" value="" placeholder="e.g. 22CS042" autocomplete="off" required />
         </div>
         <div>
-          <button id="btn-lookup-code" type="button" class="secondary" onclick="lookupAccessCode()">Verify Code</button>
+          <label for="access-code">Access Code</label>
+          <input id="access-code" value="" placeholder="6-12 char code" autocomplete="off" style="text-transform:uppercase;font-family:ui-monospace,monospace;" required />
+        </div>
+        <div>
+          <button id="btn-lookup-code" type="button" class="secondary" onclick="lookupAccessCode()">Verify</button>
         </div>
       </div>
 
       <div id="assignment-readonly" class="integrity-bar" style="margin-top:0.45rem;background:#eff6ff;border-color:#bfdbfe;">
         <span>
-          ID: <strong id="assigned-student-id">-</strong> |
           Name: <strong id="assigned-student-name">-</strong> |
-          Paper: <strong id="assigned-question-set">-</strong>
+          Paper: <strong id="assigned-question-set">-</strong> |
+          Attempt: <strong id="assigned-attempt">-</strong>
         </span>
       </div>
 
-      <div id="enroll-row" style="display:none;">
-        <label for="enroll-file">Enrollment Photo (leave empty to capture current webcam frame)</label>
-        <input id="enroll-file" type="file" accept="image/*" />
-      </div>
-
       <div style="display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center;">
-        <button id="btn-start" type="button" onclick="startSession()">Start Session &amp; Verify Identity</button>
+        <button id="btn-start" type="button" onclick="startSession()">Start Session &amp; Verify Face</button>
         <button id="btn-end" type="button" class="danger" onclick="endSession()" disabled>End Session</button>
       </div>
       <div id="identity-status" style="margin-top:0.45rem;"></div>
@@ -494,47 +493,50 @@
 
     function resetAssignmentReadonly() {
       loadedAssignment = null;
-      document.getElementById("assigned-student-id").textContent = "-";
       document.getElementById("assigned-student-name").textContent = "-";
       document.getElementById("assigned-question-set").textContent = "-";
-      document.getElementById("enroll-row").style.display = "none";
+      document.getElementById("assigned-attempt").textContent = "-";
     }
 
     async function lookupAccessCode() {
+      const studentId = document.getElementById("student-id").value.trim();
       const code = document.getElementById("access-code").value.trim().toUpperCase();
       document.getElementById("access-code").value = code;
       const statusDiv = document.getElementById("identity-status");
-      if (!code) {
+      if (!studentId || !code) {
         resetAssignmentReadonly();
-        statusDiv.innerHTML = `<span class="flag-pill">Access code is required.</span>`;
+        statusDiv.innerHTML = `<span class="flag-pill">Student ID and Access code are required.</span>`;
         return null;
       }
-      const res = await fetch(`/session/code/${encodeURIComponent(code)}`);
+      const res = await fetch("/session/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ student_id: studentId, access_code: code }),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         resetAssignmentReadonly();
         const d = data.detail || data;
-        statusDiv.innerHTML = `<span class="flag-pill">${d.message || d || "Invalid access code."}</span>`;
+        statusDiv.innerHTML = `<span class="flag-pill">${d.message || d || "Invalid Student ID or Access code."}</span>`;
         return null;
       }
-      loadedAssignment = data;
-      document.getElementById("assigned-student-id").textContent = data.student_id;
+      loadedAssignment = { ...data, access_code: code };
       document.getElementById("assigned-student-name").textContent = data.name;
       document.getElementById("assigned-question-set").textContent = `${data.question_set_id} (${data.question_count} questions)`;
-      document.getElementById("enroll-row").style.display = data.has_enrollment_photo ? "none" : "block";
-      statusDiv.innerHTML = `<span class="ok-pill">Code verified — click Start Session when ready.</span>`;
-      return data;
+      document.getElementById("assigned-attempt").textContent = `${data.attempt_number} / ${data.max_attempts}`;
+      statusDiv.innerHTML = `<span class="ok-pill">Verified assignment — center your face in the preview and click Start Session.</span>`;
+      return loadedAssignment;
     }
 
     async function startSession() {
+      const studentId = document.getElementById("student-id").value.trim();
       const code = document.getElementById("access-code").value.trim().toUpperCase();
-      const enrollInput = document.getElementById("enroll-file");
       const statusDiv = document.getElementById("identity-status");
-      if (!code) {
-        statusDiv.innerHTML = `<span class="flag-pill">Access code is required.</span>`;
+      if (!studentId || !code) {
+        statusDiv.innerHTML = `<span class="flag-pill">Student ID and Access code are required.</span>`;
         return;
       }
-      if (!loadedAssignment || loadedAssignment.access_code !== code) {
+      if (!loadedAssignment || loadedAssignment.student_id !== studentId || loadedAssignment.access_code !== code) {
         const verifiedCode = await lookupAccessCode();
         if (!verifiedCode) return;
       }
@@ -549,14 +551,10 @@
 
       const captured = await captureFrameBlob();
       const webcamBlob = captured.blob;
-      const hasEnrollFile = enrollInput && enrollInput.files && enrollInput.files.length > 0;
-      const enrollBlob = hasEnrollFile ? enrollInput.files[0] : webcamBlob;
 
       const form = new FormData();
+      form.append("student_id", studentId);
       form.append("access_code", code);
-      if (!loadedAssignment.has_enrollment_photo) {
-        form.append("enrollment_photo", enrollBlob, "enroll.jpg");
-      }
       form.append("frame", webcamBlob, "webcam.jpg");
 
       const res = await fetch("/session/start", { method: "POST", body: form });
@@ -572,6 +570,7 @@
 
       sessionId = data.session_id;
       sessionToken = data.session_token || "";
+      document.getElementById("student-id").disabled = true;
       document.getElementById("access-code").disabled = true;
       document.getElementById("btn-lookup-code").disabled = true;
       violationCount = 0;
@@ -945,9 +944,6 @@
     function attachExamLockListeners() {
       if (listenersAttached) return;
       listenersAttached = true;
-      const enrollInput = document.getElementById("enroll-file");
-      enrollInput.addEventListener("click", onEnrollClick);
-      enrollInput.addEventListener("change", onEnrollChange);
       window.addEventListener("focus", onWindowFocus);
       document.addEventListener("visibilitychange", onVisibilityChange);
       window.addEventListener("blur", onWindowBlur);
@@ -963,9 +959,6 @@
     function detachExamLockListeners() {
       if (!listenersAttached) return;
       listenersAttached = false;
-      const enrollInput = document.getElementById("enroll-file");
-      enrollInput.removeEventListener("click", onEnrollClick);
-      enrollInput.removeEventListener("change", onEnrollChange);
       window.removeEventListener("focus", onWindowFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onWindowBlur);
@@ -980,11 +973,12 @@
 
     initMedia();
     loadLiveConfig();
-    const urlCode = new URLSearchParams(window.location.search).get("code");
-    if (urlCode) {
-      document.getElementById("access-code").value = urlCode.trim().toUpperCase();
-      lookupAccessCode();
-    }
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlSid = urlParams.get("student_id");
+    const urlCode = urlParams.get("code");
+    if (urlSid) document.getElementById("student-id").value = urlSid.trim();
+    if (urlCode) document.getElementById("access-code").value = urlCode.trim().toUpperCase();
+    if (urlSid && urlCode) lookupAccessCode();
   </script>
 </body>
 </html>

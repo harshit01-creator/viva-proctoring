@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from app.assignments import resolve_access_code_for_session
+from app.assignments import resolve_student_and_access_code
 from app.auth import require_instructor, require_student_session
 from app.copied_indicator import evaluate_copied_indicator, has_cached_model_answer
 from app.database import get_db
@@ -45,6 +45,7 @@ from app.report import (
     render_report_html,
 )
 from app.schemas import (
+    AccessCodeLookupRequest,
     AccessCodeLookupResponse,
     AnswerSubmitRequest,
     AnswerSubmitResponse,
@@ -299,23 +300,23 @@ def _save_upload_bytes(
     return dest
 
 
-@router.get("/code/{access_code}", response_model=AccessCodeLookupResponse)
-def lookup_assignment_by_code(
-    access_code: str,
+@router.post("/lookup", response_model=AccessCodeLookupResponse)
+def lookup_assignment_by_id_and_code(
+    payload: AccessCodeLookupRequest,
     db: OrmSession = Depends(get_db),
 ) -> AccessCodeLookupResponse:
-    """Return read-only assignment metadata for a valid unused student access code."""
-    student = resolve_access_code_for_session(db, access_code)
+    """Validate Student ID + hashed access code and return read-only assignment metadata."""
+    student = resolve_student_and_access_code(
+        db, payload.student_id, payload.access_code, log_failures=True
+    )
     questions = load_questions_for_set(student.question_set_id)
     return AccessCodeLookupResponse(
-        access_code=str(student.access_code),
         student_id=student.id,
         name=student.name,
         question_set_id=student.question_set_id,
         question_count=len(questions),
-        has_enrollment_photo=bool(
-            student.enrollment_photo_path and Path(student.enrollment_photo_path).is_file()
-        ),
+        attempt_number=int(getattr(student, "current_attempt_number", 1) or 1),
+        max_attempts=int(getattr(student, "max_attempts", 2) or 2),
         window_start=student.window_start.isoformat() if student.window_start else None,
         window_end=student.window_end.isoformat() if student.window_end else None,
     )
@@ -323,14 +324,12 @@ def lookup_assignment_by_code(
 
 def _detect_tamper_attempt(
     student: Student,
-    sent_student_id: str | None,
     sent_name: str | None,
     sent_question_set_id: str | None,
+    sent_attempt: str | None = None,
 ) -> dict[str, object] | None:
-    """Return tamper metadata if client attempted to override assigned ID, name, or paper."""
+    """Return tamper metadata if client attempted to override assigned name, paper, or attempt."""
     mismatches: dict[str, dict[str, str]] = {}
-    if sent_student_id and sent_student_id.strip() and sent_student_id.strip() != student.id:
-        mismatches["student_id"] = {"sent": sent_student_id.strip(), "assigned": student.id}
     if sent_name and sent_name.strip() and sent_name.strip() != student.name:
         mismatches["name"] = {"sent": sent_name.strip(), "assigned": student.name}
     if (
@@ -342,6 +341,15 @@ def _detect_tamper_attempt(
             "sent": sent_question_set_id.strip(),
             "assigned": student.question_set_id,
         }
+    if sent_attempt and sent_attempt.strip():
+        try:
+            if int(sent_attempt.strip()) != int(student.current_attempt_number or 1):
+                mismatches["attempt_number"] = {
+                    "sent": sent_attempt.strip(),
+                    "assigned": str(student.current_attempt_number or 1),
+                }
+        except ValueError:
+            mismatches["attempt_number"] = {"sent": sent_attempt.strip(), "assigned": str(student.current_attempt_number or 1)}
     return mismatches or None
 
 
@@ -350,145 +358,106 @@ async def start_session(
     request: Request,
     db: OrmSession = Depends(get_db),
 ) -> SessionStartResponse:
-    """Start a viva session using a one-time access code (ignores client-sent ID/set overrides)."""
+    """Verify student_id + hashed access code + live face match against reference photo before starting."""
     content_type = request.headers.get("content-type", "").lower()
-
-    if "multipart/form-data" in content_type:
-        form = await request.form()
-        access_code = str(form.get("access_code", "")).strip()
-        sent_student_id = str(form.get("student_id") or "").strip() or None
-        sent_name = str(form.get("name") or "").strip() or None
-        sent_qset = str(form.get("question_set_id") or "").strip() or None
-        enrollment_photo = form.get("enrollment_photo")
-        frame_upload = form.get("frame")
-
-        if not access_code:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="access_code is required.",
-            )
-        student = resolve_access_code_for_session(db, access_code)
-        _ensure_no_duplicate_active_session(db, student.id)
-        tamper_info = _detect_tamper_attempt(student, sent_student_id, sent_name, sent_qset)
-
-        roster_photo_path = (
-            Path(student.enrollment_photo_path)
-            if student.enrollment_photo_path and Path(student.enrollment_photo_path).is_file()
-            else None
-        )
-
-        if not isinstance(frame_upload, StarletteUploadFile):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="frame image file is required.",
-            )
-        if roster_photo_path is None and not isinstance(enrollment_photo, StarletteUploadFile):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Both enrollment_photo and frame files are required when no assignment photo exists.",
-            )
-
-        cfg = load_identity_config()
-        if roster_photo_path is not None:
-            # Server-side enforcement: always use instructor's assigned enrollment photo if present.
-            enroll_path = roster_photo_path
-        else:
-            enroll_bytes = await _read_bounded_upload(enrollment_photo)
-            _validate_image_upload(enrollment_photo, enroll_bytes)
-            enroll_path = _save_upload_bytes(
-                enroll_bytes,
-                enrollment_photo.filename,
-                Path(cfg.uploads_dir),
-                f"{student.id}_{uuid4().hex[:8]}_enroll",
-                default_suffix=".jpg",
-            )
-
-        frame_bytes = await _read_bounded_upload(frame_upload)
-        frame_bgr = _validate_image_upload(frame_upload, frame_bytes)
-        verify_res = verify_identity(frame_bgr, enroll_path, config=cfg)
-        verified = bool(verify_res["verified"])
-
-        session_id = str(uuid4())
-        session_token = secrets.token_urlsafe(32) if verified else ""
-        now = datetime.now(timezone.utc)
-        first_q = init_session_flow(session_id, student.question_set_id) if verified else None
-        ordered_ids = get_session_question_order(session_id) if verified else []
-
-        session = Session(
-            id=session_id,
-            student_id=student.id,
-            question_set_id=student.question_set_id,
-            access_code=student.access_code,
-            session_token=session_token or None,
-            question_order_json=json.dumps(ordered_ids) if ordered_ids else None,
-            status="active" if verified else "blocked",
-            started_at=now,
-            ended_at=None if verified else now,
-            identity_verified=verified,
-        )
-        db.add(session)
-        if not student.enrollment_photo_path:
-            student.enrollment_photo_path = enroll_path.as_posix()
-        if verified:
-            student.access_code_used = True
-        if tamper_info is not None:
-            tamper_path = _save_incident_frame(frame_bgr, session_id, load_monitor_config().incidents_dir)
-            db.add(
-                Incident(
-                    session_id=session_id,
-                    type="tamper_attempt",
-                    timestamp=now.isoformat(),
-                    frame_path=tamper_path,
-                    data_json=json.dumps(tamper_info),
-                )
-            )
-            session.violation_count = 1
-        db.commit()
-
-        if not verified:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "session_id": session.id,
-                    "identity_verified": False,
-                    "status": "blocked",
-                    "distance": verify_res["distance"],
-                    "threshold": verify_res["threshold"],
-                    "reason": verify_res["reason"],
-                },
-            )
-
-        return SessionStartResponse(
-            session_id=session.id,
-            session_token=session_token,
-            student_id=student.id,
-            student_name=student.name,
-            question_set_id=student.question_set_id,
-            identity_verified=True,
-            first_question=first_q["question"] if first_q else STUB_FIRST_QUESTION,
-            first_question_id=first_q["q_id"] if first_q else "DBMS-01",
-            distance=verify_res["distance"],
-            threshold=verify_res["threshold"],
-            status="active",
-        )
-
-    try:
-        payload = SessionStartRequest.model_validate(await request.json())
-    except ValidationError as exc:
+    if "multipart/form-data" not in content_type:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=json.loads(exc.json()),
-        ) from exc
+            detail="multipart/form-data with student_id, access_code, and webcam frame is required.",
+        )
 
-    student = resolve_access_code_for_session(db, payload.access_code)
+    form = await request.form()
+    student_id = str(form.get("student_id") or "").strip()
+    access_code = str(form.get("access_code") or "").strip()
+    sent_name = str(form.get("name") or "").strip() or None
+    sent_qset = str(form.get("question_set_id") or "").strip() or None
+    sent_attempt = str(form.get("attempt_number") or "").strip() or None
+    enrollment_photo = form.get("enrollment_photo")
+    frame_upload = form.get("frame")
+
+    # Validate uploaded binaries before assignment lookup so 413/415 security checks hold deterministically.
+    if isinstance(enrollment_photo, StarletteUploadFile):
+        enroll_bytes_probe = await _read_bounded_upload(enrollment_photo)
+        _validate_image_upload(enrollment_photo, enroll_bytes_probe)
+
+    if not isinstance(frame_upload, StarletteUploadFile):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Webcam frame image is required for face verification before starting.",
+        )
+    frame_bytes = await _read_bounded_upload(frame_upload)
+    frame_bgr = _validate_image_upload(frame_upload, frame_bytes)
+
+    student = resolve_student_and_access_code(db, student_id, access_code, log_failures=True)
     _ensure_no_duplicate_active_session(db, student.id)
-    tamper_info = _detect_tamper_attempt(
-        student, payload.student_id, payload.name, payload.question_set_id
-    )
+    tamper_info = _detect_tamper_attempt(student, sent_name, sent_qset, sent_attempt)
+
+    enroll_path = Path(student.enrollment_photo_path or "")
+    if not student.enrollment_photo_path or not enroll_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Instructor reference photo is missing for this student.",
+        )
+
+    cfg = load_identity_config()
+    verify_res = verify_identity(frame_bgr, enroll_path, config=cfg)
+    verified = bool(verify_res["verified"])
+    now = datetime.now(timezone.utc)
+    attempt_num = int(getattr(student, "current_attempt_number", 1) or 1)
+
+    if not verified:
+        # Mismatch: do NOT start a session and do NOT consume the one-time code.
+        mon_cfg = load_monitor_config()
+        mismatch_path = _save_incident_frame(
+            frame_bgr, f"{student.id}_att{attempt_num}", mon_cfg.incidents_dir
+        )
+        student.failed_face_attempts = int(getattr(student, "failed_face_attempts", 0) or 0) + 1
+        if student.failed_face_attempts >= 3:
+            student.face_locked = True
+        db.add(
+            Incident(
+                session_id=None,
+                student_id=student.id,
+                attempt_number=attempt_num,
+                type="identity_mismatch",
+                timestamp=now.isoformat(),
+                frame_path=mismatch_path,
+                confidence=float(verify_res["distance"]),
+                data_json=json.dumps(
+                    {
+                        "reason": verify_res["reason"],
+                        "distance": verify_res["distance"],
+                        "threshold": verify_res["threshold"],
+                        "failed_face_attempts": student.failed_face_attempts,
+                        "face_locked": bool(student.face_locked),
+                        "tamper": tamper_info,
+                    }
+                ),
+            )
+        )
+        db.commit()
+        msg = (
+            "Entry locked after 3 failed face matches. Ask your instructor to unlock."
+            if student.face_locked
+            else "Face does not match the registered photo"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "face_locked" if student.face_locked else "identity_mismatch",
+                "message": msg,
+                "identity_verified": False,
+                "status": "rejected",
+                "distance": verify_res["distance"],
+                "threshold": verify_res["threshold"],
+                "reason": verify_res["reason"],
+                "failed_face_attempts": student.failed_face_attempts,
+                "face_locked": bool(student.face_locked),
+            },
+        )
 
     session_id = str(uuid4())
     session_token = secrets.token_urlsafe(32)
-    now = datetime.now(timezone.utc)
     first_q = init_session_flow(session_id, student.question_set_id)
     ordered_ids = get_session_question_order(session_id)
 
@@ -496,9 +465,10 @@ async def start_session(
         id=session_id,
         student_id=student.id,
         question_set_id=student.question_set_id,
-        access_code=student.access_code,
+        attempt_number=attempt_num,
+        access_code=None,
         session_token=session_token,
-        question_order_json=json.dumps(ordered_ids),
+        question_order_json=json.dumps(ordered_ids) if ordered_ids else None,
         status="active",
         started_at=now,
         ended_at=None,
@@ -506,13 +476,17 @@ async def start_session(
     )
     db.add(session)
     student.access_code_used = True
+    student.failed_face_attempts = 0
     if tamper_info is not None:
+        tamper_path = _save_incident_frame(frame_bgr, session_id, load_monitor_config().incidents_dir)
         db.add(
             Incident(
                 session_id=session_id,
+                student_id=student.id,
+                attempt_number=attempt_num,
                 type="tamper_attempt",
                 timestamp=now.isoformat(),
-                frame_path=None,
+                frame_path=tamper_path,
                 data_json=json.dumps(tamper_info),
             )
         )
@@ -525,9 +499,14 @@ async def start_session(
         student_id=student.id,
         student_name=student.name,
         question_set_id=student.question_set_id,
+        attempt_number=attempt_num,
+        max_attempts=int(getattr(student, "max_attempts", 2) or 2),
         identity_verified=True,
         first_question=first_q["question"] if first_q else STUB_FIRST_QUESTION,
         first_question_id=first_q["q_id"] if first_q else "DBMS-01",
+        distance=verify_res["distance"],
+        threshold=verify_res["threshold"],
+        status="active",
     )
 
 

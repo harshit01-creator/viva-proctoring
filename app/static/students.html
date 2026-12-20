@@ -15,27 +15,35 @@
       color: #e2e8f0; text-decoration: none; margin-left: 0.75rem; padding: 0.4rem 0.75rem;
       border: 1px solid #334155; border-radius: 6px; font-size: 0.88rem; background: transparent; cursor: pointer;
     }
-    main { max-width: 1280px; margin: 1.25rem auto; padding: 0 1rem 2rem; display: grid; gap: 1.25rem; }
-    .top-grid { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 1.25rem; }
+    main { max-width: 1320px; margin: 1.25rem auto; padding: 0 1rem 2rem; display: grid; gap: 1.25rem; }
+    .top-grid { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 1.25rem; }
     @media (max-width: 960px) { .top-grid { grid-template-columns: 1fr; } }
     .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1rem 1.2rem; }
     .card h2 { margin: 0 0 0.75rem; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: center; }
     .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.65rem; }
     label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 0.2rem; }
-    input, select { width: 100%; padding: 0.42rem; border: 1px solid #cbd5e1; border-radius: 6px; }
-    button { background: #1d4ed8; color: #fff; border: none; border-radius: 6px; padding: 0.45rem 0.8rem; cursor: pointer; font-weight: 600; font-size: 0.84rem; }
+    input, select, textarea { width: 100%; padding: 0.42rem; border: 1px solid #cbd5e1; border-radius: 6px; }
+    button { background: #1d4ed8; color: #fff; border: none; border-radius: 6px; padding: 0.42rem 0.75rem; cursor: pointer; font-weight: 600; font-size: 0.82rem; }
     button.secondary { background: #475569; }
+    button.warn { background: #b45309; }
     button.danger { background: #dc2626; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
     th, td { border-bottom: 1px solid #e2e8f0; padding: 0.55rem 0.45rem; text-align: left; vertical-align: middle; }
-    th { color: #64748b; font-size: 0.78rem; text-transform: uppercase; }
-    .code-pill { font-family: ui-monospace, monospace; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; padding: 0.2rem 0.5rem; border-radius: 6px; font-weight: 700; letter-spacing: 0.08em; }
+    th { color: #64748b; font-size: 0.76rem; text-transform: uppercase; }
+    .issued-banner {
+      display: none; background: #eff6ff; border: 2px solid #2563eb; border-radius: 10px;
+      padding: 0.9rem 1.1rem; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;
+    }
+    .issued-banner.show { display: flex; }
+    .code-pill { font-family: ui-monospace, monospace; background: #fff; border: 1px solid #93c5fd; color: #1e3a8a; padding: 0.25rem 0.65rem; border-radius: 6px; font-weight: 700; font-size: 1.05rem; letter-spacing: 0.08em; }
     .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; color: #fff; text-transform: uppercase; }
     .st-unused { background: #15803d; }
     .st-used { background: #0284c7; }
-    .st-expired { background: #b91c1c; }
-    .lock-badge { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; padding: 0.15rem 0.45rem; border-radius: 6px; font-size: 0.74rem; font-weight: 600; }
+    .st-expired, .st-revoked, .st-none { background: #b91c1c; }
+    .lock-badge { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; padding: 0.15rem 0.45rem; border-radius: 6px; font-size: 0.73rem; font-weight: 600; }
+    .face-lock-badge { display: inline-block; background: #fee2e2; color: #991b1b; border: 1px solid #f87171; padding: 0.15rem 0.5rem; border-radius: 6px; font-size: 0.73rem; font-weight: 700; }
+    .ref-thumb { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; border: 1px solid #cbd5e1; background: #e2e8f0; }
     .muted { color: #64748b; font-size: 0.82rem; }
     .modal { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.75); display: none; align-items: center; justify-content: center; padding: 1rem; z-index: 9999; }
     .modal.open { display: flex; }
@@ -43,13 +51,13 @@
     @media print {
       header, .no-print, .actions-col { display: none !important; }
       body { background: #fff; }
-      .card { border: none; padding: 0; }
+      .issued-banner.show { border: 2px solid #000; }
     }
   </style>
 </head>
 <body>
   <header>
-    <strong>Instructor — Student Assignments &amp; Access Codes</strong>
+    <strong>Instructor — Student Assignments, Reference Photos &amp; Access Codes</strong>
     <nav>
       <a href="/dashboard">Sessions Dashboard</a>
       <a href="/dashboard/tools">Debug &amp; Config</a>
@@ -61,9 +69,25 @@
   </header>
 
   <main>
+    <div id="issued-code-banner" class="issued-banner" role="status">
+      <div>
+        <strong id="issued-title">One-Time Access Code Issued (Shown Once Only — Hashed in DB)</strong>
+        <div style="margin-top:0.35rem;">
+          Student ID: <strong id="issued-student-id">-</strong> |
+          Attempt: <strong id="issued-attempt">1</strong> |
+          Code: <span id="issued-code" class="code-pill">-</span>
+        </div>
+        <div id="issued-link-note" class="muted" style="margin-top:0.25rem;">Copy or print this code now; stored codes are hashed and cannot be viewed again.</div>
+      </div>
+      <div class="no-print" style="display:flex;gap:0.5rem;">
+        <button type="button" onclick="window.print()">Print Pass</button>
+        <button type="button" class="secondary" onclick="document.getElementById('issued-code-banner').classList.remove('show')">Dismiss</button>
+      </div>
+    </div>
+
     <div class="top-grid no-print">
       <section class="card">
-        <h2>Assign Student &amp; Question Paper</h2>
+        <h2>Assign Student, Required Face Photo &amp; Code</h2>
         <div class="form-grid">
           <div>
             <label for="stu-id">Student ID (unique)</label>
@@ -78,58 +102,70 @@
             <select id="stu-qset"></select>
           </div>
           <div>
-            <label for="stu-photo">Enrollment Photo (optional)</label>
-            <input id="stu-photo" type="file" accept="image/*" />
+            <label for="stu-max-attempts">Max Attempts (default 2)</label>
+            <input id="stu-max-attempts" type="number" min="1" max="10" value="2" />
           </div>
           <div>
-            <label for="stu-win-start">Exam Window Start (optional, local)</label>
+            <label for="stu-custom-code">Custom Code (6–12 A-Z/0-9, optional)</label>
+            <div style="display:flex;gap:0.35rem;">
+              <input id="stu-custom-code" placeholder="Auto or type code" maxlength="12" style="text-transform:uppercase;font-family:ui-monospace,monospace;" />
+              <button type="button" class="secondary" onclick="fillRandomPreviewCode()">Generate</button>
+            </div>
+          </div>
+          <div>
+            <label for="stu-photo">Reference Photo (JPEG/PNG, 1 clear face, REQUIRED)</label>
+            <input id="stu-photo" type="file" accept="image/jpeg,image/png" onchange="previewUploadPhoto(this, 'stu-photo-preview')" required />
+          </div>
+          <div>
+            <label for="stu-win-start">Exam Window Start (optional)</label>
             <input id="stu-win-start" type="datetime-local" />
           </div>
           <div>
-            <label for="stu-win-end">Exam Window End (optional, local)</label>
+            <label for="stu-win-end">Exam Window End (optional)</label>
             <input id="stu-win-end" type="datetime-local" />
           </div>
         </div>
-        <div style="margin-top:0.75rem;display:flex;align-items:center;gap:0.75rem;">
-          <button type="button" onclick="createStudent()">Add Student &amp; Generate Code</button>
+        <div style="margin-top:0.65rem;display:flex;align-items:center;gap:0.85rem;flex-wrap:wrap;">
+          <img id="stu-photo-preview" class="ref-thumb" alt="Photo preview" style="display:none;" />
+          <button type="button" onclick="createStudent()">Add Student &amp; Set Code</button>
           <span id="create-status" class="muted"></span>
         </div>
       </section>
 
       <section class="card">
         <h2>Bulk Import CSV</h2>
-        <p class="muted" style="margin-top:0;">CSV headers: <code>student_id,name,question_set_id[,enrollment_photo_path]</code> (reuses <code>scripts/import_roster.py</code> logic).</p>
+        <p class="muted" style="margin-top:0;">CSV headers: <code>student_id,name,question_set_id[,enrollment_photo_path,access_code]</code>. Codes are hashed immediately; newly issued codes appear once below.</p>
         <input id="csv-file" type="file" accept=".csv,text/csv" />
         <div style="margin-top:0.75rem;display:flex;align-items:center;gap:0.75rem;">
           <button type="button" onclick="uploadCsv()">Import CSV</button>
           <span id="csv-status" class="muted"></span>
         </div>
+        <pre id="csv-issued-list" class="muted" style="display:none;background:#f1f5f9;padding:0.5rem;border-radius:6px;max-height:110px;overflow:auto;"></pre>
       </section>
     </div>
 
     <section class="card">
       <h2>
-        <span>Assigned Students &amp; One-Time Access Codes</span>
+        <span>Assigned Students, Attempt Tracking &amp; Locks</span>
         <div class="no-print" style="display:flex;gap:0.5rem;">
-          <button type="button" class="secondary" onclick="window.print()">Print Access Codes</button>
+          <button type="button" class="secondary" onclick="window.print()">Print Page</button>
           <button type="button" onclick="loadStudents()">Refresh</button>
         </div>
       </h2>
       <table>
         <thead>
           <tr>
-            <th>Student ID</th>
-            <th>Full Name</th>
-            <th>Question Set</th>
-            <th>Access Code &amp; Link</th>
-            <th>Code Status</th>
+            <th>Photo</th>
+            <th>Student</th>
+            <th>Paper &amp; Attempts</th>
+            <th>Code Status (Hashed)</th>
             <th>Exam Window</th>
-            <th>Lock State</th>
+            <th>Lock / Face Match</th>
             <th class="actions-col">Actions</th>
           </tr>
         </thead>
         <tbody id="students-body">
-          <tr><td colspan="8" class="muted">Loading students...</td></tr>
+          <tr><td colspan="7" class="muted">Loading students...</td></tr>
         </tbody>
       </table>
     </section>
@@ -143,9 +179,10 @@
         <div><label for="edit-id">Student ID</label><input id="edit-id" disabled /></div>
         <div><label for="edit-name">Full Name</label><input id="edit-name" /></div>
         <div><label for="edit-qset">Question Set</label><select id="edit-qset"></select></div>
+        <div><label for="edit-max-attempts">Max Attempts</label><input id="edit-max-attempts" type="number" min="1" max="10" /></div>
         <div><label for="edit-win-start">Exam Window Start</label><input id="edit-win-start" type="datetime-local" /></div>
         <div><label for="edit-win-end">Exam Window End</label><input id="edit-win-end" type="datetime-local" /></div>
-        <div><label for="edit-photo">Replace Enrollment Photo (optional)</label><input id="edit-photo" type="file" accept="image/*" /></div>
+        <div><label for="edit-photo">Replace Reference Photo (JPEG/PNG, 1 clear face)</label><input id="edit-photo" type="file" accept="image/jpeg,image/png" /></div>
       </div>
       <div style="margin-top:0.9rem;display:flex;justify-content:flex-end;gap:0.5rem;">
         <button type="button" class="secondary" onclick="closeEditModal()">Cancel</button>
@@ -155,12 +192,61 @@
     </div>
   </div>
 
+  <div id="reaccess-modal" class="modal no-print" onclick="if (event.target === this) closeReaccessModal()">
+    <div class="modal-card">
+      <h2 style="margin-top:0;">Grant Re-Access (New Numbered Attempt)</h2>
+      <p class="muted">Previous attempts, violations, and photos stay on record. Issues a new one-time code for student <strong id="reaccess-stu-id"></strong>.</p>
+      <div style="display:grid;gap:0.6rem;">
+        <div>
+          <label for="reaccess-reason">Reason (required)</label>
+          <textarea id="reaccess-reason" rows="2" placeholder="e.g. Webcam hardware disconnect during Attempt 1"></textarea>
+        </div>
+        <div>
+          <label for="reaccess-code">Custom Code (6–12 A-Z/0-9, or blank to auto-generate)</label>
+          <input id="reaccess-code" maxlength="12" style="text-transform:uppercase;font-family:ui-monospace,monospace;" />
+        </div>
+      </div>
+      <div id="reaccess-status" class="muted" style="margin-top:0.5rem;"></div>
+      <div style="margin-top:0.9rem;display:flex;justify-content:flex-end;gap:0.5rem;">
+        <button type="button" class="secondary" onclick="closeReaccessModal()">Cancel</button>
+        <button type="button" onclick="submitGrantReaccess()">Grant Re-Access &amp; Issue Code</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     let studentsCache = [];
     let editingStudentId = null;
+    let reaccessStudentId = null;
 
     function esc(v) {
       return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function fillRandomPreviewCode() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let out = "";
+      for (let i = 0; i < 8; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      document.getElementById("stu-custom-code").value = out;
+    }
+
+    function previewUploadPhoto(input, imgId) {
+      const img = document.getElementById(imgId);
+      if (input.files && input.files[0]) {
+        img.src = URL.createObjectURL(input.files[0]);
+        img.style.display = "block";
+      } else {
+        img.style.display = "none";
+      }
+    }
+
+    function showIssuedCodeBanner(studentId, attemptNum, plainCode, label) {
+      if (!plainCode) return;
+      document.getElementById("issued-title").textContent = label || "One-Time Access Code Issued (Shown Once Only — Hashed in DB)";
+      document.getElementById("issued-student-id").textContent = studentId;
+      document.getElementById("issued-attempt").textContent = String(attemptNum || 1);
+      document.getElementById("issued-code").textContent = plainCode;
+      document.getElementById("issued-code-banner").classList.add("show");
     }
 
     function toIsoUtc(localVal) {
@@ -179,6 +265,7 @@
 
     async function loadQuestionSets() {
       const res = await fetch("/api/question-sets");
+      if (res.status === 401) { window.location.href = "/login?next=/dashboard/students"; return; }
       if (!res.ok) return;
       const sets = await res.json();
       const opts = sets.map(s => `<option value="${esc(s.id)}">${esc(s.id)} — ${esc(s.label)}</option>`).join("");
@@ -189,13 +276,14 @@
     async function loadStudents() {
       const tbody = document.getElementById("students-body");
       const res = await fetch("/api/students");
+      if (res.status === 401) { window.location.href = "/login?next=/dashboard/students"; return; }
       if (!res.ok) {
-        tbody.innerHTML = '<tr><td colspan="8" class="muted">Failed to load assignments.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">Failed to load assignments.</td></tr>';
         return;
       }
       studentsCache = await res.json();
       if (!studentsCache.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="muted">No students assigned yet. Add one above or import a CSV.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">No students assigned yet. Add one above (with clear face photo) or import CSV.</td></tr>';
         return;
       }
       tbody.innerHTML = studentsCache.map(s => {
@@ -203,25 +291,42 @@
           ? `${s.window_start ? s.window_start.slice(0, 16).replace("T", " ") : "Open"} → ${s.window_end ? s.window_end.slice(0, 16).replace("T", " ") : "No end"}`
           : "Anytime";
         const lockHtml = s.locked
-          ? `<span class="lock-badge" title="${esc(s.lock_reason || 'Session started')}">🔒 Locked (${esc(s.session_status || 'started')})</span><div class="muted" style="font-size:0.72rem;">ID, name &amp; paper fixed after start</div>`
+          ? `<span class="lock-badge" title="${esc(s.lock_reason || 'Session started')}">🔒 Assignment Locked (${esc(s.session_status || 'started')})</span>`
           : `<span class="muted">Editable</span>`;
-        const link = `/dashboard/session-demo?code=${encodeURIComponent(s.access_code || "")}`;
+        const faceBadge = s.face_locked
+          ? `<div style="margin-top:0.25rem;"><span class="face-lock-badge">FACE LOCKED (${Number(s.failed_face_attempts || 0)} fails)</span></div>`
+          : (s.failed_face_attempts > 0 ? `<div class="muted">Face fails: ${s.failed_face_attempts}/3</div>` : "");
+        const photoHtml = s.has_enrollment_photo
+          ? `<img class="ref-thumb" src="/api/students/${encodeURIComponent(s.student_id)}/photo" alt="${esc(s.student_id)}" />`
+          : `<span class="muted">Missing</span>`;
+        const grantsHtml = (s.reaccess_grants || []).map(g => `<div class="muted" style="font-size:0.72rem;">Attempt ${g.attempt_number}: ${esc(g.reason)}</div>`).join("");
+        const canReaccess = s.session_status !== "active" && (s.current_attempt_number < s.max_attempts);
         return `
           <tr>
-            <td><strong>${esc(s.student_id)}</strong>${s.has_enrollment_photo ? '<div class="muted">Photo on file</div>' : ''}</td>
-            <td>${esc(s.name)}</td>
-            <td><code>${esc(s.question_set_id)}</code></td>
+            <td>${photoHtml}</td>
             <td>
-              <span class="code-pill">${esc(s.access_code || "-")}</span>
-              <div class="muted" style="font-size:0.72rem;"><a href="${link}" target="_blank">Direct student link</a></div>
+              <strong><a href="/dashboard/student/${encodeURIComponent(s.student_id)}">${esc(s.student_id)}</a></strong>
+              <div>${esc(s.name)}</div>
             </td>
-            <td><span class="badge st-${esc(s.code_status)}">${esc(s.code_status)}</span></td>
+            <td>
+              <code>${esc(s.question_set_id)}</code>
+              <div class="muted">Attempt ${Number(s.current_attempt_number)} / ${Number(s.max_attempts)}</div>
+              ${grantsHtml}
+            </td>
+            <td>
+              <span class="badge st-${esc(s.code_status)}">${esc(s.code_status)}</span>
+              <div class="muted" style="font-size:0.72rem;">${s.access_code_set ? "Hashed in DB" : "No active code"}</div>
+            </td>
             <td class="muted">${esc(winTxt)}</td>
-            <td>${lockHtml}</td>
+            <td>${lockHtml}${faceBadge}</td>
             <td class="actions-col">
               <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
                 <button type="button" class="secondary" onclick="openEditModal('${esc(s.student_id)}')">Edit</button>
-                <button type="button" onclick="regenCode('${esc(s.student_id)}')" ${s.session_status === "active" ? "disabled" : ""}>Regen Code</button>
+                <button type="button" onclick="promptSetCode('${esc(s.student_id)}')" ${s.access_code_used || s.session_status === "active" ? "disabled" : ""}>Set Code</button>
+                <button type="button" onclick="regenCode('${esc(s.student_id)}')" ${s.access_code_used || s.session_status === "active" ? "disabled" : ""}>Regenerate</button>
+                <button type="button" class="warn" onclick="revokeCode('${esc(s.student_id)}')" ${!s.access_code_set || s.access_code_revoked ? "disabled" : ""}>Revoke</button>
+                <button type="button" style="background:#0f766e;" onclick="openReaccessModal('${esc(s.student_id)}')" ${canReaccess ? "" : "disabled"}>Grant Re-Access</button>
+                ${s.face_locked ? `<button type="button" class="danger" onclick="unlockFace('${esc(s.student_id)}')">Unlock Face</button>` : ""}
                 <button type="button" class="danger" onclick="deleteStudent('${esc(s.student_id)}')" ${s.locked ? "disabled" : ""}>Delete</button>
               </div>
             </td>
@@ -233,35 +338,126 @@
       const sid = document.getElementById("stu-id").value.trim();
       const name = document.getElementById("stu-name").value.trim();
       const qset = document.getElementById("stu-qset").value;
+      const maxAtt = document.getElementById("stu-max-attempts").value || "2";
+      const customCode = document.getElementById("stu-custom-code").value.trim();
       const winStart = toIsoUtc(document.getElementById("stu-win-start").value);
       const winEnd = toIsoUtc(document.getElementById("stu-win-end").value);
       const photoInput = document.getElementById("stu-photo");
       const st = document.getElementById("create-status");
 
+      if (!photoInput.files.length) {
+        st.textContent = "Reference photo (1 clear face JPEG/PNG) is required.";
+        return;
+      }
+
       const form = new FormData();
       form.append("student_id", sid);
       form.append("name", name);
       form.append("question_set_id", qset);
+      form.append("max_attempts", maxAtt);
+      if (customCode) form.append("access_code", customCode);
       if (winStart) form.append("window_start", winStart);
       if (winEnd) form.append("window_end", winEnd);
-      if (photoInput.files.length > 0) form.append("enrollment_photo", photoInput.files[0]);
+      form.append("enrollment_photo", photoInput.files[0]);
 
       const res = await fetch("/api/students", { method: "POST", body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        st.textContent = data.detail || "Failed to add student.";
+        const d = data.detail || data;
+        st.textContent = d.message || d || "Failed to add student.";
         return;
       }
-      st.textContent = `Added ${data.student_id} (code: ${data.access_code})`;
+      st.textContent = `Added ${data.student_id} (attempt ${data.current_attempt_number}).`;
+      showIssuedCodeBanner(data.student_id, data.current_attempt_number, data.issued_access_code, "Student Assigned — One-Time Access Code (Shown Once Only)");
       document.getElementById("stu-id").value = "";
       document.getElementById("stu-name").value = "";
+      document.getElementById("stu-custom-code").value = "";
       photoInput.value = "";
+      document.getElementById("stu-photo-preview").style.display = "none";
+      await loadStudents();
+    }
+
+    async function promptSetCode(studentId) {
+      const code = window.prompt(`Enter custom access code for ${studentId} (6-12 letters/digits):`);
+      if (!code) return;
+      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/set-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ access_code: code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert((data.detail && data.detail.message) || data.detail || "Could not set code.");
+        return;
+      }
+      showIssuedCodeBanner(data.student_id, data.current_attempt_number, data.issued_access_code, "Custom Access Code Set (Shown Once Only)");
+      await loadStudents();
+    }
+
+    async function regenCode(studentId) {
+      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/regenerate-code`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert((data.detail && data.detail.message) || data.detail || "Could not regenerate code.");
+        return;
+      }
+      showIssuedCodeBanner(data.student_id, data.current_attempt_number, data.issued_access_code, "New Access Code Generated (Shown Once Only)");
+      await loadStudents();
+    }
+
+    async function revokeCode(studentId) {
+      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/revoke-code`, { method: "POST" });
+      if (res.ok) await loadStudents();
+    }
+
+    async function unlockFace(studentId) {
+      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/unlock`, { method: "POST" });
+      if (res.ok) await loadStudents();
+    }
+
+    function openReaccessModal(studentId) {
+      reaccessStudentId = studentId;
+      document.getElementById("reaccess-stu-id").textContent = studentId;
+      document.getElementById("reaccess-reason").value = "";
+      document.getElementById("reaccess-code").value = "";
+      document.getElementById("reaccess-status").textContent = "";
+      document.getElementById("reaccess-modal").classList.add("open");
+    }
+
+    function closeReaccessModal() {
+      reaccessStudentId = null;
+      document.getElementById("reaccess-modal").classList.remove("open");
+    }
+
+    async function submitGrantReaccess() {
+      if (!reaccessStudentId) return;
+      const reason = document.getElementById("reaccess-reason").value.trim();
+      const customCode = document.getElementById("reaccess-code").value.trim();
+      const st = document.getElementById("reaccess-status");
+      if (!reason) {
+        st.textContent = "A reason is required.";
+        return;
+      }
+      const res = await fetch(`/api/students/${encodeURIComponent(reaccessStudentId)}/grant-reaccess`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason, access_code: customCode || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const d = data.detail || data;
+        st.textContent = d.message || d || "Failed to grant re-access.";
+        return;
+      }
+      closeReaccessModal();
+      showIssuedCodeBanner(data.student_id, data.current_attempt_number, data.issued_access_code, `Re-Access Granted — Attempt ${data.current_attempt_number} Code (Shown Once Only)`);
       await loadStudents();
     }
 
     async function uploadCsv() {
       const fileInput = document.getElementById("csv-file");
       const st = document.getElementById("csv-status");
+      const issuedEl = document.getElementById("csv-issued-list");
       if (!fileInput.files.length) {
         st.textContent = "Select a CSV file first.";
         return;
@@ -275,6 +471,13 @@
         return;
       }
       st.textContent = `Created=${data.created}, Updated=${data.updated}, Skipped=${data.skipped}, Locked=${data.locked_skipped}`;
+      const issued = data.issued_codes || [];
+      if (issued.length) {
+        issuedEl.textContent = "Issued one-time codes (save now):\n" + issued.map(r => `${r.student_id}: ${r.access_code}`).join("\n");
+        issuedEl.style.display = "block";
+      } else {
+        issuedEl.style.display = "none";
+      }
       fileInput.value = "";
       await loadStudents();
     }
@@ -286,6 +489,7 @@
       document.getElementById("edit-id").value = stu.student_id;
       document.getElementById("edit-name").value = stu.name;
       document.getElementById("edit-qset").value = stu.question_set_id;
+      document.getElementById("edit-max-attempts").value = stu.max_attempts || 2;
       document.getElementById("edit-win-start").value = toLocalInput(stu.window_start);
       document.getElementById("edit-win-end").value = toLocalInput(stu.window_end);
       document.getElementById("edit-photo").value = "";
@@ -297,7 +501,7 @@
       document.getElementById("edit-photo").disabled = locked;
       const lockNote = document.getElementById("edit-lock-note");
       if (locked) {
-        lockNote.textContent = "🔒 Locked: session already started — student ID, name, and question set cannot be changed.";
+        lockNote.textContent = "🔒 Locked: session already started — student ID, name, question set & photo cannot be changed.";
         lockNote.style.display = "inline-block";
       } else {
         lockNote.style.display = "none";
@@ -315,6 +519,7 @@
       const form = new FormData();
       form.append("name", document.getElementById("edit-name").value.trim());
       form.append("question_set_id", document.getElementById("edit-qset").value);
+      form.append("max_attempts", document.getElementById("edit-max-attempts").value || "2");
       form.append("window_start", toIsoUtc(document.getElementById("edit-win-start").value));
       form.append("window_end", toIsoUtc(document.getElementById("edit-win-end").value));
       const photoInput = document.getElementById("edit-photo");
@@ -332,11 +537,6 @@
       }
       closeEditModal();
       await loadStudents();
-    }
-
-    async function regenCode(studentId) {
-      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/regenerate-code`, { method: "POST" });
-      if (res.ok) await loadStudents();
     }
 
     async function deleteStudent(studentId) {

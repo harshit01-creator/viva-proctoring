@@ -37,6 +37,8 @@ class SessionStartResponse(BaseModel):
     student_id: str = ""
     student_name: str = ""
     question_set_id: str = ""
+    attempt_number: int = 1
+    max_attempts: int = 2
     identity_verified: bool
     first_question: str
     first_question_id: str = "DBMS-01"
@@ -45,15 +47,22 @@ class SessionStartResponse(BaseModel):
     status: str = "active"
 
 
-class AccessCodeLookupResponse(BaseModel):
-    """Read-only assignment metadata returned to student when looking up an access code."""
+class AccessCodeLookupRequest(BaseModel):
+    """Payload for two-field student lookup (Student ID + Access code)."""
 
-    access_code: str
+    student_id: str = Field(..., min_length=1)
+    access_code: str = Field(..., min_length=1)
+
+
+class AccessCodeLookupResponse(BaseModel):
+    """Read-only assignment metadata returned to student after verifying ID and code."""
+
     student_id: str
     name: str
     question_set_id: str
     question_count: int
-    has_enrollment_photo: bool
+    attempt_number: int = 1
+    max_attempts: int = 2
     window_start: str | None = None
     window_end: str | None = None
 
@@ -71,16 +80,23 @@ class SessionStudentStatusResponse(BaseModel):
 
 
 class StudentAssignmentOut(BaseModel):
-    """Instructor-facing student assignment row with access code and lock state."""
+    """Instructor-facing student assignment row (never exposes stored plaintext code)."""
 
     student_id: str
     name: str
     question_set_id: str
     enrollment_photo_path: str | None = None
     has_enrollment_photo: bool = False
-    access_code: str | None = None
+    issued_access_code: str | None = None
+    access_code_set: bool = False
     access_code_used: bool = False
+    access_code_revoked: bool = False
     code_status: str = "unused"
+    max_attempts: int = 2
+    current_attempt_number: int = 1
+    failed_face_attempts: int = 0
+    face_locked: bool = False
+    reaccess_grants: list[dict[str, Any]] = Field(default_factory=list)
     window_start: str | None = None
     window_end: str | None = None
     locked: bool = False

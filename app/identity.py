@@ -87,6 +87,30 @@ def _extract_single_embedding(
     return embedding / norm, None
 
 
+def validate_reference_face(
+    source: np.ndarray | bytes | str | Path,
+    config: IdentityConfig | None = None,
+) -> dict[str, Any]:
+    """Ensure a candidate reference photo is readable and contains exactly one clear face."""
+    img = decode_image(source)
+    if img is None:
+        return {"valid": False, "face_count": 0, "reason": "unreadable_image"}
+
+    cfg = config or load_identity_config()
+    analyzer = _get_face_analyzer(cfg.model_name, cfg.det_size)
+    faces = analyzer.get(img)
+    count = len(faces) if faces else 0
+    if count == 0:
+        return {"valid": False, "face_count": 0, "reason": "no_face"}
+    if count > 1:
+        return {"valid": False, "face_count": count, "reason": "multiple_faces"}
+
+    embedding = np.asarray(faces[0].normed_embedding, dtype=np.float32)
+    if float(np.linalg.norm(embedding)) == 0.0:
+        return {"valid": False, "face_count": 0, "reason": "no_face"}
+    return {"valid": True, "face_count": 1, "reason": "ok"}
+
+
 def verify_identity(
     frame: np.ndarray | bytes | str | Path,
     enrollment_photo_path: str | Path,

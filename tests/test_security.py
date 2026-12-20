@@ -75,7 +75,7 @@ def test_oversized_uploads_return_413(sec_client: TestClient) -> None:
     code_big = assign_student_code(sec_client, "stu-big", "dbms-quick")
     r_start = sec_client.post(
         "/session/start",
-        data={"access_code": code_big},
+        data={"student_id": "stu-big", "access_code": code_big},
         files={
             "enrollment_photo": ("big.jpg", oversized, "image/jpeg"),
             "frame": ("face.jpg", face_bytes, "image/jpeg"),
@@ -108,7 +108,7 @@ def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> N
     code_mime = assign_student_code(sec_client, "stu-mime", "dbms-quick")
     r_start_txt = sec_client.post(
         "/session/start",
-        data={"access_code": code_mime},
+        data={"student_id": "stu-mime", "access_code": code_mime},
         files={
             "enrollment_photo": ("notes.txt", txt_bytes, "text/plain"),
             "frame": ("face.jpg", face_bytes, "image/jpeg"),
@@ -120,7 +120,7 @@ def test_non_image_and_non_audio_uploads_return_415(sec_client: TestClient) -> N
     code_spoof = assign_student_code(sec_client, "stu-spoof", "dbms-quick")
     r_start_spoof = sec_client.post(
         "/session/start",
-        data={"access_code": code_spoof},
+        data={"student_id": "stu-spoof", "access_code": code_spoof},
         files={
             "enrollment_photo": ("face.jpg", face_bytes, "image/jpeg"),
             "frame": ("fake.jpg", txt_bytes, "image/jpeg"),

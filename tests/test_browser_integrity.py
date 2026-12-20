@@ -251,17 +251,18 @@ def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestCli
         "cam-hidden-capture",
         "width: 1px; height: 1px",
         "class=\"self-preview\"",
-        'id="student-id"',
+        'id="enroll-file"',
         '<select id="question-set"',
     ):
         assert removed not in html
 
     for readonly_hook in (
+        'id="student-id"',
         'id="access-code"',
-        'id="assigned-student-id"',
         'id="assigned-student-name"',
         'id="assigned-question-set"',
-        "/session/code/",
+        'id="assigned-attempt"',
+        "/session/lookup",
     ):
         assert readonly_hook in html
 

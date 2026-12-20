@@ -52,25 +52,46 @@ def cohort_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker, I
 def test_empty_and_duplicate_active_student_id_rejected(
     cohort_client: tuple[TestClient, sessionmaker, IdentityConfig],
 ) -> None:
-    """Reject empty access code (422), duplicate student_id (409), duplicate active session (409), allow regen after /end."""
+    """Reject empty ID/code (422), duplicate student_id (409), reuse during active session (409), allow grant-reaccess after /end."""
     client, _, _ = cohort_client
+    face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
 
-    empty_resp = client.post("/session/start", json={"access_code": "   "})
+    empty_resp = client.post(
+        "/session/start",
+        data={"student_id": "   ", "access_code": "   "},
+        files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+    )
     assert empty_resp.status_code == 422
 
     code = assign_student_code(client, "22CS001", "dbms-quick")
-    first = client.post("/session/start", json={"access_code": code})
+    first = client.post(
+        "/session/start",
+        data={"student_id": "22CS001", "access_code": code},
+        files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+    )
     assert first.status_code == 200
     sid = first.json()["session_id"]
 
-    dup = client.post("/session/start", json={"access_code": code})
+    dup = client.post(
+        "/session/start",
+        data={"student_id": "22CS001", "access_code": code},
+        files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+    )
     assert dup.status_code == 409
     assert dup.json()["detail"]["code"] == "duplicate_active_session"
 
     client.post(f"/session/{sid}/end")
-    new_code = client.post("/api/students/22CS001/regenerate-code").json()["access_code"]
-    restarted = client.post("/session/start", json={"access_code": new_code})
+    new_code = client.post(
+        "/api/students/22CS001/grant-reaccess",
+        json={"reason": "Clean retake check"},
+    ).json()["issued_access_code"]
+    restarted = client.post(
+        "/session/start",
+        data={"student_id": "22CS001", "access_code": new_code},
+        files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+    )
     assert restarted.status_code == 200
+    assert restarted.json()["attempt_number"] == 2
 
 
 def test_roster_import_selects_enrollment_photo_automatically(
@@ -93,16 +114,12 @@ def test_roster_import_selects_enrollment_photo_automatically(
     finally:
         db.close()
 
-    roster_code = next(
-        row["access_code"]
-        for row in client.get("/api/students").json()
-        if row["student_id"] == "22CS101"
-    )
+    roster_code = client.post("/api/students/22CS101/regenerate-code").json()["issued_access_code"]
     face_bytes = roster_photo.read_bytes()
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
         resp = client.post(
             "/session/start",
-            data={"access_code": roster_code},
+            data={"student_id": "22CS101", "access_code": roster_code},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
     assert resp.status_code == 200

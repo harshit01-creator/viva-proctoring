@@ -121,11 +121,13 @@ def test_all_instructor_routes_require_login_and_reject_student_tokens(
             login_instructor(instr)
             s_a = instr.post(
                 "/api/students",
-                json={"student_id": "22AUTH-A", "name": "Student A", "question_set_id": "dbms-quick"},
+                data={"student_id": "22AUTH-A", "name": "Student A", "question_set_id": "dbms-quick"},
+                files={"enrollment_photo": ("a.jpg", face_bytes, "image/jpeg")},
             ).json()
             s_b = instr.post(
                 "/api/students",
-                json={"student_id": "22AUTH-B", "name": "Student B", "question_set_id": "dbms-quick"},
+                data={"student_id": "22AUTH-B", "name": "Student B", "question_set_id": "dbms-quick"},
+                files={"enrollment_photo": ("b.jpg", face_bytes, "image/jpeg")},
             ).json()
 
             # Check logout button is present across instructor HTML pages
@@ -136,12 +138,20 @@ def test_all_instructor_routes_require_login_and_reject_student_tokens(
 
         # Unauthenticated student client starts Session A & Session B cleanly via access codes
         with TestClient(test_app) as stu_a, TestClient(test_app) as stu_b:
-            start_a = stu_a.post("/session/start", json={"access_code": s_a["access_code"]}).json()
+            start_a = stu_a.post(
+                "/session/start",
+                data={"student_id": "22AUTH-A", "access_code": s_a["issued_access_code"]},
+                files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+            ).json()
             sid_a = start_a["session_id"]
             tok_a = start_a["session_token"]
             assert tok_a
 
-            start_b = stu_b.post("/session/start", json={"access_code": s_b["access_code"]}).json()
+            start_b = stu_b.post(
+                "/session/start",
+                data={"student_id": "22AUTH-B", "access_code": s_b["issued_access_code"]},
+                files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
+            ).json()
             sid_b = start_b["session_id"]
 
             # Student A sends snapshot event using own session token -> photo saved

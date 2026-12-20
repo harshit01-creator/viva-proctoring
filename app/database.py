@@ -48,6 +48,12 @@ def init_db() -> None:
             conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN session_token VARCHAR(128)")
         if sess_cols and "question_order_json" not in sess_cols:
             conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN question_order_json TEXT")
+        if sess_cols and "attempt_number" not in sess_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE sessions ADD COLUMN attempt_number INTEGER NOT NULL DEFAULT 1"
+            )
+        if sess_cols and "duration_seconds" not in sess_cols:
+            conn.exec_driver_sql("ALTER TABLE sessions ADD COLUMN duration_seconds FLOAT")
 
         stu_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(students)").fetchall()]
         if stu_cols and "question_set_id" not in stu_cols:
@@ -56,13 +62,31 @@ def init_db() -> None:
             )
         if stu_cols and "access_code" not in stu_cols:
             conn.exec_driver_sql("ALTER TABLE students ADD COLUMN access_code VARCHAR(16)")
-        if stu_cols:
-            conn.exec_driver_sql(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ix_students_access_code ON students (access_code)"
-            )
+        if stu_cols and "access_code_hash" not in stu_cols:
+            conn.exec_driver_sql("ALTER TABLE students ADD COLUMN access_code_hash VARCHAR(256)")
         if stu_cols and "access_code_used" not in stu_cols:
             conn.exec_driver_sql(
                 "ALTER TABLE students ADD COLUMN access_code_used BOOLEAN NOT NULL DEFAULT 0"
+            )
+        if stu_cols and "access_code_revoked" not in stu_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE students ADD COLUMN access_code_revoked BOOLEAN NOT NULL DEFAULT 0"
+            )
+        if stu_cols and "max_attempts" not in stu_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE students ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 2"
+            )
+        if stu_cols and "current_attempt_number" not in stu_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE students ADD COLUMN current_attempt_number INTEGER NOT NULL DEFAULT 1"
+            )
+        if stu_cols and "failed_face_attempts" not in stu_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE students ADD COLUMN failed_face_attempts INTEGER NOT NULL DEFAULT 0"
+            )
+        if stu_cols and "face_locked" not in stu_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE students ADD COLUMN face_locked BOOLEAN NOT NULL DEFAULT 0"
             )
         if stu_cols and "window_start" not in stu_cols:
             conn.exec_driver_sql("ALTER TABLE students ADD COLUMN window_start DATETIME")
@@ -70,13 +94,57 @@ def init_db() -> None:
             conn.exec_driver_sql("ALTER TABLE students ADD COLUMN window_end DATETIME")
         if stu_cols and "created_at" not in stu_cols:
             conn.exec_driver_sql("ALTER TABLE students ADD COLUMN created_at DATETIME")
-        inc_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(incidents)").fetchall()]
+
+        inc_info = conn.exec_driver_sql("PRAGMA table_info(incidents)").fetchall()
+        inc_cols = [row[1] for row in inc_info]
         if inc_cols and "latency_ms" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN latency_ms FLOAT")
         if inc_cols and "seconds_away" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN seconds_away FLOAT")
         if inc_cols and "data_json" not in inc_cols:
             conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN data_json TEXT")
+        if inc_cols and "student_id" not in inc_cols:
+            conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN student_id VARCHAR(64)")
+        if inc_cols and "attempt_number" not in inc_cols:
+            conn.exec_driver_sql("ALTER TABLE incidents ADD COLUMN attempt_number INTEGER")
+
+        # Rebuild legacy incidents table if session_id was NOT NULL so pre-start mismatch events work cleanly.
+        session_id_notnull = next((row[3] for row in inc_info if row[1] == "session_id"), 0)
+        if session_id_notnull:
+            conn.exec_driver_sql(
+                """
+                CREATE TABLE incidents_v2 (
+                    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                    session_id VARCHAR(64) REFERENCES sessions(id),
+                    student_id VARCHAR(64),
+                    attempt_number INTEGER,
+                    type VARCHAR(64) NOT NULL,
+                    timestamp VARCHAR(64) NOT NULL,
+                    frame_path VARCHAR(256),
+                    confidence FLOAT,
+                    latency_ms FLOAT,
+                    seconds_away FLOAT,
+                    data_json TEXT
+                )
+                """
+            )
+            conn.exec_driver_sql(
+                """
+                INSERT INTO incidents_v2
+                    (id, session_id, student_id, attempt_number, type, timestamp, frame_path, confidence, latency_ms, seconds_away, data_json)
+                SELECT
+                    id, session_id, student_id, attempt_number, type, timestamp, frame_path, confidence, latency_ms, seconds_away, data_json
+                FROM incidents
+                """
+            )
+            conn.exec_driver_sql("DROP TABLE incidents")
+            conn.exec_driver_sql("ALTER TABLE incidents_v2 RENAME TO incidents")
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_incidents_session_id ON incidents (session_id)"
+            )
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_incidents_student_id ON incidents (student_id)"
+            )
         ans_cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(answers)").fetchall()]
         if ans_cols and "concepts_json" not in ans_cols:
             conn.exec_driver_sql("ALTER TABLE answers ADD COLUMN concepts_json TEXT")

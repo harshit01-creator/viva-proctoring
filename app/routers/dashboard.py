@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session as OrmSession
 
-from app.assignments import generate_access_code
+from app.assignments import prepare_access_code
 from app.auth import require_instructor
 from app.database import get_db
 from app.flow import init_session_flow
@@ -307,13 +307,14 @@ def instructor_tools_page() -> HTMLResponse:
 def start_instructor_debug_session(db: OrmSession = Depends(get_db)) -> dict[str, str]:
     """Start a temporary instructor-only debug calibration session returning session_id and token."""
     sid = f"debug-tools-{uuid4().hex[:8]}"
-    code = generate_access_code(db)
+    _, code_hash = prepare_access_code(db)
     db.add(
         Student(
             id=sid,
             name=f"Debug Preview {sid}",
             question_set_id="dbms-quick",
-            access_code=code,
+            access_code=None,
+            access_code_hash=code_hash,
             access_code_used=True,
             created_at=datetime.now(timezone.utc),
         )
@@ -326,7 +327,7 @@ def start_instructor_debug_session(db: OrmSession = Depends(get_db)) -> dict[str
             id=session_id,
             student_id=sid,
             question_set_id="dbms-quick",
-            access_code=code,
+            access_code=None,
             session_token=session_token,
             status="active",
             started_at=datetime.now(timezone.utc),

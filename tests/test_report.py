@@ -77,11 +77,8 @@ def test_end_to_end_viva_session_report_and_html(
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
         start_resp = client.post(
             "/session/start",
-            data={"access_code": code},
-            files={
-                "enrollment_photo": ("enroll.jpg", face_bytes, "image/jpeg"),
-                "frame": ("webcam.jpg", face_bytes, "image/jpeg"),
-            },
+            data={"student_id": "stu-e2e-1", "access_code": code},
+            files={"frame": ("webcam.jpg", face_bytes, "image/jpeg")},
         )
     assert start_resp.status_code == 200
     start_body = start_resp.json()

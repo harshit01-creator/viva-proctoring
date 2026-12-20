@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from app.auth import reset_login_rate_limiter
 
 TEST_INSTRUCTOR_PASSWORD = "test-instructor-password"
+DEFAULT_FACE_BYTES = Path("tests/assets/normal_face.jpg").read_bytes()
 
 
 @pytest.fixture(autouse=True)
@@ -37,22 +39,27 @@ def assign_student_code(
     student_id: str,
     question_set_id: str = "dbms-quick",
     name: str | None = None,
+    custom_code: str | None = None,
 ) -> str:
-    """Create a student assignment via /api/students (or return existing unused code)."""
+    """Create a student assignment via /api/students with valid 1-face photo and return issued code."""
+    data: dict[str, str] = {
+        "student_id": student_id,
+        "name": name or f"Student {student_id}",
+        "question_set_id": question_set_id,
+    }
+    if custom_code:
+        data["access_code"] = custom_code
     resp = client.post(
         "/api/students",
-        json={
-            "student_id": student_id,
-            "name": name or f"Student {student_id}",
-            "question_set_id": question_set_id,
-        },
+        data=data,
+        files={"enrollment_photo": ("enroll.jpg", DEFAULT_FACE_BYTES, "image/jpeg")},
     )
     if resp.status_code == 201:
-        return str(resp.json()["access_code"])
-    existing = client.get("/api/students").json()
-    for row in existing:
-        if row["student_id"] == student_id and row.get("access_code"):
-            return str(row["access_code"])
+        return str(resp.json()["issued_access_code"])
+    if resp.status_code == 409:
+        regen = client.post(f"/api/students/{student_id}/regenerate-code")
+        if regen.status_code == 200:
+            return str(regen.json()["issued_access_code"])
     raise AssertionError(f"Failed to assign access code for {student_id}: {resp.status_code} {resp.text}")
 
 
@@ -62,13 +69,17 @@ def start_assigned_session(
     question_set_id: str = "dbms-quick",
     name: str | None = None,
 ) -> dict[str, Any]:
-    """Create an assignment if needed and start a JSON session using its one-time access code."""
+    """Assign student with reference photo, verify matching live frame, and return session payload."""
     code = assign_student_code(
         client,
         student_id=student_id,
         question_set_id=question_set_id,
         name=name,
     )
-    resp = client.post("/session/start", json={"access_code": code})
+    resp = client.post(
+        "/session/start",
+        data={"student_id": student_id, "access_code": code},
+        files={"frame": ("cam.jpg", DEFAULT_FACE_BYTES, "image/jpeg")},
+    )
     assert resp.status_code == 200, f"Unexpected start failure: {resp.status_code} {resp.text}"
     return resp.json()

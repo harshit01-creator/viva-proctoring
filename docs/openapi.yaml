@@ -63,15 +63,14 @@ paths:
     post:
       tags:
       - session
-      summary: Lookup Assignment By Id And Code
-      description: Validate Student ID + hashed access code and return read-only assignment
-        metadata.
-      operationId: lookup_assignment_by_id_and_code_session_lookup_post
+      summary: Lookup Assignment By Id
+      description: Validate Student ID and return read-only assignment metadata.
+      operationId: lookup_assignment_by_id_session_lookup_post
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AccessCodeLookupRequest'
+              $ref: '#/components/schemas/StudentLookupRequest'
         required: true
       responses:
         '200':
@@ -79,7 +78,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AccessCodeLookupResponse'
+                $ref: '#/components/schemas/StudentLookupResponse'
         '422':
           description: Validation Error
           content:
@@ -91,8 +90,8 @@ paths:
       tags:
       - session
       summary: Start Session
-      description: Verify student_id + hashed access code + live face match against
-        reference photo before starting.
+      description: Verify student_id + live face match against instructor reference
+        photo before starting.
       operationId: start_session_session_start_post
       responses:
         '200':
@@ -708,8 +707,7 @@ paths:
       tags:
       - students
       summary: Create Student Assignment
-      description: Create a student assignment with required 1-face reference photo
-        and hashed access code.
+      description: Create a student assignment with required 1-face reference photo.
       operationId: create_student_assignment_api_students_post
       responses:
         '201':
@@ -801,96 +799,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/students/{student_id}/set-code:
-    post:
-      tags:
-      - students
-      summary: Set Student Access Code
-      description: Set an instructor-chosen custom access code (6-12 alnum) for the
-        current unused attempt.
-      operationId: set_student_access_code_api_students__student_id__set_code_post
-      parameters:
-      - name: student_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Student Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StudentAssignmentOut'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/students/{student_id}/regenerate-code:
-    post:
-      tags:
-      - students
-      summary: Regenerate Student Access Code
-      description: Generate a new random hashed access code for the current unused
-        attempt.
-      operationId: regenerate_student_access_code_api_students__student_id__regenerate_code_post
-      parameters:
-      - name: student_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Student Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StudentAssignmentOut'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/students/{student_id}/revoke-code:
-    post:
-      tags:
-      - students
-      summary: Revoke Student Access Code
-      description: Revoke the current access code so it can no longer be used.
-      operationId: revoke_student_access_code_api_students__student_id__revoke_code_post
-      parameters:
-      - name: student_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Student Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StudentAssignmentOut'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/students/{student_id}/grant-reaccess:
     post:
       tags:
       - students
       summary: Grant Reaccess Endpoint
-      description: Grant an additional numbered attempt with a mandatory reason and
-        new hashed code.
+      description: Grant an additional numbered attempt with a mandatory reason.
       operationId: grant_reaccess_endpoint_api_students__student_id__grant_reaccess_post
       parameters:
       - name: student_id
@@ -962,6 +876,361 @@ paths:
                 additionalProperties: true
                 type: object
                 title: Response Bulk Import Students Csv Api Students Import Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/csv-template:
+    get:
+      tags:
+      - students
+      summary: Download Students Csv Template
+      description: Return a clean blank CSV template for instructor bulk student upload.
+      operationId: download_students_csv_template_api_students_csv_template_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/uploads/{filename}:
+    get:
+      tags:
+      - students
+      summary: Get Instructor Uploaded File
+      description: Serve stored original PDFs or parse JSONs strictly to authenticated
+        instructors.
+      operationId: get_instructor_uploaded_file_api_uploads__filename__get
+      parameters:
+      - name: filename
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Filename
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/pdf-preview:
+    post:
+      tags:
+      - students
+      summary: Preview Student List Pdf
+      description: Parse an offline text-based student list PDF + embedded photos
+        without saving rows yet.
+      operationId: preview_student_list_pdf_api_students_pdf_preview_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_preview_student_list_pdf_api_students_pdf_preview_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Preview Student List Pdf Api Students Pdf Preview
+                  Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/pdf-staging/{batch_id}/{row_index}/photo:
+    post:
+      tags:
+      - students
+      summary: Replace Staged Pdf Student Photo
+      description: Allow an instructor to replace an invalid or missing photo on the
+        PDF review screen.
+      operationId: replace_staged_pdf_student_photo_api_students_pdf_staging__batch_id___row_index__photo_post
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      - name: row_index
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Row Index
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_replace_staged_pdf_student_photo_api_students_pdf_staging__batch_id___row_index__photo_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Replace Staged Pdf Student Photo Api Students Pdf
+                  Staging  Batch Id   Row Index  Photo Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/pdf-commit:
+    post:
+      tags:
+      - students
+      summary: Commit Student Pdf Rows
+      description: Save instructor-reviewed student PDF rows and validated reference
+        photos into SQLite.
+      operationId: commit_student_pdf_rows_api_students_pdf_commit_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Commit Student Pdf Rows Api Students Pdf Commit Post
+  /dashboard/questions:
+    get:
+      tags:
+      - questions
+      summary: Instructor Questions Page
+      description: Serve the instructor Question Paper PDF uploader and rubric review
+        page.
+      operationId: instructor_questions_page_dashboard_questions_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+  /api/questions/sets:
+    get:
+      tags:
+      - questions
+      summary: List Question Sets Detailed
+      description: List all question sets with question counts and session lock state.
+      operationId: list_question_sets_detailed_api_questions_sets_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: true
+                  type: object
+                type: array
+                title: Response List Question Sets Detailed Api Questions Sets Get
+  /api/questions/sets/{set_id}:
+    get:
+      tags:
+      - questions
+      summary: Get Question Set Detail
+      description: Fetch a single question set with ordered questions and concepts
+        for inspection/editing.
+      operationId: get_question_set_detail_api_questions_sets__set_id__get
+      parameters:
+      - name: set_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Set Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Get Question Set Detail Api Questions Sets  Set Id  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    put:
+      tags:
+      - questions
+      summary: Update Question Set
+      description: Update an unlocked question set's metadata and questions.
+      operationId: update_question_set_api_questions_sets__set_id__put
+      parameters:
+      - name: set_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Set Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionSetSaveIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Update Question Set Api Questions Sets  Set Id  Put
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - questions
+      summary: Delete Question Set
+      description: Delete an unlocked question set; returns 409 if any session has
+        started with it.
+      operationId: delete_question_set_api_questions_sets__set_id__delete
+      parameters:
+      - name: set_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Set Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                title: Response Delete Question Set Api Questions Sets  Set Id  Delete
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/questions/pdf-preview:
+    post:
+      tags:
+      - questions
+      summary: Preview Question Paper Pdf
+      description: Parse an uploaded question paper PDF and return editable LLM concept
+        proposals (zero DB writes).
+      operationId: preview_question_paper_pdf_api_questions_pdf_preview_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_preview_question_paper_pdf_api_questions_pdf_preview_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Preview Question Paper Pdf Api Questions Pdf Preview
+                  Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/questions/pdf-commit:
+    post:
+      tags:
+      - questions
+      summary: Commit Question Set
+      description: Save instructor-verified question paper concepts into QuestionSet
+        and Question tables.
+      operationId: commit_question_set_api_questions_pdf_commit_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionSetSaveIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Commit Question Set Api Questions Pdf Commit Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/questions/sets/{set_id}/new-version:
+    post:
+      tags:
+      - questions
+      summary: Create Question Set Version
+      description: Clone an existing (usually locked) question set into a new editable
+        version.
+      operationId: create_question_set_version_api_questions_sets__set_id__new_version_post
+      parameters:
+      - name: set_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Set Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/NewVersionRequest'
+              - type: 'null'
+              title: Body
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Create Question Set Version Api Questions Sets  Set
+                  Id  New Version Post
         '422':
           description: Validation Error
           content:
@@ -1221,63 +1490,6 @@ paths:
                 $ref: '#/components/schemas/HealthResponse'
 components:
   schemas:
-    AccessCodeLookupRequest:
-      properties:
-        student_id:
-          type: string
-          minLength: 1
-          title: Student Id
-        access_code:
-          type: string
-          minLength: 1
-          title: Access Code
-      type: object
-      required:
-      - student_id
-      - access_code
-      title: AccessCodeLookupRequest
-      description: Payload for two-field student lookup (Student ID + Access code).
-    AccessCodeLookupResponse:
-      properties:
-        student_id:
-          type: string
-          title: Student Id
-        name:
-          type: string
-          title: Name
-        question_set_id:
-          type: string
-          title: Question Set Id
-        question_count:
-          type: integer
-          title: Question Count
-        attempt_number:
-          type: integer
-          title: Attempt Number
-          default: 1
-        max_attempts:
-          type: integer
-          title: Max Attempts
-          default: 2
-        window_start:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Window Start
-        window_end:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Window End
-      type: object
-      required:
-      - student_id
-      - name
-      - question_set_id
-      - question_count
-      title: AccessCodeLookupResponse
-      description: Read-only assignment metadata returned to student after verifying
-        ID and code.
     AnswerSubmitResponse:
       properties:
         answer_id:
@@ -1352,6 +1564,32 @@ components:
       required:
       - file
       title: Body_bulk_import_students_csv_api_students_import_post
+    Body_preview_question_paper_pdf_api_questions_pdf_preview_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: File
+        set_id:
+          type: string
+          title: Set Id
+          default: ''
+      type: object
+      required:
+      - file
+      title: Body_preview_question_paper_pdf_api_questions_pdf_preview_post
+    Body_preview_student_list_pdf_api_students_pdf_preview_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+      - file
+      title: Body_preview_student_list_pdf_api_students_pdf_preview_post
     Body_process_session_frame_session__session_id__frame_post:
       properties:
         frame:
@@ -1368,6 +1606,17 @@ components:
       required:
       - frame
       title: Body_process_session_frame_session__session_id__frame_post
+    Body_replace_staged_pdf_student_photo_api_students_pdf_staging__batch_id___row_index__photo_post:
+      properties:
+        photo:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: Photo
+      type: object
+      required:
+      - photo
+      title: Body_replace_staged_pdf_student_photo_api_students_pdf_staging__batch_id___row_index__photo_post
     BrowserIntegritySummaryOut:
       properties:
         total_count:
@@ -1431,6 +1680,49 @@ components:
       - fillers_found
       title: CommunicationScoreOut
       description: Speech delivery and grammar evaluation payload.
+    ConceptDraftIn:
+      properties:
+        id:
+          type: string
+          maxLength: 32
+          minLength: 1
+          title: Id
+        text:
+          type: string
+          title: Text
+          default: ''
+        keywords:
+          items:
+            type: string
+          type: array
+          title: Keywords
+        alt_phrases:
+          items:
+            type: string
+          type: array
+          title: Alt Phrases
+        followup:
+          type: string
+          title: Followup
+          default: ''
+        marks:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Marks
+        llm_suggested:
+          type: boolean
+          title: Llm Suggested
+          default: false
+        needs_manual_entry:
+          type: boolean
+          title: Needs Manual Entry
+          default: false
+      type: object
+      required:
+      - id
+      - marks
+      title: ConceptDraftIn
+      description: Editable key concept rubric row inside a question.
     ConceptScoreOut:
       properties:
         id:
@@ -1846,6 +2138,54 @@ components:
       - latency_ms
       title: MonitorFlagOut
       description: Single malpractice flag emitted by the live monitor.
+    NewVersionRequest:
+      properties:
+        new_set_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: New Set Id
+        new_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: New Label
+      type: object
+      title: NewVersionRequest
+      description: Optional custom ID/label when cloning a question set to a new editable
+        version.
+    QuestionDraftIn:
+      properties:
+        q_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Q Id
+        question:
+          type: string
+          minLength: 1
+          title: Question
+        max_marks:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Max Marks
+        model_answer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model Answer
+        concepts:
+          items:
+            $ref: '#/components/schemas/ConceptDraftIn'
+          type: array
+          title: Concepts
+      type: object
+      required:
+      - q_id
+      - question
+      - max_marks
+      title: QuestionDraftIn
+      description: Editable question row submitted for saving to a QuestionSet.
     QuestionReportOut:
       properties:
         question_id:
@@ -1933,6 +2273,40 @@ components:
       - count
       title: QuestionSetOut
       description: Question set metadata.
+    QuestionSetSaveIn:
+      properties:
+        question_set_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Question Set Id
+        label:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Label
+        shuffle:
+          type: boolean
+          title: Shuffle
+          default: false
+        confirm_overwrite:
+          type: boolean
+          title: Confirm Overwrite
+          default: false
+        questions:
+          items:
+            $ref: '#/components/schemas/QuestionDraftIn'
+          type: array
+          minItems: 1
+          title: Questions
+      type: object
+      required:
+      - question_set_id
+      - label
+      - questions
+      title: QuestionSetSaveIn
+      description: Payload to commit a reviewed question paper PDF (or manual set)
+        into SQLite.
     RiskConfigOut:
       properties:
         max_violations:
@@ -2269,7 +2643,7 @@ components:
         first_question_id:
           type: string
           title: First Question Id
-          default: DBMS-01
+          default: ''
         distance:
           anyOf:
           - type: number
@@ -2465,27 +2839,14 @@ components:
           type: boolean
           title: Has Enrollment Photo
           default: false
-        issued_access_code:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Issued Access Code
-        access_code_set:
+        attempt_used:
           type: boolean
-          title: Access Code Set
+          title: Attempt Used
           default: false
-        access_code_used:
-          type: boolean
-          title: Access Code Used
-          default: false
-        access_code_revoked:
-          type: boolean
-          title: Access Code Revoked
-          default: false
-        code_status:
+        attempt_status:
           type: string
-          title: Code Status
-          default: unused
+          title: Attempt Status
+          default: ready
         max_attempts:
           type: integer
           title: Max Attempts
@@ -2543,8 +2904,7 @@ components:
       - name
       - question_set_id
       title: StudentAssignmentOut
-      description: Instructor-facing student assignment row (never exposes stored
-        plaintext code).
+      description: Instructor-facing student assignment row.
     StudentDetailResponse:
       properties:
         student_id:
@@ -2602,6 +2962,58 @@ components:
       title: StudentDetailResponse
       description: Per-student roster, lock state, re-access grants, security events,
         and attempt history.
+    StudentLookupRequest:
+      properties:
+        student_id:
+          type: string
+          minLength: 1
+          title: Student Id
+      type: object
+      required:
+      - student_id
+      title: StudentLookupRequest
+      description: Payload for ID-only student assignment lookup.
+    StudentLookupResponse:
+      properties:
+        student_id:
+          type: string
+          title: Student Id
+        name:
+          type: string
+          title: Name
+        question_set_id:
+          type: string
+          title: Question Set Id
+        question_count:
+          type: integer
+          title: Question Count
+        attempt_number:
+          type: integer
+          title: Attempt Number
+          default: 1
+        max_attempts:
+          type: integer
+          title: Max Attempts
+          default: 2
+        window_start:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Window Start
+        window_end:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Window End
+      type: object
+      required:
+      - student_id
+      - name
+      - question_set_id
+      - question_count
+      title: StudentLookupResponse
+      description: Read-only assignment metadata returned to student after verifying
+        Student ID.
     StudentReportOut:
       properties:
         id:
@@ -2810,12 +3222,6 @@ components:
           - type: 'null'
           title: Frame
           description: Optional base64 JPEG/PNG live webcam frame.
-        access_code:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Access Code
-          description: Required only when contract_mode=false.
       type: object
       required:
       - student_id

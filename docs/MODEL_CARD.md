@@ -11,11 +11,37 @@ All models run **100% locally on CPU** with zero external paid or cloud AI APIs.
 | **`all-MiniLM-L6-v2`** | `app/scorer.py` | Sentence-to-concept & `alt_phrases` cosine similarity (`384`-d embeddings) | ~90 MB (`sentence-transformers`) | Apache-2.0 | ~150–200 MB RAM; ~65–79 ms per `score_answer` without LLM | Bi-encoder cosine similarity cannot reliably detect logical negation or antonym inversion on its own |
 | **Ollama `qwen2.5:3b` (`Q4_K_M`)** | `app/scorer.py` | Strict JSON judge (`temperature=0`, batched `<= 4` concepts/call) for semantic borderline (`0.40–0.60`) and negated/low-similarity keyword candidates | 1.9 GB (`1,929,912,432` bytes) | Apache-2.0 (Qwen 2.5 3B) | `2.05 GB` CPU-only RSS (`llama-server.exe` + `ollama.exe`) | Small 3B model can be overly strict on terse fragments; bypassed cleanly via `router.py` when host RAM/CPU is high |
 
-## Combined Process Footprint (`YOLOv8s` + CPU-Only Ollama)
-- **Single Python API process (all vision + `YOLOv8s` + `buffalo_s` + speech + MiniLM + LanguageTool JVM loaded):** **`1,823.7 MB` (`1.78 GB`)** RSS measured via `psutil`.
-- **Total CPU-only runtime with host Ollama (`qwen2.5:3b`, `100% CPU`):** **`3,920.6 MB` (`3.83 GB`)** (`1,823.7 MB` API + `2,096.9 MB` Ollama), well within the **`8 GB`** limit (with `router.py` throttling `qwen2.5:3b` calls above `70%` host RAM/CPU).
+- **Combined Process Footprint (`YOLOv8s` + CPU-Only Ollama):** **`1,823.7 MB` (`1.78 GB`)** API RSS + **`2,096.9 MB` (`2.05 GB`)** CPU-only Ollama = **`3,920.6 MB` (`3.83 GB`)** total (`< 8.00 GB`), plus **`373.8 KB`** RAM per active session for the `5 s` (`17`-frame) ring buffer and **`~83.6 KB` / `~312.5 KB`** disk per WebP clip / `10 s` answer WAV.
+
+## Library & Component Licences (Copyleft Flags)
+
+Every runtime Python library and local model weight used by the system is listed below; **copyleft and restricted weights are flagged explicitly**:
+
+| Component / Library | Version | Licence | Flag / Commercial & Distribution Note |
+|---|---|---|---|
+| `fastapi` | `0.168.3` | `MIT` | Permissive |
+| `uvicorn` | `0.58.0` | `BSD-3-Clause` | Permissive |
+| `pydantic` | `2.14.4` | `MIT` | Permissive |
+| `sqlalchemy` | `2.0.36` | `MIT` | Permissive |
+| `psutil` | `7.2.2` | `BSD-3-Clause` | Permissive |
+| `numpy` | `2.4.6` | `BSD-3-Clause / 0BSD / MIT` | Permissive |
+| `opencv-python` | `5.1.0.95` | `Apache-2.0` | Permissive |
+| `mediapipe` (+ `FaceLandmarker`) | `1.4.0` | `Apache-2.0` | Permissive |
+| `onnxruntime` | `1.32.0` | `MIT` | Permissive |
+| `faster-whisper` (+ `base`/`small`) | `1.2.1` | `MIT` | Permissive |
+| `sentence-transformers` (+ `all-MiniLM-L6-v2`) | `3.4.1` | `Apache-2.0` | Permissive |
+| `ollama` (client) / `qwen2.5:3b` | `0.6.5` | `MIT` / `Apache-2.0` | Permissive (Ollama binary/runtime: MIT; Qwen 2.5 3B: Apache-2.0) |
+| `pillow` | `13.0.0` | `MIT-CMU` | Permissive |
+| `pyyaml` | `6.0.5` | `MIT` | Permissive |
+| `matplotlib` | `3.11.2` | `PSF` | Permissive |
+| `httpx`, `pytest` | `0.29.0` / `9.2.0` | `BSD-3-Clause` / `MIT` | Permissive |
+| **`ultralytics` (`YOLOv8s`)** | `8.4.247` | **`AGPL-3.0`** | **FLAGGED — STRONG NETWORK COPYLEFT:** Requires source disclosure under AGPL-3.0 when modified/distributed or offered over a network unless a commercial Ultralytics Enterprise licence is obtained. |
+| **`language-tool-python` + LanguageTool JVM** | `3.4.0` | **`GPL-3.0-only` / `LGPL-2.1+`** | **FLAGGED — COPYLEFT:** Copyleft terms apply if bundled/redistributed (`scorer.py` automatically falls back to a permissive local regex/punctuation rule grammar checker if LanguageTool is omitted). |
+| **`insightface` `buffalo_s` weights** | `2.2` | **Non-commercial research** (Python package code: `MIT`) | **FLAGGED — RESTRICTED WEIGHTS:** Pretrained `buffalo_s` model weights are restricted to non-commercial research use; commercial deployment requires training or licensing commercial weights. |
 
 ## Known Limitations
 - Closed notebooks, open printed books (`book_open`), and hidden or partly hidden devices may be mislabeled or missed; an extra open-vocabulary `YOLO-World small` (`yolov8s-worldv2.pt`) pass was benchmarked on `v1`/`v2`/`v3` (`252–319 ms`/frame) and **not adopted** because `book_open` and `notebook_open` scored `0` flags. Small wireless earbuds are not detected. Extreme hand-on-cheek gestures without an object are suppressed up to `conf < 0.60` near the face region.
+- **Small evaluation datasets & human-grade gap:** No external evaluation harness was provided. Identity and malpractice false-rejection / false-positive numbers were measured only on our own small self-recorded sets (`2` same-person + `1` impostor photo; `17` proctoring + `8` normal clips across `v1+v2+v3`), and subject-scoring agreement with human grades was **not measured**.
+- **Simulated PS1 conditions:** `/api/v1/route` (`cloud_api`) and `/api/v1/resource-status` simulate bandwidth, API quota, and cloud pricing/latency from `data/router_sim_config.json` with zero real external network or paid API calls.
 - Browser-integrity checks lock fullscreen, shortcuts, and copy/paste within the active tab and alert via Web Audio beep, detecting and flagging departures, but cannot prevent OS-level shortcuts (`Alt+Tab`/Win key), secondary external devices, or virtual machines.
-- Instructor-only `copied_indicator` signals (`qwen2.5:3b` model answer alignment, verbatim overlap, and speech cadence) are **experimental, not validated** (indicator only, not proof; no accuracy claimed) — students who memorised a textbook or speak fluently without fillers may still match. It never affects marks, risk classification, or termination.
+- Both instructor-only `copied_indicator` and communication `confidence` (`0–10`, hedging/fillers/pauses/pace variance/Whisper probabilities) are **unvalidated heuristics** — `confidence` does not alter `score_out_of_10`, and `copied_indicator` never alters marks, risk classification, or termination.

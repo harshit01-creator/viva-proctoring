@@ -632,8 +632,8 @@ paths:
       tags:
       - dashboard
       summary: Get Incident Photo
-      description: Serve a saved incident frame photo safely (instructor-only once
-        auth is enabled).
+      description: Serve a saved incident photo, 5s clip, or answer WAV audio safely
+        (instructor-only).
       operationId: get_incident_photo_incidents__filename__get
       parameters:
       - name: filename
@@ -1409,6 +1409,18 @@ components:
             type: string
           type: array
           title: Fillers Found
+        confidence:
+          type: number
+          title: Confidence
+          default: 0.0
+        confidence_note:
+          type: string
+          title: Confidence Note
+          default: Heuristic sub-score only; not validated.
+        confidence_details:
+          additionalProperties: true
+          type: object
+          title: Confidence Details
       type: object
       required:
       - score_out_of_10
@@ -1630,6 +1642,11 @@ components:
           - type: string
           - type: 'null'
           title: Frame Path
+        clip_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Clip Path
         latency_ms:
           anyOf:
           - type: number
@@ -1812,6 +1829,11 @@ components:
         frame_path:
           type: string
           title: Frame Path
+        clip_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Clip Path
         latency_ms:
           type: number
           title: Latency Ms
@@ -1860,6 +1882,21 @@ components:
           type: boolean
           title: Llm Refined
           default: false
+        audio_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Audio Path
+        comm_confidence_heuristic:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Comm Confidence Heuristic
+        comm_confidence_note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Comm Confidence Note
         copied_indicator:
           anyOf:
           - $ref: '#/components/schemas/CopiedIndicatorOut'
@@ -2101,6 +2138,14 @@ components:
         communication_score_avg:
           type: number
           title: Communication Score Avg
+        confidence_heuristic_avg:
+          type: number
+          title: Confidence Heuristic Avg
+          default: 0.0
+        confidence_heuristic_note:
+          type: string
+          title: Confidence Heuristic Note
+          default: Heuristic sub-score only; not validated.
         per_question:
           items:
             $ref: '#/components/schemas/QuestionReportOut'

@@ -285,3 +285,33 @@ Rebuilt with `docker compose up --build -d --wait` (`srce-api:latest` **`4.84 GB
   - `curl.exe /event` -> `tab_switch` (`32.92 ms` -> `3/5` `warn`), `fullscreen_exit` (`23.53 ms` -> `4/5` `final`), `window_blur` (`26.01 ms` -> `5/5` `terminated_violations`), post-termination `copy_paste_attempt` (`34.36 ms` -> **`409 Conflict`**) and post-termination `/answer` (**`409 Conflict`**).
   - Final `GET /session/{id}/report`: `status="terminated_violations"`, `violation_count=5/5`, `grouped_flags=["unauthorized_object", "multiple_faces", "browser_integrity"]`.
 - **Container RAM (`docker stats --no-stream`) & Total Memory vs `8 GB` Limit:** **`1.183 GiB / 7.574 GiB` (`15.62%`)** container RAM after the full session. Paired with our measured CPU-only host Ollama (`2,096.5 MB` RSS), combined memory is **`~3.23 GB`** (and full host CPU-only benchmark **`3,846.6 MB` = `3.76 GB`**, well under the **`8.00 GB`** limit).
+
+## 15. PS1 120-Prompt Router Benchmark, Incident Media Footprint & Confidence Heuristic (`v1.12-final`)
+
+### PS1 Routing Benchmark (`scripts/router_benchmark.py`, 120 Mixed Prompts)
+Evaluated across `120` deterministic CS/DBMS prompts (`30` low, `30` medium, `30` high unique queries + `30` exact repeats for LRU cache hits) under five simulated scenarios (`data/router_sim_config.json` / `scripts/simulate_conditions.py`).
+- **Simulated assumptions (no paid API / no external call):** `cloud_api` simulates `$0.0002` base + `$0.0015 / 1k` tokens (`cloud_base_latency_ms=380.0`, `1.4 ms/tok * bandwidth_factor`, min bandwidth `500 kbps`); `local_model` simulates `140 ms + 3.2 ms/tok` (`$0` API cost); `offline_fallback` simulates `38 ms` (`$0`); `cache` simulates `1.8 ms` (`$0`). Real host router overhead averaged `12.08–13.14 ms`.
+- **Optimal rule table (oracle):** (1) repeated prompt -> `cache`; (2) unseen `high` complexity with `bandwidth >= 500 kbps` and `quota > 0` -> `cloud_api`; (3) unseen non-cloud with `RAM >= 70%` or `CPU >= 70%` -> `offline_fallback`; (4) otherwise -> `local_model`.
+
+| Scenario | Router Cost | Router Avg / p95 ms | Always-Cloud Cost | Always-Cloud Blocked | Always-Local Avg / p95 ms | Route Mix | Oracle Agreement |
+|---|---:|---:|---:|---:|---:|---|---:|
+| `normal` | `$0.0154` | `325.61 / 511.20` | `$0.0464` | `0/120` | `537.92 / 815.36` | `cache:30, cloud_api:30, local_model:60` | **`100.0%`** |
+| `ram_pressure` | `$0.0154` | `143.70 / 498.16` | `$0.0464` | `0/120` | `860.67 / 1304.58` | `cache:30, cloud_api:30, offline_fallback:60` | **`100.0%`** |
+| `bandwidth_drop` | `$0.0000` | `403.50 / 815.20` | `$0.0464` | `120/120` | `537.92 / 815.36` | `cache:30, local_model:90` | **`100.0%`** |
+| `quota_exhausted` | `$0.0000` | `403.50 / 815.20` | `$0.0464` | `120/120` | `537.92 / 815.36` | `cache:30, local_model:90` | **`100.0%`** |
+| `offline` | `$0.0000` | `403.50 / 815.20` | `$0.0464` | `120/120` | `537.92 / 815.36` | `cache:30, local_model:90` | **`100.0%`** |
+
+### Ring Buffer, 5s Incident Clips & Spoken WAV Audio Footprint
+Measured directly in `tests/test_incident_clips_and_audio.py`:
+- **Per-session 5s JPEG ring buffer (`480 px` max width, Q75):** `17` frames in RAM = **`373.8 KB`** (`0.37 MB` per active session).
+- **Animated WebP incident clip (`3 s` before + `2 s` after = `17` distinct frames):** **`83.6 KB`** on disk (`data/incidents/*.webp`, instructor-only, purged by `scripts/purge_incidents.py` under `30`-day retention).
+- **Spoken Answer WAV audio (`16 kHz` mono PCM16, `10.0 s` sample):** **`312.5 KB`** on disk (`data/incidents/*_ans.wav`, instructor-only, covered by the same `30`-day purge).
+
+### Communication Confidence Heuristic (`0–10`, Unvalidated)
+`communication_score(...)` now reports a separate `confidence` sub-score (`0.30 * hedge_score + 0.25 * filler_score + 0.20 * pause_score + 0.15 * pace_stability_score + 0.10 * acoustic_prob_score`) derived from hedging words (`maybe`, `i think`, `i guess`, etc.), filler ratio, STT pauses (`>= 1.5 s`), Whisper segment `wpm_cv`, and word probabilities. Explicitly labelled **"Heuristic sub-score only; not validated."**
+
+### Honest Evaluation Limits
+- **No external evaluation harness was provided:** All `/api/v1` contract tests, end-to-end flows, and load benchmarks were authored and executed locally.
+- **Simulated PS1 environment:** Bandwidth, API quota, and `cloud_api` pricing/latency are simulated via `data/router_sim_config.json` and `scripts/simulate_conditions.py` without real paid APIs.
+- **Small self-recorded biometric/malpractice sample sizes:** False-rejection and false-positive rates were measured only on our own small self-recorded sets (`tests/assets/identity/`: `2` same-person + `1` impostor photo; `17` proctoring clips + `8` normal clips across `data/calibration` [`v1`: `5+3`], `calibration_v2` [`v2`: `5+3`], and `calibration_v3` [`v3`: `7+2`]), yielding `0` false alarms on those `8` normal clips and `14/17` proctoring detections (`book` / `book_open` missed).
+- **No human-grade correlation study:** Subject-scoring agreement against human faculty grading was **not measured** (tested on `16` synthetic cases + `6` `wrong_kw` traps on `DBMS-01` and `DBMS-02`).

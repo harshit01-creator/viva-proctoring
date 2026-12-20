@@ -25,3 +25,8 @@ mediapipe==1.4.0
 faster-whisper==1.2.1
 ctranslate2==4.9.4
 av==18.1.1
+pdfplumber==0.11.6
+pypdf==5.4.0
+pdfminer.six==20250327
+pypdfium2==5.15.2
+fpdf2==2.8.3

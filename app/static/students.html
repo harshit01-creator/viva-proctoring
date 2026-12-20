@@ -60,6 +60,7 @@
     <strong>Instructor — Student Assignments &amp; Reference Photos</strong>
     <nav>
       <a href="/dashboard">Sessions Dashboard</a>
+      <a href="/dashboard/questions">Question Sets &amp; PDFs</a>
       <a href="/dashboard/tools">Debug &amp; Config</a>
       <a href="/dashboard/session-demo">Student Demo</a>
       <form method="post" action="/logout" style="display:inline;">
@@ -110,16 +111,53 @@
       </section>
 
       <section class="card">
-        <h2>Bulk Import CSV</h2>
-        <p class="muted" style="margin-top:0;">CSV headers: <code>student_id,name,question_set_id[,enrollment_photo_path]</code>.</p>
+        <h2>Upload Student List (PDF) or CSV</h2>
+        <div style="border-bottom:1px solid #e2e8f0;padding-bottom:0.85rem;margin-bottom:0.85rem;">
+          <p class="muted" style="margin-top:0;">Text-based PDFs only (max 20 MB, 200 pages, no OCR). Supports a table (<code>ID / Roll No / Reg No</code>, <code>Name</code>, <code>Set</code> + photo) or 1 student per page.</p>
+          <input id="pdf-file" type="file" accept="application/pdf,.pdf" />
+          <div style="margin-top:0.65rem;display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+            <button type="button" id="btn-upload-pdf" onclick="uploadStudentPdf()">Upload student list (PDF)</button>
+            <span id="pdf-status" class="muted"></span>
+          </div>
+        </div>
+        <p class="muted" style="margin-top:0;">Or CSV (<code>student_id,name,question_set_id[,enrollment_photo_path]</code>) &middot; <a href="/api/students/csv-template" download="students_template.csv">Download CSV template</a></p>
         <input id="csv-file" type="file" accept=".csv,text/csv" />
         <div style="margin-top:0.75rem;display:flex;align-items:center;gap:0.75rem;">
-          <button type="button" onclick="uploadCsv()">Import CSV</button>
+          <button type="button" class="secondary" onclick="uploadCsv()">Import CSV</button>
           <span id="csv-status" class="muted"></span>
         </div>
         <pre id="csv-issued-list" class="muted" style="display:none;background:#f1f5f9;padding:0.5rem;border-radius:6px;max-height:110px;overflow:auto;"></pre>
       </section>
     </div>
+
+    <section id="pdf-review-card" class="card no-print" style="display:none;border:2px solid #2563eb;">
+      <h2>
+        <span>Review Parsed Student List (Nothing saved until you click Save)</span>
+        <span id="pdf-review-meta" class="muted"></span>
+      </h2>
+      <div id="pdf-review-warnings" class="muted" style="margin-bottom:0.6rem;"></div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Page</th>
+              <th>Photo &amp; Face Check</th>
+              <th>Student ID</th>
+              <th>Name</th>
+              <th>Question Set</th>
+              <th>Status / Re-upload Confirm</th>
+              <th>Skip</th>
+            </tr>
+          </thead>
+          <tbody id="pdf-review-body"></tbody>
+        </table>
+      </div>
+      <div style="margin-top:0.85rem;display:flex;gap:0.65rem;align-items:center;flex-wrap:wrap;">
+        <button type="button" onclick="commitStudentPdf()">Save Confirmed Students</button>
+        <button type="button" class="secondary" onclick="closeStudentPdfReview()">Discard Preview</button>
+        <span id="pdf-commit-status" class="muted"></span>
+      </div>
+    </section>
 
     <section class="card">
       <h2>
@@ -444,6 +482,141 @@
         return;
       }
       closeEditModal();
+      await loadStudents();
+    }
+
+    let pdfPreviewState = null;
+
+    async function uploadStudentPdf() {
+      const inp = document.getElementById("pdf-file");
+      const st = document.getElementById("pdf-status");
+      if (!inp.files.length) {
+        st.textContent = "Select a text-based PDF file first.";
+        return;
+      }
+      st.textContent = "Parsing PDF and checking faces...";
+      const form = new FormData();
+      form.append("file", inp.files[0]);
+      const res = await fetch("/api/students/pdf-preview", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const d = data.detail || data;
+        st.textContent = d.message || d || "PDF parsing failed.";
+        return;
+      }
+      pdfPreviewState = data;
+      st.textContent = `Parsed ${data.total_rows} row(s) (${data.layout}, ${data.page_count} page(s)). Review below before saving.`;
+      renderStudentPdfReview();
+    }
+
+    function renderStudentPdfReview() {
+      const card = document.getElementById("pdf-review-card");
+      const tbody = document.getElementById("pdf-review-body");
+      const meta = document.getElementById("pdf-review-meta");
+      const warn = document.getElementById("pdf-review-warnings");
+      if (!pdfPreviewState) {
+        card.style.display = "none";
+        return;
+      }
+      card.style.display = "block";
+      meta.innerHTML = `Batch <code>${esc(pdfPreviewState.batch_id)}</code> &middot; <a href="/api/uploads/${encodeURIComponent(pdfPreviewState.stored_pdf_name)}" target="_blank">View stored PDF</a>`;
+      const dupCount = pdfPreviewState.rows.filter(r => r.duplicate_in_pdf).length;
+      const badFaces = pdfPreviewState.rows.filter(r => !r.face_valid).length;
+      warn.innerHTML = `Face errors: <strong>${badFaces}</strong> &middot; Duplicate IDs in PDF: <strong>${dupCount}</strong>. Invalid faces or unconfirmed existing students will not be overwritten.`;
+
+      tbody.innerHTML = pdfPreviewState.rows.map((r, i) => {
+        const thumb = r.photo_preview
+          ? `<img class="ref-thumb" src="${r.photo_preview}" alt="row-${i}" />`
+          : `<span class="muted">No image</span>`;
+        const faceBadge = r.face_valid
+          ? `<span class="badge st-unused">1 face OK</span>`
+          : `<span class="badge st-expired">${esc(r.face_reason)} (${Number(r.face_count)})</span>`;
+        const lockedNotice = r.locked
+          ? `<div class="lock-badge">🔒 Exam started — locked</div>`
+          : "";
+        const dupNotice = r.duplicate_in_pdf
+          ? `<div class="face-lock-badge">Duplicate ID in PDF</div>`
+          : "";
+        const existingConfirm = (r.already_exists && !r.locked)
+          ? `<label style="font-size:0.75rem;margin-top:0.3rem;display:flex;gap:0.3rem;align-items:center;">
+               <input type="checkbox" style="width:auto;" onchange="pdfPreviewState.rows[${i}].confirm_update = this.checked" ${r.confirm_update ? "checked" : ""} />
+               <span>Confirm update (${esc((r.changes || []).join(", ") || "existing ID")})</span>
+             </label>`
+          : (r.already_exists ? "" : `<span class="muted">New student</span>`);
+        const disableRow = r.locked ? "disabled" : "";
+        return `
+          <tr>
+            <td>p.${Number(r.page)}</td>
+            <td>
+              <div style="display:flex;gap:0.5rem;align-items:center;">
+                ${thumb}
+                <div>
+                  ${faceBadge}
+                  <div style="margin-top:0.3rem;">
+                    <input type="file" accept="image/jpeg,image/png" onchange="replaceStagedPhoto(${i}, this)" ${disableRow} style="font-size:0.72rem;padding:0.15rem;" />
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td><input value="${esc(r.student_id)}" oninput="pdfPreviewState.rows[${i}].student_id = this.value" ${disableRow} /></td>
+            <td><input value="${esc(r.name)}" oninput="pdfPreviewState.rows[${i}].name = this.value" ${disableRow} /></td>
+            <td><input value="${esc(r.question_set_id)}" oninput="pdfPreviewState.rows[${i}].question_set_id = this.value" ${disableRow} /></td>
+            <td>${dupNotice}${lockedNotice}${existingConfirm}</td>
+            <td><input type="checkbox" style="width:auto;" onchange="pdfPreviewState.rows[${i}].skip = this.checked" ${r.skip || r.locked ? "checked" : ""} /></td>
+          </tr>`;
+      }).join("");
+    }
+
+    async function replaceStagedPhoto(idx, inputEl) {
+      if (!pdfPreviewState || !inputEl.files.length) return;
+      const form = new FormData();
+      form.append("photo", inputEl.files[0]);
+      const res = await fetch(`/api/students/pdf-staging/${encodeURIComponent(pdfPreviewState.batch_id)}/${idx}/photo`, {
+        method: "POST",
+        body: form,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return;
+      pdfPreviewState.rows[idx].staged_photo_path = data.staged_photo_path;
+      pdfPreviewState.rows[idx].photo_preview = data.photo_preview;
+      pdfPreviewState.rows[idx].face_valid = data.face_valid;
+      pdfPreviewState.rows[idx].face_count = data.face_count;
+      pdfPreviewState.rows[idx].face_reason = data.face_reason;
+      renderStudentPdfReview();
+    }
+
+    function closeStudentPdfReview() {
+      pdfPreviewState = null;
+      document.getElementById("pdf-review-card").style.display = "none";
+      document.getElementById("pdf-commit-status").textContent = "";
+    }
+
+    async function commitStudentPdf() {
+      if (!pdfPreviewState) return;
+      const st = document.getElementById("pdf-commit-status");
+      st.textContent = "Saving validated students...";
+      const res = await fetch("/api/students/pdf-commit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          batch_id: pdfPreviewState.batch_id,
+          rows: pdfPreviewState.rows.map(r => ({
+            student_id: r.student_id,
+            name: r.name,
+            question_set_id: r.question_set_id,
+            staged_photo_path: r.staged_photo_path,
+            skip: Boolean(r.skip),
+            confirm_update: Boolean(r.confirm_update),
+          })),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        st.textContent = data.detail || "Save failed.";
+        return;
+      }
+      st.textContent = `Saved! Created=${data.created}, Updated=${data.updated}, Skipped=${data.skipped}, Locked=${data.locked_skipped}, Unconfirmed=${data.unconfirmed_skipped}, FaceErrors=${data.rejected_invalid_face}`;
+      document.getElementById("pdf-file").value = "";
       await loadStudents();
     }
 

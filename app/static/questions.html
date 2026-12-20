@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Question Papers &amp; Rubrics - Offline Viva Proctoring</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; }
+    header {
+      background: #0f172a; color: #fff; padding: 1rem 1.5rem;
+      display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+    }
+    header nav a, header nav button {
+      color: #e2e8f0; text-decoration: none; margin-left: 0.75rem; padding: 0.4rem 0.75rem;
+      border: 1px solid #334155; border-radius: 6px; font-size: 0.88rem; background: transparent; cursor: pointer;
+    }
+    main { max-width: 1320px; margin: 1.25rem auto; padding: 0 1rem 2rem; display: grid; gap: 1.25rem; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1rem 1.2rem; }
+    .card h2 { margin: 0 0 0.75rem; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+    label { display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 0.2rem; }
+    input, textarea { width: 100%; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 6px; font-family: inherit; }
+    button { background: #1d4ed8; color: #fff; border: none; border-radius: 6px; padding: 0.42rem 0.75rem; cursor: pointer; font-weight: 600; font-size: 0.82rem; }
+    button.secondary { background: #475569; }
+    button.danger { background: #dc2626; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 0.55rem 0.45rem; text-align: left; vertical-align: middle; }
+    th { color: #64748b; font-size: 0.76rem; text-transform: uppercase; }
+    .muted { color: #64748b; font-size: 0.82rem; }
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; color: #fff; }
+    .badge-warn { background: #b45309; }
+    .badge-manual { background: #b91c1c; }
+    .badge-ok { background: #15803d; }
+    .lock-badge { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; padding: 0.15rem 0.45rem; border-radius: 6px; font-size: 0.73rem; font-weight: 600; }
+    .q-block { border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.85rem; margin-bottom: 0.85rem; background: #f8fafc; }
+    .concept-row { display: grid; grid-template-columns: 60px 1.4fr 1fr 1.2fr 1.2fr 70px 70px; gap: 0.45rem; align-items: end; margin-top: 0.45rem; background: #fff; padding: 0.5rem; border: 1px solid #e2e8f0; border-radius: 6px; }
+    @media (max-width: 1024px) { .concept-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Instructor &mdash; Question Papers &amp; Concept Rubrics</strong>
+    <nav>
+      <a href="/dashboard">Sessions Dashboard</a>
+      <a href="/dashboard/students">Manage Students</a>
+      <a href="/dashboard/tools">Debug &amp; Config</a>
+      <form method="post" action="/logout" style="display:inline;">
+        <button type="submit">Logout</button>
+      </form>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Upload Question Paper (PDF)</h2>
+      <p class="muted" style="margin-top:0;">
+        Text-based PDFs only (max 20 MB, 200 pages, no OCR). Extracts numbered questions, marks, and optional model answers, then asks local <code>qwen2.5:3b</code> to propose concept rubrics (<code>suggested, please verify</code>) &mdash; or falls back to <code>needs manual entry</code> if Ollama is offline.
+      </p>
+      <div style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:end;">
+        <div style="min-width:260px;flex:1;">
+          <label for="q-pdf-file">Question Paper PDF</label>
+          <input id="q-pdf-file" type="file" accept="application/pdf,.pdf" />
+        </div>
+        <div style="min-width:200px;">
+          <label for="q-set-hint">Optional Set ID Override</label>
+          <input id="q-set-hint" placeholder="e.g. os-midterm-v1" />
+        </div>
+        <div>
+          <button type="button" onclick="uploadQuestionPdf()">Upload question paper (PDF)</button>
+        </div>
+      </div>
+      <div id="q-pdf-status" class="muted" style="margin-top:0.65rem;"></div>
+    </section>
+
+    <section id="q-editor-card" class="card" style="display:none;border:2px solid #2563eb;">
+      <h2>
+        <span id="q-editor-title">Review Proposed Question Set (Nothing saved until you click Save)</span>
+        <span id="q-editor-meta" class="muted"></span>
+      </h2>
+      <div style="display:grid;grid-template-columns:1fr 1.5fr auto;gap:0.75rem;margin-bottom:0.85rem;align-items:end;">
+        <div>
+          <label for="ed-set-id">Question Set ID</label>
+          <input id="ed-set-id" />
+        </div>
+        <div>
+          <label for="ed-set-label">Question Set Name / Label</label>
+          <input id="ed-set-label" />
+        </div>
+        <label style="display:flex;gap:0.4rem;align-items:center;padding-bottom:0.45rem;">
+          <input id="ed-set-shuffle" type="checkbox" style="width:auto;" />
+          <span>Shuffle per student</span>
+        </label>
+      </div>
+      <div id="q-editor-banner" class="muted" style="margin-bottom:0.75rem;"></div>
+      <div id="q-editor-list"></div>
+      <div style="display:flex;gap:0.65rem;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="secondary" onclick="addBlankQuestion()">+ Add Question</button>
+        <button type="button" id="btn-save-qset" onclick="saveReviewedQuestionSet()">Save Question Set</button>
+        <button type="button" class="secondary" onclick="closeQuestionEditor()">Cancel</button>
+        <span id="q-save-status" class="muted"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Saved Question Sets</span>
+        <button type="button" onclick="loadQuestionSets()">Refresh</button>
+      </h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Set ID</th>
+            <th>Label</th>
+            <th>Questions</th>
+            <th>Shuffle</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="qsets-body">
+          <tr><td colspan="6" class="muted">Loading question sets...</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    let draftSet = null;
+    let editorMode = "preview"; // "preview" | "edit"
+    let editingExistingId = null;
+
+    function esc(v) {
+      return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    async function loadQuestionSets() {
+      const tbody = document.getElementById("qsets-body");
+      const res = await fetch("/api/questions/sets");
+      if (res.status === 401) { window.location.href = "/login?next=/dashboard/questions"; return; }
+      if (!res.ok) {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">Failed to load question sets.</td></tr>';
+        return;
+      }
+      const sets = await res.json();
+      if (!sets.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">No question sets yet. Upload a question paper (PDF).</td></tr>';
+        return;
+      }
+      tbody.innerHTML = sets.map(s => {
+        const lockHtml = s.locked
+          ? `<span class="lock-badge">🔒 Locked (session started)</span>`
+          : `<span class="badge badge-ok">Editable</span>`;
+        return `
+          <tr>
+            <td><code>${esc(s.id)}</code></td>
+            <td>${esc(s.label)}</td>
+            <td>${Number(s.question_count)}</td>
+            <td>${s.shuffle ? "Yes" : "No"}</td>
+            <td>${lockHtml}</td>
+            <td>
+              <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+                <button type="button" class="secondary" onclick="openSetEditor('${esc(s.id)}')">${s.locked ? "View" : "Edit"}</button>
+                <button type="button" style="background:#0f766e;" onclick="createNewVersion('${esc(s.id)}')">Create New Version</button>
+                <button type="button" class="danger" onclick="deleteSet('${esc(s.id)}')" ${s.locked ? "disabled" : ""}>Delete</button>
+              </div>
+            </td>
+          </tr>`;
+      }).join("");
+    }
+
+    async function uploadQuestionPdf() {
+      const inp = document.getElementById("q-pdf-file");
+      const hint = document.getElementById("q-set-hint").value.trim();
+      const st = document.getElementById("q-pdf-status");
+      if (!inp.files.length) {
+        st.textContent = "Select a question paper PDF first.";
+        return;
+      }
+      st.textContent = "Extracting questions and generating local LLM concept suggestions...";
+      const form = new FormData();
+      form.append("file", inp.files[0]);
+      if (hint) form.append("set_id", hint);
+      const res = await fetch("/api/questions/pdf-preview", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const d = data.detail || data;
+        st.textContent = d.message || d || "PDF parse failed.";
+        return;
+      }
+      editorMode = "preview";
+      editingExistingId = null;
+      draftSet = {
+        question_set_id: data.suggested_set_id,
+        label: data.suggested_label,
+        shuffle: false,
+        locked: false,
+        stored_pdf_name: data.stored_pdf_name,
+        ollama_used: data.ollama_used,
+        questions: data.questions || [],
+      };
+      st.textContent = data.ollama_used
+        ? `Extracted ${data.total_questions} question(s) with LLM concept suggestions ("suggested, please verify").`
+        : `Extracted ${data.total_questions} question(s). Ollama unavailable: concepts marked "needs manual entry".`;
+      renderQuestionEditor();
+    }
+
+    async function openSetEditor(setId) {
+      const res = await fetch(`/api/questions/sets/${encodeURIComponent(setId)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      editorMode = "edit";
+      editingExistingId = data.id;
+      draftSet = {
+        question_set_id: data.id,
+        label: data.label,
+        shuffle: Boolean(data.shuffle),
+        locked: Boolean(data.locked),
+        stored_pdf_name: null,
+        ollama_used: false,
+        questions: data.questions || [],
+      };
+      renderQuestionEditor();
+    }
+
+    function closeQuestionEditor() {
+      draftSet = null;
+      document.getElementById("q-editor-card").style.display = "none";
+      document.getElementById("q-save-status").textContent = "";
+    }
+
+    function addBlankQuestion() {
+      if (!draftSet || draftSet.locked) return;
+      const idx = draftSet.questions.length + 1;
+      draftSet.questions.push({
+        q_id: `Q-${String(idx).padStart(2, "0")}`,
+        question: "",
+        max_marks: 5,
+        model_answer: "",
+        needs_manual_entry: true,
+        proposal_status: "needs manual entry",
+        concepts: [{ id: "c1", text: "", keywords: [], alt_phrases: [], followup: "", marks: 5, llm_suggested: false }],
+      });
+      renderQuestionEditor();
+    }
+
+    function addConcept(qIdx) {
+      if (!draftSet || draftSet.locked) return;
+      const cs = draftSet.questions[qIdx].concepts;
+      cs.push({ id: `c${cs.length + 1}`, text: "", keywords: [], alt_phrases: [], followup: "", marks: 1, llm_suggested: false });
+      renderQuestionEditor();
+    }
+
+    function removeConcept(qIdx, cIdx) {
+      if (!draftSet || draftSet.locked) return;
+      draftSet.questions[qIdx].concepts.splice(cIdx, 1);
+      renderQuestionEditor();
+    }
+
+    function removeQuestion(qIdx) {
+      if (!draftSet || draftSet.locked) return;
+      draftSet.questions.splice(qIdx, 1);
+      renderQuestionEditor();
+    }
+
+    function renderQuestionEditor() {
+      const card = document.getElementById("q-editor-card");
+      if (!draftSet) {
+        card.style.display = "none";
+        return;
+      }
+      card.style.display = "block";
+      const locked = Boolean(draftSet.locked);
+      document.getElementById("q-editor-title").textContent = locked
+        ? `Question Set '${draftSet.question_set_id}' (Locked - Read Only)`
+        : (editorMode === "preview"
+            ? "Review Parsed Question Paper (Nothing saved until you click Save)"
+            : `Edit Question Set '${draftSet.question_set_id}'`);
+      document.getElementById("q-editor-meta").innerHTML = draftSet.stored_pdf_name
+        ? `<a href="/api/uploads/${encodeURIComponent(draftSet.stored_pdf_name)}" target="_blank">View uploaded PDF</a>`
+        : "";
+
+      const idEl = document.getElementById("ed-set-id");
+      idEl.value = draftSet.question_set_id || "";
+      idEl.disabled = locked || editorMode === "edit";
+      idEl.oninput = e => { draftSet.question_set_id = e.target.value; };
+
+      const lblEl = document.getElementById("ed-set-label");
+      lblEl.value = draftSet.label || "";
+      lblEl.disabled = locked;
+      lblEl.oninput = e => { draftSet.label = e.target.value; };
+
+      const shufEl = document.getElementById("ed-set-shuffle");
+      shufEl.checked = Boolean(draftSet.shuffle);
+      shufEl.disabled = locked;
+      shufEl.onchange = e => { draftSet.shuffle = e.target.checked; };
+
+      document.getElementById("btn-save-qset").disabled = locked;
+      document.getElementById("q-editor-banner").innerHTML = locked
+        ? '<span class="lock-badge">🔒 Locked because an exam session already started with this set. Use "Create New Version" to modify.</span>'
+        : 'All LLM-proposed rubrics are marked <strong>suggested, please verify</strong>. Ensure concept marks add up to each question\'s Max Marks before clicking Save.';
+
+      const listEl = document.getElementById("q-editor-list");
+      listEl.innerHTML = draftSet.questions.map((q, qi) => {
+        const sumMarks = (q.concepts || []).reduce((acc, c) => acc + (Number(c.marks) || 0), 0);
+        const sumOk = Math.abs(sumMarks - (Number(q.max_marks) || 0)) <= 0.15;
+        const anySuggested = (q.concepts || []).some(c => c.llm_suggested);
+        const anyManual = q.needs_manual_entry || (q.concepts || []).some(c => !String(c.text || "").trim());
+        const statusBadge = anyManual
+          ? '<span class="badge badge-manual">needs manual entry</span>'
+          : (anySuggested ? '<span class="badge badge-warn">suggested, please verify</span>' : '<span class="badge badge-ok">verified</span>');
+
+        const dis = locked ? "disabled" : "";
+        const conceptsHtml = (q.concepts || []).map((c, ci) => `
+          <div class="concept-row">
+            <div><label>ID</label><input value="${esc(c.id)}" oninput="draftSet.questions[${qi}].concepts[${ci}].id=this.value" ${dis} /></div>
+            <div><label>Concept Text ${c.llm_suggested ? '(suggested)' : ''}</label><input value="${esc(c.text)}" oninput="draftSet.questions[${qi}].concepts[${ci}].text=this.value" ${dis} /></div>
+            <div><label>Keywords (comma)</label><input value="${esc((c.keywords || []).join(', '))}" oninput="draftSet.questions[${qi}].concepts[${ci}].keywords=this.value.split(',').map(x=>x.trim()).filter(Boolean)" ${dis} /></div>
+            <div><label>Alt Phrases (|)</label><input value="${esc((c.alt_phrases || []).join(' | '))}" oninput="draftSet.questions[${qi}].concepts[${ci}].alt_phrases=this.value.split('|').map(x=>x.trim()).filter(Boolean)" ${dis} /></div>
+            <div><label>Follow-up</label><input value="${esc(c.followup || '')}" oninput="draftSet.questions[${qi}].concepts[${ci}].followup=this.value" ${dis} /></div>
+            <div><label>Marks</label><input type="number" step="0.5" min="0.5" value="${Number(c.marks || 1)}" oninput="draftSet.questions[${qi}].concepts[${ci}].marks=Number(this.value)" ${dis} /></div>
+            <div><button type="button" class="danger" onclick="removeConcept(${qi}, ${ci})" ${dis}>Remove</button></div>
+          </div>
+        `).join("");
+
+        return `
+          <div class="q-block">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.5rem;">
+              <div><strong>${esc(q.q_id)}</strong> ${statusBadge} <span class="muted">Concept sum: <strong style="color:${sumOk ? '#15803d' : '#b91c1c'};">${sumMarks.toFixed(1)} / ${Number(q.max_marks).toFixed(1)}</strong></span></div>
+              <button type="button" class="danger" onclick="removeQuestion(${qi})" ${dis}>Delete Question</button>
+            </div>
+            <div style="display:grid;grid-template-columns:130px 1fr 100px;gap:0.5rem;">
+              <div><label>Question ID</label><input value="${esc(q.q_id)}" oninput="draftSet.questions[${qi}].q_id=this.value" ${dis} /></div>
+              <div><label>Question Prompt</label><input value="${esc(q.question)}" oninput="draftSet.questions[${qi}].question=this.value" ${dis} /></div>
+              <div><label>Max Marks</label><input type="number" step="0.5" min="0.5" value="${Number(q.max_marks || 5)}" oninput="draftSet.questions[${qi}].max_marks=Number(this.value)" ${dis} /></div>
+            </div>
+            <div style="margin-top:0.45rem;">
+              <label>Optional Model Answer</label>
+              <input value="${esc(q.model_answer || '')}" oninput="draftSet.questions[${qi}].model_answer=this.value" ${dis} />
+            </div>
+            ${conceptsHtml}
+            <div style="margin-top:0.5rem;">
+              <button type="button" class="secondary" onclick="addConcept(${qi})" ${dis}>+ Add Concept</button>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    async function saveReviewedQuestionSet() {
+      if (!draftSet || draftSet.locked) return;
+      const st = document.getElementById("q-save-status");
+      st.textContent = "Saving question set...";
+      const url = editorMode === "edit"
+        ? `/api/questions/sets/${encodeURIComponent(editingExistingId)}`
+        : "/api/questions/pdf-commit";
+      const method = editorMode === "edit" ? "PUT" : "POST";
+      const body = {
+        question_set_id: draftSet.question_set_id,
+        label: draftSet.label,
+        shuffle: Boolean(draftSet.shuffle),
+        confirm_overwrite: editorMode === "edit",
+        questions: draftSet.questions.map(q => ({
+          q_id: q.q_id,
+          question: q.question,
+          max_marks: Number(q.max_marks),
+          model_answer: q.model_answer || null,
+          concepts: (q.concepts || []).map(c => ({
+            id: c.id,
+            text: c.text,
+            keywords: c.keywords || [],
+            alt_phrases: c.alt_phrases || [],
+            followup: c.followup || "",
+            marks: Number(c.marks),
+            llm_suggested: Boolean(c.llm_suggested),
+            needs_manual_entry: !String(c.text || "").trim(),
+          })),
+        })),
+      };
+      let res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 409 && method === "POST") {
+        const d = (await res.json().catch(() => ({}))).detail || {};
+        if (d.code === "question_set_exists" && window.confirm(d.message + " Overwrite?")) {
+          body.confirm_overwrite = true;
+          res = await fetch(url, {
+            method,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+        } else {
+          st.textContent = d.message || "Set conflict.";
+          return;
+        }
+      }
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const d = out.detail || out;
+        st.textContent = d.message || d || "Save failed.";
+        return;
+      }
+      st.textContent = `Saved '${out.question_set_id}' (${out.question_count} question(s)).`;
+      editorMode = "edit";
+      editingExistingId = out.question_set_id;
+      await loadQuestionSets();
+    }
+
+    async function createNewVersion(setId) {
+      const res = await fetch(`/api/questions/sets/${encodeURIComponent(setId)}/new-version`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return;
+      const out = await res.json();
+      await loadQuestionSets();
+      await openSetEditor(out.question_set_id);
+    }
+
+    async function deleteSet(setId) {
+      const res = await fetch(`/api/questions/sets/${encodeURIComponent(setId)}`, { method: "DELETE" });
+      if (res.ok) await loadQuestionSets();
+    }
+
+    loadQuestionSets();
+  </script>
+</body>
+</html>

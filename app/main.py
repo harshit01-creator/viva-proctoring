@@ -25,6 +25,7 @@ from app.monitor import _get_face_landmarker, _get_yolo_model, load_monitor_conf
 from app.routers.auth_routes import router as auth_router
 from app.routers.config_routes import router as config_router
 from app.routers.dashboard import router as dashboard_router
+from app.routers.questions import router as questions_router
 from app.routers.router_status import router as router_status_router
 from app.routers.session import router as session_router
 from app.routers.students import router as students_router
@@ -109,6 +110,7 @@ def create_app() -> FastAPI:
     application.include_router(router_status_router)
     application.include_router(dashboard_router)
     application.include_router(students_router)
+    application.include_router(questions_router)
     application.include_router(config_router)
     application.include_router(v1_router)
 

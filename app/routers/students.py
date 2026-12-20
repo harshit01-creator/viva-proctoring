@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import shutil
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session as OrmSession
 
 from app.assignments import (
@@ -21,6 +23,7 @@ from app.database import get_db
 from app.flow import get_available_question_sets
 from app.identity import decode_image, load_identity_config, validate_reference_face
 from app.models import Session, Student
+from app.pdf_importer import MAX_PDF_BYTES, PdfValidationError, parse_student_list_pdf
 from app.schemas import QuestionSetOut, StudentAssignmentOut
 
 router = APIRouter(tags=["students"], dependencies=[Depends(require_instructor)])
@@ -382,3 +385,218 @@ async def bulk_import_students_csv(
             detail="CSV file must be UTF-8 encoded.",
         ) from exc
     return import_roster_csv_text(csv_text, db)
+
+
+@router.get("/api/students/csv-template")
+def download_students_csv_template() -> Response:
+    """Return a clean blank CSV template for instructor bulk student upload."""
+    csv_body = "student_id,name,question_set_id,enrollment_photo_path\r\n"
+    return Response(
+        content=csv_body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="students_template.csv"'},
+    )
+
+
+@router.get("/api/uploads/{filename}")
+def get_instructor_uploaded_file(filename: str) -> FileResponse:
+    """Serve stored original PDFs or parse JSONs strictly to authenticated instructors."""
+    safe_name = Path(filename).name
+    if not safe_name or safe_name != filename or ".." in filename:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid filename.")
+    uploads_dir = Path(load_identity_config().uploads_dir).resolve()
+    target = (uploads_dir / safe_name).resolve()
+    if target.parent != uploads_dir or not target.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Uploaded file not found.")
+    media = "application/pdf" if target.suffix.lower() == ".pdf" else "application/json"
+    return FileResponse(target, media_type=media, filename=safe_name)
+
+
+@router.post("/api/students/pdf-preview")
+async def preview_student_list_pdf(
+    file: UploadFile = File(...),
+    db: OrmSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Parse an offline text-based student list PDF + embedded photos without saving rows yet."""
+    raw = await file.read(MAX_PDF_BYTES + 1)
+    id_cfg = load_identity_config()
+    uploads_dir = Path(id_cfg.uploads_dir)
+    try:
+        preview = parse_student_list_pdf(
+            raw,
+            filename=file.filename,
+            content_type=file.content_type,
+            uploads_dir=uploads_dir,
+        )
+    except PdfValidationError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    enriched_rows: list[dict[str, Any]] = []
+    for row in preview["rows"]:
+        sid = row["student_id"]
+        existing = db.get(Student, sid) if sid else None
+        locked = has_student_started_session(db, sid) if existing is not None else False
+        changes: list[str] = []
+        if existing is not None:
+            if row["name"] and row["name"] != existing.name:
+                changes.append(f"name: '{existing.name}' -> '{row['name']}'")
+            if row["question_set_id"] and row["question_set_id"] != existing.question_set_id:
+                changes.append(f"question_set_id: '{existing.question_set_id}' -> '{row['question_set_id']}'")
+            if row["staged_photo_path"]:
+                changes.append("enrollment_photo")
+        enriched_rows.append(
+            {
+                **row,
+                "already_exists": existing is not None,
+                "locked": locked,
+                "existing_name": existing.name if existing else None,
+                "existing_question_set_id": existing.question_set_id if existing else None,
+                "changes": changes,
+            }
+        )
+
+    preview["rows"] = enriched_rows
+    preview["stored_pdf_name"] = Path(preview["stored_pdf_path"]).name
+    return preview
+
+
+@router.post("/api/students/pdf-staging/{batch_id}/{row_index}/photo")
+async def replace_staged_pdf_student_photo(
+    batch_id: str,
+    row_index: int,
+    photo: UploadFile = File(...),
+) -> dict[str, Any]:
+    """Allow an instructor to replace an invalid or missing photo on the PDF review screen."""
+    raw = await photo.read(MAX_STUDENT_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_STUDENT_UPLOAD_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="Image exceeds 10 MB.")
+    id_cfg = load_identity_config()
+    if decode_image(raw) is None:
+        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Invalid image file.")
+    face_res = validate_reference_face(raw, config=id_cfg)
+    safe_batch = Path(batch_id).name
+    staging_dir = Path(id_cfg.uploads_dir) / "pdf_staging" / safe_batch
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    staged_path = staging_dir / f"row_{int(row_index):03d}.jpg"
+    staged_path.write_bytes(raw)
+    import base64
+
+    return {
+        "staged_photo_path": staged_path.as_posix(),
+        "photo_preview": f"data:image/jpeg;base64,{base64.b64encode(raw).decode('ascii')}",
+        "face_valid": bool(face_res.get("valid", False)),
+        "face_count": int(face_res.get("face_count", 0)),
+        "face_reason": str(face_res.get("reason", "unknown")),
+    }
+
+
+@router.post("/api/students/pdf-commit")
+async def commit_student_pdf_rows(
+    request: Request,
+    db: OrmSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Save instructor-reviewed student PDF rows and validated reference photos into SQLite."""
+    payload = await request.json()
+    batch_id = str(payload.get("batch_id") or "").strip()
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="rows list is required to commit student PDF import.",
+        )
+
+    id_cfg = load_identity_config()
+    uploads_dir = Path(id_cfg.uploads_dir).resolve()
+    staging_root = (uploads_dir / "pdf_staging").resolve()
+
+    created = 0
+    updated = 0
+    skipped = 0
+    locked_skipped = 0
+    unconfirmed_skipped = 0
+    rejected_invalid_face = 0
+    saved_ids: list[str] = []
+    errors: list[str] = []
+    now = datetime.now(timezone.utc)
+
+    for row in rows:
+        if not isinstance(row, dict) or row.get("skip"):
+            skipped += 1
+            continue
+        sid = str(row.get("student_id") or "").strip()
+        name = str(row.get("name") or "").strip()
+        qset = str(row.get("question_set_id") or "").strip()
+        if not sid or not name or not qset:
+            skipped += 1
+            errors.append(f"Row missing student_id, name, or question_set_id (sid={sid!r}).")
+            continue
+
+        existing = db.get(Student, sid)
+        if existing is not None:
+            if has_student_started_session(db, sid):
+                locked_skipped += 1
+                continue
+            if not row.get("confirm_update"):
+                unconfirmed_skipped += 1
+                continue
+
+        staged_raw = str(row.get("staged_photo_path") or "").strip()
+        staged_path = Path(staged_raw).resolve() if staged_raw else None
+        if (
+            staged_path is None
+            or not staged_path.is_file()
+            or (staging_root not in staged_path.parents)
+        ):
+            rejected_invalid_face += 1
+            errors.append(f"{sid}: missing staged reference photo.")
+            continue
+
+        photo_bytes = staged_path.read_bytes()
+        face_res = validate_reference_face(photo_bytes, config=id_cfg)
+        if not face_res.get("valid"):
+            rejected_invalid_face += 1
+            errors.append(f"{sid}: face check failed ({face_res.get('reason')}).")
+            continue
+
+        dest = uploads_dir / f"{sid}_{uuid4().hex[:8]}_enroll.jpg"
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(staged_path, dest)
+
+        if existing is None:
+            db.add(
+                Student(
+                    id=sid,
+                    name=name,
+                    question_set_id=qset,
+                    enrollment_photo_path=dest.as_posix(),
+                    attempt_used=False,
+                    max_attempts=2,
+                    current_attempt_number=1,
+                    failed_face_attempts=0,
+                    face_locked=False,
+                    created_at=now,
+                )
+            )
+            created += 1
+        else:
+            existing.name = name
+            existing.question_set_id = qset
+            existing.enrollment_photo_path = dest.as_posix()
+            updated += 1
+        saved_ids.append(sid)
+
+    db.commit()
+    return {
+        "batch_id": batch_id,
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "locked_skipped": locked_skipped,
+        "unconfirmed_skipped": unconfirmed_skipped,
+        "rejected_invalid_face": rejected_invalid_face,
+        "saved_ids": saved_ids,
+        "errors": errors,
+    }

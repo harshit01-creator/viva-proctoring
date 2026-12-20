@@ -1,0 +1,19 @@
+{
+  "active_scenario": "normal",
+  "bandwidth_kbps": 2500.0,
+  "min_cloud_bandwidth_kbps": 500.0,
+  "api_quota_remaining": 1000,
+  "simulated_ram_available_mb": null,
+  "simulated_ram_percent": null,
+  "simulated_cpu_load_pct": null,
+  "cloud_model_name": "simulated-cloud-llm",
+  "cloud_base_cost_usd": 0.0002,
+  "cloud_cost_per_1k_tokens_usd": 0.0015,
+  "local_cost_per_request_usd": 0.0,
+  "cloud_base_latency_ms": 380.0,
+  "cloud_per_token_latency_ms": 1.4,
+  "local_base_latency_ms": 140.0,
+  "local_per_token_latency_ms": 3.2,
+  "offline_fallback_latency_ms": 38.0,
+  "cache_latency_ms": 1.8
+}

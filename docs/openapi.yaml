@@ -1,0 +1,2848 @@
+openapi: 3.1.0
+info:
+  title: Offline Viva Proctoring System
+  description: CPU-only offline viva proctoring and automated evaluation API.
+  version: 0.1.0
+paths:
+  /login:
+    get:
+      tags:
+      - auth
+      summary: Login Page
+      description: Serve the offline instructor login page.
+      operationId: login_page_login_get
+      parameters:
+      - name: next
+        in: query
+        required: false
+        schema:
+          type: string
+          default: /dashboard
+          title: Next
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - auth
+      summary: Login Submit
+      description: Authenticate instructor password, issue signed HttpOnly/SameSite=Strict
+        cookie (8h).
+      operationId: login_submit_login_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /logout:
+    post:
+      tags:
+      - auth
+      summary: Logout Submit
+      description: Revoke active instructor cookie and redirect to /login (or JSON
+        ok).
+      operationId: logout_submit_logout_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /session/lookup:
+    post:
+      tags:
+      - session
+      summary: Lookup Assignment By Id And Code
+      description: Validate Student ID + hashed access code and return read-only assignment
+        metadata.
+      operationId: lookup_assignment_by_id_and_code_session_lookup_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessCodeLookupRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessCodeLookupResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /session/start:
+    post:
+      tags:
+      - session
+      summary: Start Session
+      description: Verify student_id + hashed access code + live face match against
+        reference photo before starting.
+      operationId: start_session_session_start_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionStartResponse'
+  /session/{session_id}/event:
+    post:
+      tags:
+      - session
+      summary: Log Session Event
+      description: Persist a proctoring incident event (JSON or multipart with camera
+        snapshot).
+      operationId: log_session_event_session__session_id__event_post
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionEventResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /session/{session_id}/frame:
+    post:
+      tags:
+      - session
+      summary: Process Session Frame
+      description: Inspect an uploaded webcam frame for malpractice, log frame quality,
+        and return debug telemetry.
+      operationId: process_session_frame_session__session_id__frame_post
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_process_session_frame_session__session_id__frame_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FrameProcessResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /session/{session_id}/answer:
+    post:
+      tags:
+      - session
+      summary: Submit Session Answer
+      description: Accept audio or transcript, transcribe if audio, score, persist,
+        and advance flow.
+      operationId: submit_session_answer_session__session_id__answer_post
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswerSubmitResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /session/{session_id}/end:
+    post:
+      tags:
+      - session
+      summary: End Session
+      description: Mark an active viva session as completed and record its end timestamp.
+      operationId: end_session_session__session_id__end_post
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionEndResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /session/{session_id}/status:
+    get:
+      tags:
+      - session
+      summary: Get Student Session Status
+      description: Return student-safe scoring/refinement status (no incidents, photos,
+        or other students).
+      operationId: get_student_session_status_session__session_id__status_get
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionStudentStatusResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /session/{session_id}/report:
+    get:
+      tags:
+      - session
+      summary: Get Session Report
+      description: Return the consolidated viva proctoring report in JSON format.
+      operationId: get_session_report_session__session_id__report_get
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionReportResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /session/{session_id}/report.html:
+    get:
+      tags:
+      - session
+      summary: Get Session Report Html
+      description: Return a human-readable HTML version of the consolidated session
+        report.
+      operationId: get_session_report_html_session__session_id__report_html_get
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /router/status:
+    get:
+      tags:
+      - router
+      summary: Get Router Status
+      description: Return current resource metrics and the last 20 routing decisions.
+      operationId: get_router_status_router_status_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouterStatusResponse'
+  /sessions/live:
+    get:
+      tags:
+      - dashboard
+      summary: Get Live Dashboard Feed
+      description: Return Recently finished (newest first), In progress sessions,
+        and face-locked alerts.
+      operationId: get_live_dashboard_feed_sessions_live_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Live Dashboard Feed Sessions Live Get
+  /sessions:
+    get:
+      tags:
+      - dashboard
+      summary: List Sessions
+      description: Return recorded viva sessions with optional search, filter, and
+        sort.
+      operationId: list_sessions_sessions_get
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Q
+      - name: risk
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Risk
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          default: newest
+          title: Sort
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SessionSummaryOut'
+                title: Response List Sessions Sessions Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /sessions/query:
+    get:
+      tags:
+      - dashboard
+      summary: Query Sessions Paginated
+      description: Server-side search, risk/status filter, sort (flagged first), and
+        50/page pagination.
+      operationId: query_sessions_paginated_sessions_query_get
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Q
+      - name: risk
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Risk
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          default: risk
+          title: Sort
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Page Size
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionPageResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /sessions/export.csv:
+    get:
+      tags:
+      - dashboard
+      summary: Export Sessions Csv
+      description: Export filtered and sorted session rows as a downloadable CSV.
+      operationId: export_sessions_csv_sessions_export_csv_get
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Q
+      - name: risk
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Risk
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      - name: sort
+        in: query
+        required: false
+        schema:
+          type: string
+          default: risk
+          title: Sort
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /students/{student_id}:
+    get:
+      tags:
+      - dashboard
+      summary: Get Student Detail
+      description: Return roster metadata, face-lock state, re-access grants, security
+        events, and all attempts.
+      operationId: get_student_detail_students__student_id__get
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentDetailResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /dashboard/student/{student_id}:
+    get:
+      tags:
+      - dashboard
+      summary: Student Detail Page
+      description: Serve the per-student offline history HTML page.
+      operationId: student_detail_page_dashboard_student__student_id__get
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /dashboard:
+    get:
+      tags:
+      - dashboard
+      summary: Instructor Dashboard
+      description: Serve the offline HTML/JS instructor dashboard.
+      operationId: instructor_dashboard_dashboard_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+  /dashboard/session-demo:
+    get:
+      tags:
+      - dashboard
+      summary: Live Session Demo
+      description: Serve the offline browser webcam/mic live proctoring demo screen
+        (student portal).
+      operationId: live_session_demo_dashboard_session_demo_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+  /dashboard/tools:
+    get:
+      tags:
+      - dashboard
+      summary: Instructor Tools Page
+      description: Serve the instructor-only debug overlay and live threshold configuration
+        page.
+      operationId: instructor_tools_page_dashboard_tools_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+  /dashboard/tools/session:
+    post:
+      tags:
+      - dashboard
+      summary: Start Instructor Debug Session
+      description: Start a temporary instructor-only debug calibration session returning
+        session_id and token.
+      operationId: start_instructor_debug_session_dashboard_tools_session_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Start Instructor Debug Session Dashboard Tools Session
+                  Post
+  /incidents/{filename}:
+    get:
+      tags:
+      - dashboard
+      summary: Get Incident Photo
+      description: Serve a saved incident frame photo safely (instructor-only once
+        auth is enabled).
+      operationId: get_incident_photo_incidents__filename__get
+      parameters:
+      - name: filename
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Filename
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /dashboard/students:
+    get:
+      tags:
+      - students
+      summary: Instructor Students Page
+      description: Serve the instructor student assignment and access-code management
+        page.
+      operationId: instructor_students_page_dashboard_students_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+  /api/question-sets:
+    get:
+      tags:
+      - students
+      summary: List Question Sets
+      description: Return available question sets for assignment dropdowns.
+      operationId: list_question_sets_api_question_sets_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/QuestionSetOut'
+                type: array
+                title: Response List Question Sets Api Question Sets Get
+  /api/students:
+    get:
+      tags:
+      - students
+      summary: List Assigned Students
+      description: List all student assignments (never returning plaintext access
+        codes).
+      operationId: list_assigned_students_api_students_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/StudentAssignmentOut'
+                type: array
+                title: Response List Assigned Students Api Students Get
+    post:
+      tags:
+      - students
+      summary: Create Student Assignment
+      description: Create a student assignment with required 1-face reference photo
+        and hashed access code.
+      operationId: create_student_assignment_api_students_post
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentAssignmentOut'
+  /api/students/{student_id}/photo:
+    get:
+      tags:
+      - students
+      summary: Get Student Reference Photo
+      description: Serve the instructor-uploaded reference photo for preview on /dashboard/students.
+      operationId: get_student_reference_photo_api_students__student_id__photo_get
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/{student_id}:
+    put:
+      tags:
+      - students
+      summary: Update Student Assignment
+      description: Update a student assignment; rejects editing ID/name/question set
+        once session has started.
+      operationId: update_student_assignment_api_students__student_id__put
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentAssignmentOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - students
+      summary: Delete Student Assignment
+      description: Delete a student assignment if no non-blocked sessions have started.
+      operationId: delete_student_assignment_api_students__student_id__delete
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                title: Response Delete Student Assignment Api Students  Student Id  Delete
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/{student_id}/set-code:
+    post:
+      tags:
+      - students
+      summary: Set Student Access Code
+      description: Set an instructor-chosen custom access code (6-12 alnum) for the
+        current unused attempt.
+      operationId: set_student_access_code_api_students__student_id__set_code_post
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentAssignmentOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/{student_id}/regenerate-code:
+    post:
+      tags:
+      - students
+      summary: Regenerate Student Access Code
+      description: Generate a new random hashed access code for the current unused
+        attempt.
+      operationId: regenerate_student_access_code_api_students__student_id__regenerate_code_post
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentAssignmentOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/{student_id}/revoke-code:
+    post:
+      tags:
+      - students
+      summary: Revoke Student Access Code
+      description: Revoke the current access code so it can no longer be used.
+      operationId: revoke_student_access_code_api_students__student_id__revoke_code_post
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentAssignmentOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/{student_id}/grant-reaccess:
+    post:
+      tags:
+      - students
+      summary: Grant Reaccess Endpoint
+      description: Grant an additional numbered attempt with a mandatory reason and
+        new hashed code.
+      operationId: grant_reaccess_endpoint_api_students__student_id__grant_reaccess_post
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentAssignmentOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/{student_id}/unlock:
+    post:
+      tags:
+      - students
+      summary: Unlock Student Face Lock
+      description: Clear 3-failure face lock so the candidate can verify again.
+      operationId: unlock_student_face_lock_api_students__student_id__unlock_post
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentAssignmentOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/import:
+    post:
+      tags:
+      - students
+      summary: Bulk Import Students Csv
+      description: Bulk-import student_id, name, question_set_id CSV using shared
+        import_roster logic.
+      operationId: bulk_import_students_csv_api_students_import_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_bulk_import_students_csv_api_students_import_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Bulk Import Students Csv Api Students Import Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /risk/config:
+    get:
+      tags:
+      - config
+      summary: Get Risk Config
+      description: Return max_violations, warn_at, frame interval, and server-side
+        strict_mode state.
+      operationId: get_risk_config_risk_config_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskConfigOut'
+  /monitor/config:
+    get:
+      tags:
+      - config
+      summary: Get Monitor Config
+      description: Return the active malpractice monitor thresholds from data/monitor_config.json.
+      operationId: get_monitor_config_monitor_config_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorConfig'
+    put:
+      tags:
+      - config
+      summary: Update Monitor Config
+      description: Validate and save updated monitor thresholds to data/monitor_config.json.
+      operationId: update_monitor_config_monitor_config_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MonitorConfig'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorConfig'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /stt/config:
+    get:
+      tags:
+      - config
+      summary: Get Stt Config
+      description: Return the active faster-whisper model configuration.
+      operationId: get_stt_config_stt_config_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SttConfig'
+    put:
+      tags:
+      - config
+      summary: Update Stt Config
+      description: Validate and persist updated faster-whisper model settings (base/small
+        int8).
+      operationId: update_stt_config_stt_config_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SttConfig'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SttConfig'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/health:
+    get:
+      tags:
+      - v1-contract
+      summary: V1 Health
+      description: Official /api/v1 health check endpoint.
+      operationId: v1_health_api_v1_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /api/v1/session/start:
+    post:
+      tags:
+      - v1-contract
+      summary: V1 Start Session
+      description: Start a PS5 viva session (no access code required when contract_mode=true).
+      operationId: v1_start_session_api_v1_session_start_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/V1SessionStartRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/V1SessionStartResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/session/{session_id}/event:
+    post:
+      tags:
+      - v1-contract
+      summary: V1 Session Event
+      description: Ingest PS5 contract malpractice_flag, answer, or transcript events.
+      operationId: v1_session_event_api_v1_session__session_id__event_post
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/V1SessionEventRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/V1SessionEventResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/session/{session_id}/report:
+    get:
+      tags:
+      - v1-contract
+      summary: V1 Session Report
+      description: Return PS5 exact report payload with consolidated details under
+        'details'.
+      operationId: v1_session_report_api_v1_session__session_id__report_get
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/V1SessionReportResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/route:
+    post:
+      tags:
+      - v1-contract
+      summary: V1 Route
+      description: Official PS1 contract routing endpoint wrapping AdaptiveRouter
+        + simulated cloud/network conditions.
+      operationId: v1_route_api_v1_route_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/V1RouteRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/V1RouteResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/resource-status:
+    get:
+      tags:
+      - v1-contract
+      summary: V1 Resource Status
+      description: Official PS1 resource status endpoint with simulated bandwidth/quota
+        clearly labelled.
+      operationId: v1_resource_status_api_v1_resource_status_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/V1ResourceStatusResponse'
+  /health:
+    get:
+      tags:
+      - health
+      summary: Health Check
+      description: Return service health status.
+      operationId: health_check_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+components:
+  schemas:
+    AccessCodeLookupRequest:
+      properties:
+        student_id:
+          type: string
+          minLength: 1
+          title: Student Id
+        access_code:
+          type: string
+          minLength: 1
+          title: Access Code
+      type: object
+      required:
+      - student_id
+      - access_code
+      title: AccessCodeLookupRequest
+      description: Payload for two-field student lookup (Student ID + Access code).
+    AccessCodeLookupResponse:
+      properties:
+        student_id:
+          type: string
+          title: Student Id
+        name:
+          type: string
+          title: Name
+        question_set_id:
+          type: string
+          title: Question Set Id
+        question_count:
+          type: integer
+          title: Question Count
+        attempt_number:
+          type: integer
+          title: Attempt Number
+          default: 1
+        max_attempts:
+          type: integer
+          title: Max Attempts
+          default: 2
+        window_start:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Window Start
+        window_end:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Window End
+      type: object
+      required:
+      - student_id
+      - name
+      - question_set_id
+      - question_count
+      title: AccessCodeLookupResponse
+      description: Read-only assignment metadata returned to student after verifying
+        ID and code.
+    AnswerSubmitResponse:
+      properties:
+        answer_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Answer Id
+        question_id:
+          type: string
+          title: Question Id
+        transcript:
+          type: string
+          title: Transcript
+          default: ''
+        subject_score:
+          type: number
+          title: Subject Score
+        max_marks:
+          type: number
+          title: Max Marks
+        concepts:
+          items:
+            $ref: '#/components/schemas/ConceptScoreOut'
+          type: array
+          title: Concepts
+        communication:
+          $ref: '#/components/schemas/CommunicationScoreOut'
+        refinement_status:
+          type: string
+          title: Refinement Status
+          default: finalized
+        llm_refined:
+          type: boolean
+          title: Llm Refined
+          default: false
+        next_question:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Question
+        next_question_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Next Question Id
+        is_followup:
+          type: boolean
+          title: Is Followup
+          default: false
+        finished:
+          type: boolean
+          title: Finished
+          default: false
+      type: object
+      required:
+      - question_id
+      - subject_score
+      - max_marks
+      - concepts
+      - communication
+      title: AnswerSubmitResponse
+      description: Response payload containing subject score, communication score,
+        and next flow step.
+    Body_bulk_import_students_csv_api_students_import_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+      - file
+      title: Body_bulk_import_students_csv_api_students_import_post
+    Body_process_session_frame_session__session_id__frame_post:
+      properties:
+        frame:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: Frame
+        jpeg_quality:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Jpeg Quality
+      type: object
+      required:
+      - frame
+      title: Body_process_session_frame_session__session_id__frame_post
+    BrowserIntegritySummaryOut:
+      properties:
+        total_count:
+          type: integer
+          title: Total Count
+          default: 0
+        total_seconds_away:
+          type: number
+          title: Total Seconds Away
+          default: 0.0
+        counts_by_type:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Counts By Type
+      type: object
+      title: BrowserIntegritySummaryOut
+      description: Aggregated browser-integrity violation counts and time away from
+        the exam window.
+    CommunicationScoreOut:
+      properties:
+        score_out_of_10:
+          type: number
+          title: Score Out Of 10
+        fluency:
+          type: number
+          title: Fluency
+        grammar_errors:
+          type: integer
+          title: Grammar Errors
+        words_per_minute:
+          type: number
+          title: Words Per Minute
+        filler_count:
+          type: integer
+          title: Filler Count
+        fillers_found:
+          items:
+            type: string
+          type: array
+          title: Fillers Found
+      type: object
+      required:
+      - score_out_of_10
+      - fluency
+      - grammar_errors
+      - words_per_minute
+      - filler_count
+      - fillers_found
+      title: CommunicationScoreOut
+      description: Speech delivery and grammar evaluation payload.
+    ConceptScoreOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        covered:
+          type: boolean
+          title: Covered
+        via:
+          type: string
+          title: Via
+        similarity:
+          type: number
+          title: Similarity
+        evidence:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Evidence
+      type: object
+      required:
+      - id
+      - covered
+      - via
+      - similarity
+      title: ConceptScoreOut
+      description: Per-concept grading explanation returned by the answer scorer.
+    CopiedIndicatorOut:
+      properties:
+        level:
+          type: string
+          title: Level
+        evidence:
+          items:
+            type: string
+          type: array
+          title: Evidence
+        disclaimer:
+          type: string
+          title: Disclaimer
+        signals:
+          additionalProperties: true
+          type: object
+          title: Signals
+      type: object
+      required:
+      - level
+      - disclaimer
+      title: CopiedIndicatorOut
+      description: Instructor-only heuristic indicator for possible copied or AI-read
+        answers.
+    FrameDebugOut:
+      properties:
+        frame_width:
+          type: integer
+          title: Frame Width
+        frame_height:
+          type: integer
+          title: Frame Height
+        frame_bytes:
+          type: integer
+          title: Frame Bytes
+        jpeg_quality:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Jpeg Quality
+        face_count:
+          type: integer
+          title: Face Count
+        face_boxes:
+          items:
+            items:
+              type: integer
+            type: array
+          type: array
+          title: Face Boxes
+        yaw_degrees:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Yaw Degrees
+        pitch_degrees:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Pitch Degrees
+        baseline_yaw_degrees:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Baseline Yaw Degrees
+        gaze_calibrating:
+          type: boolean
+          title: Gaze Calibrating
+          default: false
+        seconds_since_last_face:
+          type: number
+          title: Seconds Since Last Face
+        yolo_detections:
+          items:
+            $ref: '#/components/schemas/YoloDebugDetectionOut'
+          type: array
+          title: Yolo Detections
+        thresholds:
+          additionalProperties: true
+          type: object
+          title: Thresholds
+      type: object
+      required:
+      - frame_width
+      - frame_height
+      - frame_bytes
+      - face_count
+      - face_boxes
+      - seconds_since_last_face
+      - yolo_detections
+      - thresholds
+      title: FrameDebugOut
+      description: Per-frame live calibration telemetry returned by POST /session/{id}/frame.
+    FrameProcessResponse:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        flags:
+          items:
+            $ref: '#/components/schemas/MonitorFlagOut'
+          type: array
+          title: Flags
+        latency_ms:
+          type: number
+          title: Latency Ms
+        violation_count:
+          type: integer
+          title: Violation Count
+          default: 0
+        max_violations:
+          type: integer
+          title: Max Violations
+          default: 5
+        warn_at:
+          type: integer
+          title: Warn At
+          default: 3
+        warning_level:
+          type: string
+          title: Warning Level
+          default: none
+        terminated:
+          type: boolean
+          title: Terminated
+          default: false
+        termination_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Termination Reason
+        debug:
+          anyOf:
+          - $ref: '#/components/schemas/FrameDebugOut'
+          - type: 'null'
+      type: object
+      required:
+      - session_id
+      - flags
+      - latency_ms
+      title: FrameProcessResponse
+      description: Response payload returned by POST /session/{id}/frame.
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+      type: object
+      required:
+      - status
+      title: HealthResponse
+      description: Health-check response payload.
+    IncidentOut:
+      properties:
+        type:
+          type: string
+          title: Type
+        category:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category
+        timestamp:
+          type: string
+          title: Timestamp
+        confidence:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Confidence
+        frame_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Frame Path
+        latency_ms:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Latency Ms
+        seconds_away:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Seconds Away
+        data:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Data
+      type: object
+      required:
+      - type
+      - timestamp
+      title: IncidentOut
+      description: Serialized proctoring incident returned in session reports.
+    MonitorConfig:
+      properties:
+        yolo_model_path:
+          type: string
+          title: Yolo Model Path
+          default: data/models/yolov8n.pt
+        yolo_imgsz:
+          type: integer
+          minimum: 160.0
+          title: Yolo Imgsz
+          default: 480
+        yolo_conf:
+          type: number
+          maximum: 1.0
+          minimum: 0.05
+          title: Yolo Conf
+          default: 0.45
+        yolo_class_conf:
+          additionalProperties:
+            type: number
+          type: object
+          title: Yolo Class Conf
+        yolo_debug_min_conf:
+          type: number
+          maximum: 0.95
+          minimum: 0.05
+          title: Yolo Debug Min Conf
+          default: 0.15
+        target_objects:
+          items:
+            type: string
+          type: array
+          title: Target Objects
+        consecutive_object_detections:
+          type: integer
+          minimum: 1.0
+          title: Consecutive Object Detections
+          default: 2
+        object_window_size:
+          type: integer
+          maximum: 10.0
+          minimum: 1.0
+          title: Object Window Size
+          default: 3
+        lower_half_upscale_2x:
+          type: boolean
+          title: Lower Half Upscale 2X
+          default: false
+        phone_face_overlap_conf:
+          type: number
+          maximum: 1.0
+          minimum: 0.05
+          title: Phone Face Overlap Conf
+          default: 0.6
+        phone_face_min_height_ratio:
+          type: number
+          maximum: 5.0
+          minimum: 0.0
+          title: Phone Face Min Height Ratio
+          default: 0.35
+        phone_face_overlap_threshold:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Phone Face Overlap Threshold
+          default: 0.3
+        phone_face_expand_ratio:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Phone Face Expand Ratio
+          default: 0.15
+        frame_interval_ms:
+          type: integer
+          maximum: 5000.0
+          minimum: 100.0
+          title: Frame Interval Ms
+          default: 300
+        face_landmarker_path:
+          type: string
+          title: Face Landmarker Path
+          default: data/models/face_landmarker.task
+        no_face_seconds:
+          type: number
+          exclusiveMinimum: 0.0
+          title: No Face Seconds
+          default: 3.0
+        gaze_away_seconds:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Gaze Away Seconds
+          default: 3.0
+        gaze_yaw_threshold_degrees:
+          type: number
+          maximum: 90.0
+          exclusiveMinimum: 0.0
+          title: Gaze Yaw Threshold Degrees
+          default: 20.0
+        gaze_hysteresis_degrees:
+          type: number
+          maximum: 30.0
+          minimum: 0.0
+          title: Gaze Hysteresis Degrees
+          default: 5.0
+        gaze_baseline_seconds:
+          type: number
+          maximum: 15.0
+          minimum: 0.0
+          title: Gaze Baseline Seconds
+          default: 3.0
+        gaze_baseline_max_neutral_degrees:
+          type: number
+          maximum: 60.0
+          exclusiveMinimum: 0.0
+          title: Gaze Baseline Max Neutral Degrees
+          default: 25.0
+        gaze_yaw_smoothing_window:
+          type: integer
+          maximum: 15.0
+          minimum: 1.0
+          title: Gaze Yaw Smoothing Window
+          default: 5
+        gaze_pitch_down_threshold_degrees:
+          type: number
+          maximum: 60.0
+          exclusiveMinimum: 0.0
+          title: Gaze Pitch Down Threshold Degrees
+          default: 12.0
+        gaze_pitch_yaw_tolerance_degrees:
+          type: number
+          maximum: 30.0
+          minimum: 0.0
+          title: Gaze Pitch Yaw Tolerance Degrees
+          default: 8.0
+        multiple_faces_confirm_frames:
+          type: integer
+          minimum: 1.0
+          title: Multiple Faces Confirm Frames
+          default: 1
+        incidents_dir:
+          type: string
+          title: Incidents Dir
+          default: data/incidents
+      type: object
+      title: MonitorConfig
+      description: Configurable thresholds and model settings for malpractice monitoring.
+    MonitorFlagOut:
+      properties:
+        type:
+          type: string
+          title: Type
+        timestamp:
+          type: string
+          title: Timestamp
+        confidence:
+          type: number
+          title: Confidence
+        frame_path:
+          type: string
+          title: Frame Path
+        latency_ms:
+          type: number
+          title: Latency Ms
+      type: object
+      required:
+      - type
+      - timestamp
+      - confidence
+      - frame_path
+      - latency_ms
+      title: MonitorFlagOut
+      description: Single malpractice flag emitted by the live monitor.
+    QuestionReportOut:
+      properties:
+        question_id:
+          type: string
+          title: Question Id
+          default: ''
+        question:
+          type: string
+          title: Question
+        transcript:
+          type: string
+          title: Transcript
+        marks:
+          type: number
+          title: Marks
+        concepts_covered:
+          items:
+            type: string
+          type: array
+          title: Concepts Covered
+        concepts_missed:
+          items:
+            type: string
+          type: array
+          title: Concepts Missed
+        comm_score:
+          type: number
+          title: Comm Score
+        refinement_status:
+          type: string
+          title: Refinement Status
+          default: finalized
+        llm_refined:
+          type: boolean
+          title: Llm Refined
+          default: false
+        copied_indicator:
+          anyOf:
+          - $ref: '#/components/schemas/CopiedIndicatorOut'
+          - type: 'null'
+      type: object
+      required:
+      - question
+      - transcript
+      - marks
+      - concepts_covered
+      - concepts_missed
+      - comm_score
+      title: QuestionReportOut
+      description: Per-question evaluation entry in consolidated session reports.
+    QuestionSetOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        label:
+          type: string
+          title: Label
+        count:
+          type: integer
+          title: Count
+        shuffle:
+          type: boolean
+          title: Shuffle
+          default: false
+      type: object
+      required:
+      - id
+      - label
+      - count
+      title: QuestionSetOut
+      description: Question set metadata.
+    RiskConfigOut:
+      properties:
+        max_violations:
+          type: integer
+          title: Max Violations
+        warn_at:
+          type: integer
+          title: Warn At
+        frame_interval_ms:
+          type: integer
+          title: Frame Interval Ms
+          default: 300
+        strict_mode:
+          type: boolean
+          title: Strict Mode
+          default: true
+      type: object
+      required:
+      - max_violations
+      - warn_at
+      title: RiskConfigOut
+      description: Public violation limit settings returned to student/instructor
+        UIs.
+    RouterMetricsOut:
+      properties:
+        ram_percent:
+          type: number
+          title: Ram Percent
+        cpu_percent:
+          type: number
+          title: Cpu Percent
+        active_sessions:
+          type: integer
+          title: Active Sessions
+        queue_length:
+          type: integer
+          title: Queue Length
+        cache_size:
+          type: integer
+          title: Cache Size
+      type: object
+      required:
+      - ram_percent
+      - cpu_percent
+      - active_sessions
+      - queue_length
+      - cache_size
+      title: RouterMetricsOut
+      description: Live system resource and queue metrics collected by the router.
+    RouterStatusResponse:
+      properties:
+        metrics:
+          $ref: '#/components/schemas/RouterMetricsOut'
+        recent_decisions:
+          items:
+            $ref: '#/components/schemas/RoutingDecisionOut'
+          type: array
+          title: Recent Decisions
+      type: object
+      required:
+      - metrics
+      - recent_decisions
+      title: RouterStatusResponse
+      description: Response payload for GET /router/status.
+    RoutingDecisionOut:
+      properties:
+        task_type:
+          type: string
+          title: Task Type
+        routed_to:
+          type: string
+          title: Routed To
+        reasoning:
+          type: string
+          title: Reasoning
+        latency_ms:
+          type: number
+          title: Latency Ms
+        timestamp:
+          type: string
+          title: Timestamp
+        ram_percent:
+          type: number
+          title: Ram Percent
+        cpu_percent:
+          type: number
+          title: Cpu Percent
+        active_sessions:
+          type: integer
+          title: Active Sessions
+        queue_length:
+          type: integer
+          title: Queue Length
+      type: object
+      required:
+      - task_type
+      - routed_to
+      - reasoning
+      - latency_ms
+      - timestamp
+      - ram_percent
+      - cpu_percent
+      - active_sessions
+      - queue_length
+      title: RoutingDecisionOut
+      description: Recorded routing decision entry.
+    SessionEndResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+      type: object
+      required:
+      - status
+      title: SessionEndResponse
+      description: Response payload confirming a session has ended.
+    SessionEventResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+        frame_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Frame Path
+        violation_count:
+          type: integer
+          title: Violation Count
+          default: 0
+        max_violations:
+          type: integer
+          title: Max Violations
+          default: 5
+        warn_at:
+          type: integer
+          title: Warn At
+          default: 3
+        warning_level:
+          type: string
+          title: Warning Level
+          default: none
+        terminated:
+          type: boolean
+          title: Terminated
+          default: false
+        termination_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Termination Reason
+      type: object
+      required:
+      - status
+      title: SessionEventResponse
+      description: Response payload confirming an event was logged or debounced.
+    SessionPageResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SessionSummaryOut'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        page:
+          type: integer
+          title: Page
+        page_size:
+          type: integer
+          title: Page Size
+        total_pages:
+          type: integer
+          title: Total Pages
+      type: object
+      required:
+      - items
+      - total
+      - page
+      - page_size
+      - total_pages
+      title: SessionPageResponse
+      description: Paginated session query payload for large cohorts.
+    SessionReportResponse:
+      properties:
+        student:
+          $ref: '#/components/schemas/StudentReportOut'
+        attempt_number:
+          type: integer
+          title: Attempt Number
+          default: 1
+        question_set_id:
+          type: string
+          title: Question Set Id
+          default: ''
+        identity_verified:
+          type: boolean
+          title: Identity Verified
+        subject_score_total:
+          type: number
+          title: Subject Score Total
+        communication_score_avg:
+          type: number
+          title: Communication Score Avg
+        per_question:
+          items:
+            $ref: '#/components/schemas/QuestionReportOut'
+          type: array
+          title: Per Question
+        incidents:
+          items:
+            $ref: '#/components/schemas/IncidentOut'
+          type: array
+          title: Incidents
+        violations:
+          items:
+            $ref: '#/components/schemas/IncidentOut'
+          type: array
+          title: Violations
+        security_events:
+          items:
+            $ref: '#/components/schemas/IncidentOut'
+          type: array
+          title: Security Events
+        reaccess_grants:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Reaccess Grants
+        violation_count:
+          type: integer
+          title: Violation Count
+          default: 0
+        max_violations:
+          type: integer
+          title: Max Violations
+          default: 5
+        warn_at:
+          type: integer
+          title: Warn At
+          default: 3
+        termination_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Termination Reason
+        grouped_flags:
+          items:
+            type: string
+          type: array
+          title: Grouped Flags
+        browser_integrity:
+          $ref: '#/components/schemas/BrowserIntegritySummaryOut'
+        overall_risk:
+          type: string
+          title: Overall Risk
+        duration:
+          type: number
+          title: Duration
+        status:
+          type: string
+          title: Status
+        refinement_status:
+          type: string
+          title: Refinement Status
+          default: finalized
+        llm_refined:
+          type: boolean
+          title: Llm Refined
+          default: false
+        llm_refined_answers:
+          items:
+            type: string
+          type: array
+          title: Llm Refined Answers
+      type: object
+      required:
+      - student
+      - identity_verified
+      - subject_score_total
+      - communication_score_avg
+      - per_question
+      - incidents
+      - overall_risk
+      - duration
+      - status
+      title: SessionReportResponse
+      description: Consolidated report payload for a viva session.
+    SessionStartResponse:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        session_token:
+          type: string
+          title: Session Token
+          default: ''
+        student_id:
+          type: string
+          title: Student Id
+          default: ''
+        student_name:
+          type: string
+          title: Student Name
+          default: ''
+        question_set_id:
+          type: string
+          title: Question Set Id
+          default: ''
+        attempt_number:
+          type: integer
+          title: Attempt Number
+          default: 1
+        max_attempts:
+          type: integer
+          title: Max Attempts
+          default: 2
+        identity_verified:
+          type: boolean
+          title: Identity Verified
+        first_question:
+          type: string
+          title: First Question
+        first_question_id:
+          type: string
+          title: First Question Id
+          default: DBMS-01
+        distance:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Distance
+        threshold:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Threshold
+        status:
+          type: string
+          title: Status
+          default: active
+      type: object
+      required:
+      - session_id
+      - identity_verified
+      - first_question
+      title: SessionStartResponse
+      description: Response payload returned after starting a viva session.
+    SessionStudentStatusResponse:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        status:
+          type: string
+          title: Status
+        refinement_status:
+          type: string
+          title: Refinement Status
+          default: finalized
+        llm_refined:
+          type: boolean
+          title: Llm Refined
+          default: false
+        llm_refined_answers:
+          items:
+            type: string
+          type: array
+          title: Llm Refined Answers
+        subject_score_total:
+          type: number
+          title: Subject Score Total
+          default: 0.0
+        per_question:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Per Question
+      type: object
+      required:
+      - session_id
+      - status
+      title: SessionStudentStatusResponse
+      description: Student-safe scoring refinement status without incidents, photos,
+        or other students.
+    SessionSummaryOut:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        student_id:
+          type: string
+          title: Student Id
+        student_name:
+          type: string
+          title: Student Name
+        question_set_id:
+          type: string
+          title: Question Set Id
+        attempt_number:
+          type: integer
+          title: Attempt Number
+          default: 1
+        status:
+          type: string
+          title: Status
+        identity_verified:
+          type: boolean
+          title: Identity Verified
+        started_at:
+          type: string
+          title: Started At
+        ended_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ended At
+        duration_seconds:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Duration Seconds
+        subject_score_total:
+          type: number
+          title: Subject Score Total
+        communication_score_avg:
+          type: number
+          title: Communication Score Avg
+        incident_count:
+          type: integer
+          title: Incident Count
+        violation_count:
+          type: integer
+          title: Violation Count
+          default: 0
+        max_violations:
+          type: integer
+          title: Max Violations
+          default: 5
+        termination_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Termination Reason
+        grouped_flags:
+          items:
+            type: string
+          type: array
+          title: Grouped Flags
+        browser_integrity:
+          $ref: '#/components/schemas/BrowserIntegritySummaryOut'
+        overall_risk:
+          type: string
+          title: Overall Risk
+        refinement_status:
+          type: string
+          title: Refinement Status
+          default: finalized
+        llm_refined_count:
+          type: integer
+          title: Llm Refined Count
+          default: 0
+        copied_indicator_flags:
+          type: integer
+          title: Copied Indicator Flags
+          default: 0
+      type: object
+      required:
+      - session_id
+      - student_id
+      - student_name
+      - question_set_id
+      - status
+      - identity_verified
+      - started_at
+      - subject_score_total
+      - communication_score_avg
+      - incident_count
+      - overall_risk
+      title: SessionSummaryOut
+      description: Compact summary entry returned by GET /sessions.
+    SttConfig:
+      properties:
+        model_size:
+          type: string
+          enum:
+          - base
+          - small
+          title: Model Size
+          default: base
+        compute_type:
+          type: string
+          title: Compute Type
+          default: int8
+        device:
+          type: string
+          title: Device
+          default: cpu
+      type: object
+      title: SttConfig
+      description: Configurable local faster-whisper model selection.
+    StudentAssignmentOut:
+      properties:
+        student_id:
+          type: string
+          title: Student Id
+        name:
+          type: string
+          title: Name
+        question_set_id:
+          type: string
+          title: Question Set Id
+        enrollment_photo_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Enrollment Photo Path
+        has_enrollment_photo:
+          type: boolean
+          title: Has Enrollment Photo
+          default: false
+        issued_access_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Issued Access Code
+        access_code_set:
+          type: boolean
+          title: Access Code Set
+          default: false
+        access_code_used:
+          type: boolean
+          title: Access Code Used
+          default: false
+        access_code_revoked:
+          type: boolean
+          title: Access Code Revoked
+          default: false
+        code_status:
+          type: string
+          title: Code Status
+          default: unused
+        max_attempts:
+          type: integer
+          title: Max Attempts
+          default: 2
+        current_attempt_number:
+          type: integer
+          title: Current Attempt Number
+          default: 1
+        failed_face_attempts:
+          type: integer
+          title: Failed Face Attempts
+          default: 0
+        face_locked:
+          type: boolean
+          title: Face Locked
+          default: false
+        reaccess_grants:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Reaccess Grants
+        window_start:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Window Start
+        window_end:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Window End
+        locked:
+          type: boolean
+          title: Locked
+          default: false
+        lock_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Lock Reason
+        session_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Session Status
+        latest_session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Latest Session Id
+      type: object
+      required:
+      - student_id
+      - name
+      - question_set_id
+      title: StudentAssignmentOut
+      description: Instructor-facing student assignment row (never exposes stored
+        plaintext code).
+    StudentDetailResponse:
+      properties:
+        student_id:
+          type: string
+          title: Student Id
+        name:
+          type: string
+          title: Name
+        enrollment_photo_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Enrollment Photo Path
+        question_set_id:
+          type: string
+          title: Question Set Id
+          default: dbms-quick
+        max_attempts:
+          type: integer
+          title: Max Attempts
+          default: 2
+        current_attempt_number:
+          type: integer
+          title: Current Attempt Number
+          default: 1
+        failed_face_attempts:
+          type: integer
+          title: Failed Face Attempts
+          default: 0
+        face_locked:
+          type: boolean
+          title: Face Locked
+          default: false
+        reaccess_grants:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Reaccess Grants
+        security_events:
+          items:
+            $ref: '#/components/schemas/IncidentOut'
+          type: array
+          title: Security Events
+        sessions:
+          items:
+            $ref: '#/components/schemas/SessionSummaryOut'
+          type: array
+          title: Sessions
+      type: object
+      required:
+      - student_id
+      - name
+      - sessions
+      title: StudentDetailResponse
+      description: Per-student roster, lock state, re-access grants, security events,
+        and attempt history.
+    StudentReportOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        enrollment_photo_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Enrollment Photo Path
+      type: object
+      required:
+      - id
+      - name
+      title: StudentReportOut
+      description: Student summary embedded in consolidated session reports.
+    V1ReportFlag:
+      properties:
+        type:
+          type: string
+          title: Type
+        timestamp:
+          type: string
+          title: Timestamp
+      additionalProperties: false
+      type: object
+      required:
+      - type
+      - timestamp
+      title: V1ReportFlag
+      description: PS5 contract flag item.
+    V1ResourceStatusResponse:
+      properties:
+        ram_available_mb:
+          type: number
+          title: Ram Available Mb
+        cpu_load_pct:
+          type: number
+          title: Cpu Load Pct
+        bandwidth_kbps:
+          type: number
+          title: Bandwidth Kbps
+        api_quota_remaining:
+          type: integer
+          title: Api Quota Remaining
+        source:
+          type: string
+          title: Source
+      type: object
+      required:
+      - ram_available_mb
+      - cpu_load_pct
+      - bandwidth_kbps
+      - api_quota_remaining
+      - source
+      title: V1ResourceStatusResponse
+      description: PS1 contract resource status response.
+    V1RouteRequest:
+      properties:
+        request_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Request Id
+        query:
+          type: string
+          minLength: 1
+          title: Query
+        complexity_hint:
+          anyOf:
+          - type: string
+            enum:
+            - low
+            - medium
+            - high
+          - type: 'null'
+          title: Complexity Hint
+      type: object
+      required:
+      - request_id
+      - query
+      title: V1RouteRequest
+      description: PS1 contract routing request.
+    V1RouteResponse:
+      properties:
+        request_id:
+          type: string
+          title: Request Id
+        routed_to:
+          type: string
+          enum:
+          - local_model
+          - cloud_api
+          - offline_fallback
+          - cache
+          title: Routed To
+        reasoning:
+          type: string
+          title: Reasoning
+        latency_ms:
+          type: number
+          title: Latency Ms
+        estimated_cost:
+          type: number
+          title: Estimated Cost
+      type: object
+      required:
+      - request_id
+      - routed_to
+      - reasoning
+      - latency_ms
+      - estimated_cost
+      title: V1RouteResponse
+      description: PS1 contract routing response.
+    V1SessionEventRequest:
+      properties:
+        type:
+          type: string
+          enum:
+          - malpractice_flag
+          - answer
+          - transcript
+          title: Type
+        payload:
+          additionalProperties: true
+          type: object
+          title: Payload
+        timestamp:
+          type: string
+          minLength: 1
+          title: Timestamp
+      type: object
+      required:
+      - type
+      - timestamp
+      title: V1SessionEventRequest
+      description: PS5 contract session event payload.
+    V1SessionEventResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+        type:
+          type: string
+          title: Type
+        details:
+          additionalProperties: true
+          type: object
+          title: Details
+      type: object
+      required:
+      - status
+      - type
+      title: V1SessionEventResponse
+      description: Thin acknowledgment response for /api/v1/session/{id}/event.
+    V1SessionReportResponse:
+      properties:
+        subject_score:
+          type: number
+          title: Subject Score
+        communication_score:
+          type: number
+          title: Communication Score
+        flags:
+          items:
+            $ref: '#/components/schemas/V1ReportFlag'
+          type: array
+          title: Flags
+        details:
+          additionalProperties: true
+          type: object
+          title: Details
+      additionalProperties: false
+      type: object
+      required:
+      - subject_score
+      - communication_score
+      - flags
+      title: V1SessionReportResponse
+      description: PS5 exact report contract shape (extra consolidated info under
+        'details').
+    V1SessionStartRequest:
+      properties:
+        student_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Student Id
+        question_set_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Question Set Id
+        enrollment_photo:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Enrollment Photo
+          description: Optional base64 JPEG/PNG reference photo.
+        frame:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Frame
+          description: Optional base64 JPEG/PNG live webcam frame.
+        access_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Access Code
+          description: Required only when contract_mode=false.
+      type: object
+      required:
+      - student_id
+      - question_set_id
+      title: V1SessionStartRequest
+      description: PS5 contract start payload.
+    V1SessionStartResponse:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        identity_verified:
+          type: boolean
+          title: Identity Verified
+      type: object
+      required:
+      - session_id
+      - identity_verified
+      title: V1SessionStartResponse
+      description: PS5 contract start response.
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    YoloDebugDetectionOut:
+      properties:
+        label:
+          type: string
+          title: Label
+        confidence:
+          type: number
+          title: Confidence
+        bbox:
+          items:
+            type: integer
+          type: array
+          title: Bbox
+        threshold:
+          type: number
+          title: Threshold
+        above_threshold:
+          type: boolean
+          title: Above Threshold
+      type: object
+      required:
+      - label
+      - confidence
+      - bbox
+      - threshold
+      - above_threshold
+      title: YoloDebugDetectionOut
+      description: Single YOLO bounding box detection (above or below threshold) for
+        debug overlay.

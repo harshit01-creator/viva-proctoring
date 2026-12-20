@@ -54,6 +54,7 @@ class ReportConfig(BaseModel):
     incident_retention_days: int = Field(default=30, ge=1)
     face_recheck_interval_minutes: float = Field(default=5.0, ge=0.0)
     face_recheck_consecutive_failures: int = Field(default=3, ge=1, le=10)
+    contract_mode: bool = Field(default=True)
 
 
 def effective_warn_at(config: ReportConfig) -> int:
@@ -238,11 +239,20 @@ def build_session_report(
     )
 
     per_question: list[dict[str, Any]] = []
+    transcript_notes: list[dict[str, Any]] = []
     for ans in answers:
+        ans_ref_status = getattr(ans, "refinement_status", "finalized") or "finalized"
+        if ans_ref_status == "transcript_only":
+            transcript_notes.append(
+                {
+                    "question_id": ans.question_id,
+                    "transcript": ans.transcript or "",
+                }
+            )
+            continue
         question = get_question_by_id(ans.question_id)
         q_text = question["question"] if question is not None else ans.question_id
         covered, missed = _extract_concept_lists(ans, question)
-        ans_ref_status = getattr(ans, "refinement_status", "finalized") or "finalized"
         ans_llm_refined = bool(getattr(ans, "llm_refined", False))
         copied_ind = None
         raw_copied_json = getattr(ans, "copied_indicator_json", None)
@@ -330,6 +340,7 @@ def build_session_report(
         "subject_score_total": subject_total,
         "communication_score_avg": comm_avg,
         "per_question": per_question,
+        "transcripts": transcript_notes,
         "incidents": incident_list,
         "violations": incident_list,
         "security_events": security_events,

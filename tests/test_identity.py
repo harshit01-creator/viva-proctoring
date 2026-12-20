@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.database import Base, get_db
 from app.identity import IdentityConfig, verify_identity
 from app.main import create_app
-from tests.conftest import assign_student_code
+from tests.conftest import assign_student_code, login_instructor
 from app.models import Session as SessionModel
 
 
@@ -121,6 +121,7 @@ def identity_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker]
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client, TestingSessionLocal
 
 

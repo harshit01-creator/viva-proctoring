@@ -13,7 +13,7 @@ from app.database import Base, get_db
 from app.flow import advance_flow, init_session_flow, load_questions_for_set, reset_flow_state
 from app.identity import IdentityConfig
 from app.main import create_app
-from tests.conftest import start_assigned_session
+from tests.conftest import login_instructor, start_assigned_session
 from app.scorer import load_question_bank
 
 
@@ -100,6 +100,7 @@ def flow_client(tmp_path: Path) -> Generator[TestClient, None, None]:
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client
     reset_flow_state()
 

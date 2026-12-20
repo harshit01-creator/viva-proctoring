@@ -9,7 +9,10 @@ services:
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - VIVA_DB_PATH=/app/data/db/viva_proctoring.db
-      # Rehearsal only: uncomment to disable fullscreen lock and alert beeps
+      # Required unless VIVA_DEV_MODE=1: set VIVA_INSTRUCTOR_PASSWORD in your shell before `docker compose up` (never commit real passwords).
+      # Example: - VIVA_INSTRUCTOR_PASSWORD=change-me-before-demo
+      - VIVA_INSTRUCTOR_PASSWORD=${VIVA_INSTRUCTOR_PASSWORD:-}
+      # Rehearsal only: uncomment to disable fullscreen lock, beeps, and startup password requirement
       # - VIVA_DEV_MODE=1
     extra_hosts:
       - "host.docker.internal:host-gateway"

@@ -63,3 +63,11 @@ Across 17 recorded proctoring clips and 8 normal clips (`v1` tuning, `v2` held-o
 1. **Custom fine-tuned object class (`notebook` / `open_book` / `earbud`):** Fine-tune `YOLOv8s` on a small targeted exam-desk dataset to replace COCO's weak `book` class.
 2. **Continuous identity re-verification + basic liveness:** Periodically compare active speaker frames against the enrollment embedding and add blink/head-motion liveness prompts.
 3. **Managed OS kiosk / proctor shell:** Pair the browser lock with a locked kiosk profile (`scripts\start_exam_kiosk.bat` + OS policy in real lab PCs) and multilingual `faster-whisper` question packs.
+
+---
+
+### 8. How are incident photos, access control, and student privacy handled?
+- **Storage & Git/Docker hygiene:** Every monitor flag **and** browser-integrity violation stores a camera JPEG under `data/incidents/`. These are **student face photos and personal data**; `data/incidents/` is gitignored and excluded from the Docker image (`.dockerignore`), mounted only as a runtime volume.
+- **Retention & Cleanup:** `data/risk_config.json` sets `"incident_retention_days": 30`, and `scripts/purge_incidents.py` removes incident photos older than the retention window and clears their DB references.
+- **Access Control & Token Isolation:** Instructor views, reports, configuration APIs, CSV exports, `/dashboard/students`, and `/incidents/{filename}` photos require an instructor password (`VIVA_INSTRUCTOR_PASSWORD` env var; startup fails if unset unless `VIVA_DEV_MODE=1`) via an `HttpOnly`, `SameSite=Strict`, `8 h` signed cookie (`5` failed logins/min limit). Students authenticate only via one-time access codes (`404`/`409`/`410`, server ignores and logs `tamper_attempt` if ID/paper overrides are sent) and receive a per-session `X-Session-Token` that cannot read reports, photos, or other students.
+- **Honest security limit:** These controls protect against a student using the browser page or calling student endpoints; they do **not** protect against someone who already has administrative/OS access to the host machine or direct access to the SQLite database file.

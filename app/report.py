@@ -382,7 +382,12 @@ def render_report_html(report: dict[str, Any]) -> str:
   </style>
 </head>
 <body>
-  <h1>Offline Viva Proctoring Report</h1>
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <h1 style="margin:0;">Offline Viva Proctoring Report</h1>
+    <form method="post" action="/logout" style="margin:0;">
+      <button type="submit" style="padding:0.4rem 0.8rem;border:none;border-radius:6px;background:#334155;color:#fff;cursor:pointer;">Logout</button>
+    </form>
+  </div>
   <div class="meta">
     <div><strong>Student:</strong> {html.escape(str(student['name']))} ({html.escape(str(student['id']))})</div>
     <div><strong>Identity Verified:</strong> {html.escape(str(report['identity_verified']))}</div>

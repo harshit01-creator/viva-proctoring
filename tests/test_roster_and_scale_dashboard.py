@@ -14,7 +14,7 @@ from app.identity import IdentityConfig
 from app.main import create_app
 from app.monitor import reset_session_state
 from scripts.import_roster import import_roster_csv
-from tests.conftest import assign_student_code, start_assigned_session
+from tests.conftest import assign_student_code, login_instructor, start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -44,6 +44,7 @@ def cohort_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker, I
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client, TestingSessionLocal, id_cfg
     reset_session_state()
 

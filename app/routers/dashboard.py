@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session as OrmSession
 
 from app.assignments import generate_access_code
+from app.auth import require_instructor
 from app.database import get_db
 from app.flow import init_session_flow
 from app.models import Answer, Incident, Session, Student
@@ -157,7 +158,7 @@ def _build_filtered_session_summaries(
     return summaries
 
 
-@router.get("/sessions", response_model=list[SessionSummaryOut])
+@router.get("/sessions", response_model=list[SessionSummaryOut], dependencies=[Depends(require_instructor)])
 def list_sessions(
     q: str | None = Query(default=None),
     risk: str | None = Query(default=None),
@@ -171,7 +172,7 @@ def list_sessions(
     )
 
 
-@router.get("/sessions/query", response_model=SessionPageResponse)
+@router.get("/sessions/query", response_model=SessionPageResponse, dependencies=[Depends(require_instructor)])
 def query_sessions_paginated(
     q: str | None = Query(default=None),
     risk: str | None = Query(default=None),
@@ -199,7 +200,7 @@ def query_sessions_paginated(
     )
 
 
-@router.get("/sessions/export.csv")
+@router.get("/sessions/export.csv", dependencies=[Depends(require_instructor)])
 def export_sessions_csv(
     q: str | None = Query(default=None),
     risk: str | None = Query(default=None),
@@ -255,7 +256,7 @@ def export_sessions_csv(
     )
 
 
-@router.get("/students/{student_id}", response_model=StudentDetailResponse)
+@router.get("/students/{student_id}", response_model=StudentDetailResponse, dependencies=[Depends(require_instructor)])
 def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> StudentDetailResponse:
     """Return roster metadata and all sessions for a specific student ID."""
     student = db.get(Student, student_id)
@@ -273,7 +274,7 @@ def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> Stu
     )
 
 
-@router.get("/dashboard/student/{student_id}", response_class=HTMLResponse)
+@router.get("/dashboard/student/{student_id}", response_class=HTMLResponse, dependencies=[Depends(require_instructor)])
 def student_detail_page(student_id: str) -> HTMLResponse:
     """Serve the per-student offline history HTML page."""
     _ = student_id
@@ -281,7 +282,7 @@ def student_detail_page(student_id: str) -> HTMLResponse:
     return HTMLResponse(content=html_text)
 
 
-@router.get("/dashboard", response_class=HTMLResponse)
+@router.get("/dashboard", response_class=HTMLResponse, dependencies=[Depends(require_instructor)])
 def instructor_dashboard() -> HTMLResponse:
     """Serve the offline HTML/JS instructor dashboard."""
     html_text = (STATIC_DIR / "dashboard.html").read_text(encoding="utf-8")
@@ -290,19 +291,19 @@ def instructor_dashboard() -> HTMLResponse:
 
 @router.get("/dashboard/session-demo", response_class=HTMLResponse)
 def live_session_demo() -> HTMLResponse:
-    """Serve the offline browser webcam/mic live proctoring demo screen."""
+    """Serve the offline browser webcam/mic live proctoring demo screen (student portal)."""
     html_text = (STATIC_DIR / "session_demo.html").read_text(encoding="utf-8")
     return HTMLResponse(content=html_text)
 
 
-@router.get("/dashboard/tools", response_class=HTMLResponse)
+@router.get("/dashboard/tools", response_class=HTMLResponse, dependencies=[Depends(require_instructor)])
 def instructor_tools_page() -> HTMLResponse:
     """Serve the instructor-only debug overlay and live threshold configuration page."""
     html_text = (STATIC_DIR / "tools.html").read_text(encoding="utf-8")
     return HTMLResponse(content=html_text)
 
 
-@router.post("/dashboard/tools/session")
+@router.post("/dashboard/tools/session", dependencies=[Depends(require_instructor)])
 def start_instructor_debug_session(db: OrmSession = Depends(get_db)) -> dict[str, str]:
     """Start a temporary instructor-only debug calibration session returning session_id and token."""
     sid = f"debug-tools-{uuid4().hex[:8]}"
@@ -336,7 +337,7 @@ def start_instructor_debug_session(db: OrmSession = Depends(get_db)) -> dict[str
     return {"session_id": session_id, "session_token": session_token}
 
 
-@router.get("/incidents/{filename}")
+@router.get("/incidents/{filename}", dependencies=[Depends(require_instructor)])
 def get_incident_photo(filename: str) -> FileResponse:
     """Serve a saved incident frame photo safely (instructor-only once auth is enabled)."""
     safe_name = Path(filename).name

@@ -15,7 +15,7 @@ from app.identity import IdentityConfig
 from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import ReportConfig, compute_overall_risk, render_report_html
-from tests.conftest import assign_student_code, start_assigned_session
+from tests.conftest import assign_student_code, login_instructor, start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -58,6 +58,7 @@ def e2e_client(tmp_path: Path) -> Generator[tuple[TestClient, IdentityConfig, Mo
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client, id_cfg, mon_cfg
     reset_flow_state()
     reset_session_state()

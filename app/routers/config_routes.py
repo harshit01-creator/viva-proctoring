@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.auth import require_instructor
 from app.monitor import MonitorConfig, load_monitor_config, save_monitor_config
 from app.report import effective_warn_at, load_report_config
 from app.schemas import RiskConfigOut
@@ -28,25 +29,25 @@ def get_risk_config() -> RiskConfigOut:
     )
 
 
-@router.get("/monitor/config", response_model=MonitorConfig)
+@router.get("/monitor/config", response_model=MonitorConfig, dependencies=[Depends(require_instructor)])
 def get_monitor_config() -> MonitorConfig:
     """Return the active malpractice monitor thresholds from data/monitor_config.json."""
     return load_monitor_config()
 
 
-@router.put("/monitor/config", response_model=MonitorConfig)
+@router.put("/monitor/config", response_model=MonitorConfig, dependencies=[Depends(require_instructor)])
 def update_monitor_config(payload: MonitorConfig) -> MonitorConfig:
     """Validate and save updated monitor thresholds to data/monitor_config.json."""
     return save_monitor_config(payload)
 
 
-@router.get("/stt/config", response_model=SttConfig)
+@router.get("/stt/config", response_model=SttConfig, dependencies=[Depends(require_instructor)])
 def get_stt_config() -> SttConfig:
     """Return the active faster-whisper model configuration."""
     return load_stt_config()
 
 
-@router.put("/stt/config", response_model=SttConfig)
+@router.put("/stt/config", response_model=SttConfig, dependencies=[Depends(require_instructor)])
 def update_stt_config(payload: SttConfig) -> SttConfig:
     """Validate and persist updated faster-whisper model settings (base/small int8)."""
     return save_stt_config(payload)

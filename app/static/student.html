@@ -22,7 +22,12 @@
 <body>
   <header>
     <strong id="page-title">Student Record</strong>
-    <a href="/dashboard">Back to Instructor Dashboard</a>
+    <div style="display:flex;gap:1rem;align-items:center;">
+      <a href="/dashboard">Back to Instructor Dashboard</a>
+      <form method="post" action="/logout" style="margin:0;">
+        <button type="submit" style="background:#334155;color:#fff;border:none;padding:0.35rem 0.7rem;border-radius:6px;cursor:pointer;">Logout</button>
+      </form>
+    </div>
   </header>
   <main>
     <section class="card" id="student-meta">Loading student details...</section>

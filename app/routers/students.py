@@ -16,13 +16,14 @@ from app.assignments import (
     has_student_started_session,
     import_roster_csv_text,
 )
+from app.auth import require_instructor
 from app.database import get_db
 from app.flow import get_available_question_sets
 from app.identity import decode_image, load_identity_config
 from app.models import Student
 from app.schemas import QuestionSetOut, StudentAssignmentOut
 
-router = APIRouter(tags=["students"])
+router = APIRouter(tags=["students"], dependencies=[Depends(require_instructor)])
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 MAX_STUDENT_UPLOAD_BYTES = 10 * 1024 * 1024
 

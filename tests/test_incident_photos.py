@@ -18,7 +18,7 @@ from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import BROWSER_INTEGRITY_TYPES, load_report_config
 from scripts.purge_incidents import purge_old_incident_photos
-from tests.conftest import start_assigned_session
+from tests.conftest import login_instructor, start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -48,6 +48,7 @@ def photo_client(tmp_path: Path) -> Generator[tuple[TestClient, MonitorConfig], 
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client, mon_cfg
     reset_session_state()
 

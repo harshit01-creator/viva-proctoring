@@ -17,7 +17,7 @@ from app.flow import reset_flow_state
 from app.main import create_app
 from app.models import Answer as AnswerModel, Session as SessionModel
 from app.refinement import wait_for_refinements
-from tests.conftest import start_assigned_session
+from tests.conftest import login_instructor, start_assigned_session
 from app.scorer import _get_language_tool, _get_minilm_model
 
 
@@ -48,6 +48,7 @@ def async_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker], N
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client, TestingSessionLocal
     wait_for_refinements(timeout=10.0)
     reset_flow_state()

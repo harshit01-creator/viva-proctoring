@@ -19,7 +19,7 @@ from app.monitor import (
     process_frame_with_details,
     reset_session_state,
 )
-from tests.conftest import start_assigned_session
+from tests.conftest import login_instructor, start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -174,6 +174,7 @@ def monitor_client(
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client, cfg
     reset_session_state()
 

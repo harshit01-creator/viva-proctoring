@@ -1,10 +1,35 @@
-"""Shared pytest helpers for creating student assignments and starting access-coded sessions."""
+"""Shared pytest fixtures and helpers for authenticated instructor and coded student sessions."""
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+
+from app.auth import reset_login_rate_limiter
+
+TEST_INSTRUCTOR_PASSWORD = "test-instructor-password"
+
+
+@pytest.fixture(autouse=True)
+def _default_test_instructor_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Provide a deterministic test instructor password and clean login limiter per test."""
+    monkeypatch.setenv("VIVA_INSTRUCTOR_PASSWORD", TEST_INSTRUCTOR_PASSWORD)
+    reset_login_rate_limiter()
+    yield
+    reset_login_rate_limiter()
+
+
+def login_instructor(
+    client: TestClient,
+    password: str = TEST_INSTRUCTOR_PASSWORD,
+) -> TestClient:
+    """Sign into an isolated TestClient as the instructor so its cookie jar holds the session."""
+    resp = client.post("/login", json={"password": password})
+    assert resp.status_code == 200, f"Instructor login failed: {resp.status_code} {resp.text}"
+    return client
 
 
 def assign_student_code(

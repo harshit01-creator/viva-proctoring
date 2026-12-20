@@ -18,9 +18,11 @@ os.environ.setdefault("YOLO_OFFLINE", "true")
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
+from app.auth import validate_startup_security_config
 from app.database import init_db
 from app.identity import _get_face_analyzer, load_identity_config
 from app.monitor import _get_face_landmarker, _get_yolo_model, load_monitor_config
+from app.routers.auth_routes import router as auth_router
 from app.routers.config_routes import router as config_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.router_status import router as router_status_router
@@ -73,8 +75,9 @@ def warmup_models() -> float:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
-    """Initialize SQLite schema and warm up local models on startup."""
+    """Enforce startup security config, initialize SQLite schema, and warm up local models."""
     logging.basicConfig(level=logging.INFO)
+    validate_startup_security_config()
     init_db()
     if os.environ.get("VIVA_SKIP_WARMUP") != "1":
         warmup_models()
@@ -100,6 +103,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    application.include_router(auth_router)
     application.include_router(session_router)
     application.include_router(router_status_router)
     application.include_router(dashboard_router)

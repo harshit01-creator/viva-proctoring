@@ -13,7 +13,7 @@ from app.database import Base, get_db
 from app.main import create_app
 from app.models import Session as SessionModel
 from app.monitor import MonitorConfig, reset_session_state
-from tests.conftest import start_assigned_session
+from tests.conftest import login_instructor, start_assigned_session
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -43,6 +43,7 @@ def violation_client(tmp_path: Path) -> Generator[tuple[TestClient, sessionmaker
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client, TestingSessionLocal, cfg
     reset_session_state()
 

@@ -60,8 +60,8 @@ goto :wait_health
 :health_ok
 echo        API /health returned 200 OK.
 
-echo [5/6] Sending throwaway warm-up requests (router + local Ollama)...
-curl.exe -fsS http://127.0.0.1:8000/router/status >nul 2>&1
+echo [5/6] Sending throwaway warm-up requests (risk config + local Ollama)...
+curl.exe -fsS http://127.0.0.1:8000/risk/config >nul 2>&1
 curl.exe -fsS http://127.0.0.1:11434/api/chat -H "Content-Type: application/json" -d "{\"model\":\"qwen2.5:3b\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply JSON: {\\\"ok\\\":true}\"}],\"format\":\"json\",\"stream\":false,\"options\":{\"temperature\":0}}" >nul 2>&1
 
 echo [6/6] Opening Live Viva Demo in Microsoft Edge...

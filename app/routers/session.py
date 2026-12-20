@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.assignments import resolve_access_code_for_session
+from app.auth import require_instructor, require_student_session
 from app.copied_indicator import evaluate_copied_indicator, has_cached_model_answer
 from app.database import get_db
 from app.flow import (
@@ -534,10 +535,10 @@ async def start_session(
 async def log_session_event(
     session_id: str,
     http_request: Request,
+    session: Session = Depends(require_student_session),
     db: OrmSession = Depends(get_db),
 ) -> SessionEventResponse:
     """Persist a proctoring incident event (JSON or multipart with camera snapshot)."""
-    session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
 
     content_type = http_request.headers.get("content-type", "").lower()
@@ -655,10 +656,10 @@ async def process_session_frame(
     session_id: str,
     frame: UploadFile = File(...),
     jpeg_quality: float | None = Form(default=None),
+    session: Session = Depends(require_student_session),
     db: OrmSession = Depends(get_db),
 ) -> FrameProcessResponse:
     """Inspect an uploaded webcam frame for malpractice, log frame quality, and return debug telemetry."""
-    session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
 
     frame_bytes = await _read_bounded_upload(frame)
@@ -729,10 +730,10 @@ async def process_session_frame(
 async def submit_session_answer(
     session_id: str,
     request: Request,
+    session: Session = Depends(require_student_session),
     db: OrmSession = Depends(get_db),
 ) -> AnswerSubmitResponse:
     """Accept audio or transcript, transcribe if audio, score, persist, and advance flow."""
-    session = _get_session_or_404(db, session_id)
     _ensure_session_not_blocked(session)
 
     speech_timing: dict[str, Any] | None = None
@@ -900,10 +901,10 @@ async def submit_session_answer(
 @router.post("/{session_id}/end", response_model=SessionEndResponse)
 def end_session(
     session_id: str,
+    session: Session = Depends(require_student_session),
     db: OrmSession = Depends(get_db),
 ) -> SessionEndResponse:
     """Mark an active viva session as completed and record its end timestamp."""
-    session = _get_session_or_404(db, session_id)
     if session.status == "blocked" or not session.identity_verified:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -919,10 +920,11 @@ def end_session(
 @router.get("/{session_id}/status", response_model=SessionStudentStatusResponse)
 def get_student_session_status(
     session_id: str,
+    session: Session = Depends(require_student_session),
     db: OrmSession = Depends(get_db),
 ) -> SessionStudentStatusResponse:
     """Return student-safe scoring/refinement status (no incidents, photos, or other students)."""
-    _get_session_or_404(db, session_id)
+    _ = session
     report_data = build_session_report(db, session_id)
     safe_questions = [
         {
@@ -948,7 +950,7 @@ def get_student_session_status(
     )
 
 
-@router.get("/{session_id}/report", response_model=SessionReportResponse)
+@router.get("/{session_id}/report", response_model=SessionReportResponse, dependencies=[Depends(require_instructor)])
 def get_session_report(
     session_id: str,
     db: OrmSession = Depends(get_db),
@@ -959,7 +961,7 @@ def get_session_report(
     return SessionReportResponse.model_validate(report_data)
 
 
-@router.get("/{session_id}/report.html", response_class=HTMLResponse)
+@router.get("/{session_id}/report.html", response_class=HTMLResponse, dependencies=[Depends(require_instructor)])
 def get_session_report_html(
     session_id: str,
     db: OrmSession = Depends(get_db),

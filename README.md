@@ -14,7 +14,8 @@ An offline, CPU-only viva proctoring and automated concept-based evaluation syst
 - **Adaptive Question Flow (`app/flow.py`):** Progresses through `data/question_bank.json` and asks up to 1 targeted follow-up question when a candidate scores `< 50%`.
 - **Adaptive Resource Router (`app/router.py`, PS1):** Uses `psutil` RAM/CPU %, active SQLite sessions, and queue depth to route heavy calls across `full_llm`, `similarity_fallback`, in-memory LRU `cache`, or bounded `asyncio` `queue`.
 - **Browser-Integrity Monitoring (`app/static/session_demo.html`, `app/routers/session.py`):** While `sessionState === "active"` (with the `Browser lock` toggle enabled), locks fullscreen and `navigator.keyboard.lock()` on start, displays an opaque `"Return to fullscreen to continue"` blocker if exited, detects and flags `tab_switch`, `window_blur`, `fullscreen_exit`, `copy_paste_attempt` (`copy`/`cut`/`paste`/`select_all`/right-click), and `devtools_shortcut` (`F12`, `Ctrl+Shift+I/J/C`, `Ctrl+U`, `Ctrl+P`, `Ctrl+S`), alerts with a `0.25 s` `880 Hz` Web Audio beep + flash (`1/s` global cap, `5 s` cooldown per monitor flag), and cleanly unlocks everything via `End Session` (`scripts/start_exam_kiosk.bat` launches Edge in kiosk mode).
-- **Consolidated Reports & Offline Dashboard (`app/report.py`, `app/routers/dashboard.py`):** Produces JSON/HTML reports showing `refinement_status` (`"pending"` / `"finalized"`), which answers were `llm_refined`, and risk classification (`low`/`medium`/`high`). Both `/dashboard` and `/dashboard/session-demo` poll every `2 s`, showing `"refining..."` while background LLM refinement runs and updating to final marks once ready.
+- **Consolidated Reports, Incident Photos & Instructor Auth (`app/report.py`, `app/auth.py`, `app/routers/dashboard.py`, `app/routers/students.py`):** Every monitor flag **and** browser-integrity violation (`tab_switch`, `window_blur`, `fullscreen_exit`, `copy_paste_attempt`, `devtools_shortcut`) captures a live camera snapshot into `data/incidents/` (displaying `"no photo available"` if unavailable), with clickable thumbnails and an incident-type filter on the report and `/dashboard`. Instructor routes (`/dashboard`, `/dashboard/students`, `/dashboard/tools`, `/dashboard/student/{id}`, `/sessions*`, `/session/{id}/report*`, `/incidents/*`, `/monitor/config`, `/stt/config`, `/router/status`) are protected by `VIVA_INSTRUCTOR_PASSWORD` (signed `HttpOnly`, `SameSite=Strict`, `8 h` cookie; `5/min` login rate limit; refuses startup without password unless `VIVA_DEV_MODE=1`). Student routes require an instructor-issued one-time `access_code` (ignoring/logging client-tampered ID or paper overrides as `tamper_attempt`) and a per-session `X-Session-Token` that cannot read reports, photos, or other students.
+- **Privacy & Photo Retention (`scripts/purge_incidents.py`):** Incident photos are **face photos and personal data**. `data/incidents/` is gitignored and excluded from the Docker image (`.dockerignore`); `data/risk_config.json` configures `incident_retention_days: 30` for periodic cleanup via `scripts/purge_incidents.py`.
 
 ## Architecture
 
@@ -42,19 +43,20 @@ flowchart LR
 
 ## Quick Setup (5 Commands)
 
-Ensure the Ollama service is running (`ollama serve` or the Ollama desktop app), then run:
+Ensure the Ollama service is running (`ollama serve` or the Ollama desktop app), set `VIVA_INSTRUCTOR_PASSWORD`, then run:
 
 ```powershell
 py -3.11 -m venv venv
 .\venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-ollama pull qwen2.5:3b
+$env:VIVA_INSTRUCTOR_PASSWORD = "your-demo-password"
 python -m uvicorn app.main:app --reload
 ```
 
 Open:
-- Instructor Dashboard: http://127.0.0.1:8000/dashboard
-- Live Webcam/Mic Demo: http://127.0.0.1:8000/dashboard/session-demo
+- Instructor Login & Dashboard: http://127.0.0.1:8000/login -> http://127.0.0.1:8000/dashboard
+- Assign Students & Print Access Codes: http://127.0.0.1:8000/dashboard/students
+- Student Exam Portal (Access Code): http://127.0.0.1:8000/dashboard/session-demo
 - OpenAPI / Swagger UI: http://127.0.0.1:8000/docs
 
 *(Optional OpenCV local webcam demo script: `python scripts/webcam_demo.py --fps 2.5`)*
@@ -64,30 +66,30 @@ Open:
 Ensure Docker Desktop is running and `ollama serve` is active on the host, then:
 
 ```powershell
+$env:VIVA_INSTRUCTOR_PASSWORD = "your-demo-password"
 docker compose up --build
 ```
 
 - Exposes the API on port `8000` with persistent volumes for `data/incidents` and the SQLite database (`/app/data/db/viva_proctoring.db`).
 - Passes `OLLAMA_HOST=http://host.docker.internal:11434` so the container calls your host Ollama instance without cloud APIs.
 - Pre-caches `yolov8n.pt`, `yolov8s.pt`, `face_landmarker.task`, `buffalo_s`, `all-MiniLM-L6-v2`, and `faster-whisper` (`base`) into the image at build time for 100% offline runtime.
-- **Rehearsal / Dev Mode:** Browser lock and alert beeps are always on for students. For rehearsal only, uncomment `# - VIVA_DEV_MODE=1` in [docker-compose.yml](docker-compose.yml) (or set `$env:VIVA_DEV_MODE="1"` before running uvicorn locally). Always keep **laptop speaker volume raised** before starting a live session so the start-click `Sound check` and `1000 Hz` violation pulses are audible.
+- **Rehearsal / Dev Mode:** Browser lock and alert beeps are always on for students, and `VIVA_INSTRUCTOR_PASSWORD` is mandatory on startup (set it in your shell or locally in `docker-compose.yml` — never commit real passwords). For rehearsal only, uncomment `# - VIVA_DEV_MODE=1` in [docker-compose.yml](docker-compose.yml) (disables fullscreen lock, beeps, and missing-password startup check). Always keep **laptop speaker volume raised** before starting a live session so the start-click `Sound check` and `1000 Hz` violation pulses are audible.
 
 ## API Endpoints
 
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/health` | Service health check (`{"status": "ok"}`) |
-| `POST` | `/session/start` | Verify identity from enrollment photo + webcam frame (`multipart/form-data`) or start JSON stub session |
-| `POST` | `/session/{session_id}/frame` | Inspect webcam frame with `YOLOv8s` + MediaPipe + SCRFD and log malpractice incidents |
-| `POST` | `/session/{session_id}/event` | Log a custom proctoring event into `incidents` |
-| `POST` | `/session/{session_id}/answer` | Accept audio (`.webm`/`.wav`/`.mp3`) or text transcript, return immediate similarity score (`pending_llm`) + next question, and trigger background LLM refinement |
-| `GET` | `/session/{session_id}/report` | Consolidated JSON report (`student`, scores, `per_question`, `incidents`, `overall_risk`, `duration`) |
-| `GET` | `/session/{session_id}/report.html` | Self-contained HTML version of the session report |
-| `GET` | `/sessions` | List all sessions with status and risk summaries |
-| `GET` | `/router/status` | Live `psutil` RAM/CPU metrics and last 20 routing decisions |
-| `GET` | `/dashboard` | Offline instructor dashboard UI |
-| `GET` | `/dashboard/tools` | Instructor-only live debug overlay & threshold configuration page |
-| `GET` | `/dashboard/session-demo` | Offline student viva UI (top mirrored camera preview with `"Camera active"` dot, `3 s` centering guide, mandatory exam lock & alerts) |
+| `GET` | `/login`, `POST /login`, `POST /logout` | Instructor login UI, signed `HttpOnly`/`SameSite=Strict` cookie (`8 h`), and logout (`5/min` rate limit) |
+| `POST` | `/session/start`, `GET /session/code/{code}` | Lookup assignment by one-time access code (`404`/`409`/`410`), verify identity photo, issue `session_token` |
+| `POST` | `/session/{session_id}/frame` | Inspect webcam frame (`YOLOv8s` + MediaPipe + SCRFD) with student `X-Session-Token` |
+| `POST` | `/session/{session_id}/event` | Log monitor or browser event with optional camera JPEG snapshot (student `X-Session-Token`) |
+| `POST` | `/session/{session_id}/answer` | Enforce fixed/seeded paper order, accept audio/transcript, return instant score + trigger background LLM refinement |
+| `GET` | `/session/{session_id}/status` | Student-safe refinement/marks status poll (`X-Session-Token`, no incidents/photos) |
+| `GET` | `/session/{session_id}/report`, `/report.html` | **Instructor-only** consolidated JSON/HTML report with incident thumbnails & type filter |
+| `GET` | `/incidents/{filename}` | **Instructor-only** saved incident frame JPEG endpoint (never served to students) |
+| `GET` | `/sessions*`, `/router/status`, `/dashboard*` | **Instructor-only** paginated sessions, CSV export, student assignment CRUD (`/dashboard/students`), tools |
+| `GET` | `/dashboard/session-demo` | Offline student viva UI (access code entry, read-only assignment, top mirrored preview, mandatory lock & alerts) |
 | `GET` | `/risk/config` | Violation limits (`max_violations`, `warn_at`), `frame_interval_ms`, and strict mode state |
 
 ## Configuration Files
@@ -114,7 +116,8 @@ Exported OpenAPI specification: [docs/openapi.json](docs/openapi.json)
 Additional docs: [docs/MODEL_CARD.md](docs/MODEL_CARD.md), [docs/EVALUATION.md](docs/EVALUATION.md), [docs/SUMMARY.md](docs/SUMMARY.md), [docs/MANUAL_TESTS.md](docs/MANUAL_TESTS.md)
 
 ## Known Limitations
-- **Browser-integrity scope:** The live demo page **locks, detects, flags and alerts** within the active browser tab, and **cannot prevent OS-level shortcuts, a second device, or a virtual machine** (see [scripts/start_exam_kiosk.bat](scripts/start_exam_kiosk.bat)).
+- **Auth & local machine access limit:** Instructor login and per-session student tokens protect against a student using the browser UI or calling student APIs from their station, **not** against someone who already has administrative/host access to the server machine or the local SQLite database file.
+- **Incident face photos (personal data):** Monitor flags and browser-event snapshots store student face photos under gitignored `data/incidents/`. Set `incident_retention_days` (`30` default in `data/risk_config.json`) and run `python scripts/purge_incidents.py` periodically to purge aged photos.
 - **Closed notebooks & hidden devices:** Closed notebooks and hidden or partly hidden devices may be mislabeled or missed by COCO object detection (vertical spiral notebooks can trigger `cell_phone`/`laptop` — grouped cleanly as `unauthorized_object`), and small wireless **earbuds are not detected**.
 - **Photo-level spoofing:** Single-frame 2D face verification (`InsightFace buffalo_s`) compares facial embeddings without active 3D depth or blink liveness anti-spoofing, so holding a high-resolution printed/screen photo could spoof identity check.
 - **English only:** `faster-whisper` (`language="en"`), `all-MiniLM-L6-v2`, `language_tool_python` (`en-US`), and the DBMS question bank only support English responses.

@@ -15,7 +15,7 @@ from app.report import (
     compute_overall_risk,
     load_report_config,
 )
-from tests.conftest import start_assigned_session
+from tests.conftest import login_instructor, start_assigned_session
 
 
 @pytest.fixture()
@@ -41,6 +41,7 @@ def integrity_client(tmp_path: Path) -> Generator[TestClient, None, None]:
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client
 
 

@@ -17,6 +17,7 @@ from app.flow import load_questions_for_set, reset_flow_state
 from app.identity import IdentityConfig
 from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
+from tests.conftest import login_instructor
 
 ASSETS_DIR = Path("tests/assets")
 
@@ -50,6 +51,7 @@ def assign_client(
     test_app = create_app()
     test_app.dependency_overrides[get_db] = override_get_db
     with TestClient(test_app) as client:
+        login_instructor(client)
         yield client, id_cfg, mon_cfg
     reset_session_state()
     reset_flow_state()

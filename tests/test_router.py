@@ -18,6 +18,7 @@ from app.router import (
     load_router_config,
     route_request,
 )
+from tests.conftest import login_instructor
 
 
 def _mock_psutil(ram_percent: float, cpu_percent: float):
@@ -163,6 +164,7 @@ def router_client() -> Generator[TestClient, None, None]:
         default_router._history.clear()
     app = create_app()
     with TestClient(app) as client:
+        login_instructor(client)
         yield client
 
 

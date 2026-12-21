@@ -17,8 +17,8 @@
     }
     h1 { margin: 0 0 0.4rem; font-size: 1.25rem; }
     p { margin: 0 0 1.2rem; color: #64748b; font-size: 0.9rem; }
-    label { display: block; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.35rem; }
-    input[type="password"] {
+    label { display: block; font-weight: 600; font-size: 0.85rem; margin: 0.65rem 0 0.35rem; }
+    input[type="text"], input[type="password"] {
       width: 100%; padding: 0.6rem 0.7rem; border: 1px solid #cbd5e1;
       border-radius: 8px; font-size: 0.95rem;
     }
@@ -36,17 +36,19 @@
 </head>
 <body>
   <div class="login-card">
-    <h1>Instructor Sign In</h1>
-    <p>Enter the instructor password (`VIVA_INSTRUCTOR_PASSWORD`) to access reports, student assignments, and incident photos.</p>
+    <h1>Instructor login</h1>
+    <p>Enter your instructor username and password to access reports, student assignments, and incident photos.</p>
     <div id="err-box" class="error-box">__ERROR_MESSAGE__</div>
     <form method="post" action="/login">
       <input type="hidden" name="next" value="__NEXT_PATH__" />
-      <label for="instructor-password">Instructor Password</label>
-      <input id="instructor-password" name="password" type="password" required autofocus />
-      <button type="submit">Sign In</button>
+      <label for="instructor-username">Username</label>
+      <input id="instructor-username" name="username" type="text" required autofocus />
+      <label for="instructor-password">Password</label>
+      <input id="instructor-password" name="password" type="password" required />
+      <button type="submit">Login</button>
     </form>
     <div class="links">
-      <a href="/dashboard/session-demo">Student Exam Portal (Access Code Required)</a>
+      <a href="/">Back to Front Page (Instructor &amp; Student Logins)</a>
     </div>
   </div>
 </body>

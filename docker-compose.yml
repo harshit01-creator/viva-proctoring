@@ -12,7 +12,8 @@ services:
     environment:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - VIVA_DB_PATH=/app/data/db/viva_proctoring.db
-      # Set VIVA_INSTRUCTOR_PASSWORD in a local gitignored .env file (or shell env) before `docker compose up` (never commit passwords).
+      # Instructor credentials: set VIVA_INSTRUCTOR_PASSWORD (and optional VIVA_INSTRUCTOR_USERNAME, default "instructor") in a local gitignored .env file (never commit real passwords).
+      - VIVA_INSTRUCTOR_USERNAME=${VIVA_INSTRUCTOR_USERNAME:-instructor}
       - VIVA_INSTRUCTOR_PASSWORD=${VIVA_INSTRUCTOR_PASSWORD:-}
       # Rehearsal only: uncomment to disable fullscreen lock, beeps, and startup password requirement
       # - VIVA_DEV_MODE=1

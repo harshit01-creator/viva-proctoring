@@ -64,10 +64,10 @@ echo [5/6] Sending throwaway warm-up requests (risk config + local Ollama)...
 curl.exe -fsS http://127.0.0.1:8000/risk/config >nul 2>&1
 curl.exe -fsS http://127.0.0.1:11434/api/chat -H "Content-Type: application/json" -d "{\"model\":\"qwen2.5:3b\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply JSON: {\\\"ok\\\":true}\"}],\"format\":\"json\",\"stream\":false,\"options\":{\"temperature\":0}}" >nul 2>&1
 
-echo [6/6] Opening Live Viva Demo in Microsoft Edge...
+echo [6/6] Opening Front Page in Microsoft Edge...
 if not "%VIVA_NO_BROWSER%"=="1" (
-    start "" msedge "http://localhost:8000/dashboard/session-demo"
+    start "" msedge "http://localhost:8000/"
 )
 
-powershell -NoProfile -Command "Write-Host 'READY - Offline Viva Proctoring System is running at http://localhost:8000/dashboard/session-demo' -ForegroundColor Green"
+powershell -NoProfile -Command "Write-Host 'READY - Offline Viva Proctoring System is running at http://localhost:8000/' -ForegroundColor Green"
 exit /b 0

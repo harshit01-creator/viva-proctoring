@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Offline Viva Proctoring System</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: #0f172a;
+      color: #fff;
+      padding: 1.5rem 1.25rem;
+      text-align: center;
+    }
+    header h1 {
+      margin: 0 0 0.35rem;
+      font-size: clamp(1.35rem, 2.5vw, 1.85rem);
+    }
+    header p {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 0.96rem;
+    }
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: 960px;
+      margin: 1.75rem auto;
+      padding: 0 1rem;
+    }
+    .session-banner {
+      background: #dbeafe;
+      border: 1px solid #93c5fd;
+      color: #1e3a8a;
+      border-radius: 10px;
+      padding: 0.9rem 1.15rem;
+      margin-bottom: 1.25rem;
+      display: none;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .session-banner.visible { display: flex; }
+    .session-actions { display: flex; gap: 0.65rem; align-items: center; flex-wrap: wrap; }
+    .btn-link {
+      display: inline-block;
+      padding: 0.55rem 0.95rem;
+      border-radius: 8px;
+      background: #1d4ed8;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+    .btn-logout {
+      padding: 0.55rem 0.9rem;
+      border: none;
+      border-radius: 8px;
+      background: #475569;
+      color: #fff;
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.25rem;
+    }
+    @media (max-width: 720px) {
+      .cards { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.5rem;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+    .card h2 {
+      margin: 0 0 0.35rem;
+      font-size: 1.2rem;
+      color: #0f172a;
+    }
+    .card .subtitle {
+      margin: 0 0 1.1rem;
+      font-size: 0.88rem;
+      color: #64748b;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.85rem;
+      margin: 0.65rem 0 0.3rem;
+    }
+    input[type="text"], input[type="password"] {
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      background: #fff;
+    }
+    button.login-btn {
+      width: 100%;
+      margin-top: 1.1rem;
+      padding: 0.7rem;
+      border: none;
+      border-radius: 8px;
+      background: #1d4ed8;
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+    button.login-btn.student { background: #0f766e; }
+    .error-box {
+      display: none;
+      margin-bottom: 0.85rem;
+      padding: 0.6rem 0.75rem;
+      border-radius: 8px;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #fca5a5;
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    .error-box.visible { display: block; }
+    footer {
+      text-align: center;
+      padding: 1rem;
+      color: #64748b;
+      font-size: 0.86rem;
+      border-top: 1px solid #e2e8f0;
+      background: #fff;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Offline Viva Proctoring System</h1>
+    <p>CPU-only automated viva evaluation, live malpractice monitoring, and local identity verification.</p>
+  </header>
+
+  <main>
+    <div id="active-session-banner" class="session-banner __CONTINUE_CLASS__" role="status">
+      <span>Signed in: <strong>__ACTIVE_ROLE_LABEL__</strong></span>
+      <div class="session-actions">
+        <a class="btn-link" href="__CONTINUE_URL__">__CONTINUE_TEXT__</a>
+        <form method="post" action="/logout" style="margin:0;">
+          <button type="submit" class="btn-logout">Logout</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="cards">
+      <section class="card" aria-label="Instructor login">
+        <h2>Instructor login</h2>
+        <p class="subtitle">Manage students, question sets, live dashboard, reports, and incident photos.</p>
+        <div id="instructor-error" class="error-box __INSTRUCTOR_ERROR_CLASS__" role="alert">__INSTRUCTOR_ERROR__</div>
+        <form method="post" action="/login">
+          <input type="hidden" name="portal" value="home" />
+          <input type="hidden" name="next" value="__NEXT_PATH__" />
+          <label for="instr-username">Username</label>
+          <input id="instr-username" name="username" type="text" value="__INSTRUCTOR_USERNAME_PREFILL__" autocomplete="username" required />
+          <label for="instr-password">Password</label>
+          <input id="instr-password" name="password" type="password" autocomplete="current-password" required />
+          <button type="submit" class="login-btn">Login</button>
+        </form>
+      </section>
+
+      <section class="card" aria-label="Student login">
+        <h2>Student login</h2>
+        <p class="subtitle">Check your assigned question paper, test your camera &amp; mic, and start your viva exam.</p>
+        <div id="student-error" class="error-box __STUDENT_ERROR_CLASS__" role="alert">__STUDENT_ERROR__</div>
+        <form method="post" action="/login/student">
+          <label for="stu-username">Username (Student ID)</label>
+          <input id="stu-username" name="username" type="text" value="__STUDENT_USERNAME_PREFILL__" placeholder="e.g. 22CS042" autocomplete="username" required />
+          <label for="stu-password">Password</label>
+          <input id="stu-password" name="password" type="password" autocomplete="current-password" />
+          <button type="submit" class="login-btn student">Login</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    Offline viva proctoring. Nothing leaves this computer.
+  </footer>
+</body>
+</html>

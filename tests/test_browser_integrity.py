@@ -15,7 +15,7 @@ from app.report import (
     compute_overall_risk,
     load_report_config,
 )
-from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
+from tests.conftest import assign_student, login_instructor, seed_fixture_question_bank, start_assigned_session, student_get
 
 
 @pytest.fixture()
@@ -49,7 +49,9 @@ def integrity_client(tmp_path: Path) -> Generator[TestClient, None, None]:
 
 def test_browser_event_types_grouping_and_totals(integrity_client: TestClient) -> None:
     """All 5 browser-integrity event types persist, group under browser_integrity, and aggregate totals."""
-    session_id = start_assigned_session(integrity_client, "stu-bi-1", "dbms-quick")["session_id"]
+    started = start_assigned_session(integrity_client, "stu-bi-1", "dbms-quick")
+    session_id = started["session_id"]
+    hdr = {"X-Session-Token": started["session_token"]}
 
     events = [
         ("tab_switch", {"seconds_away": 4.25}),
@@ -61,6 +63,7 @@ def test_browser_event_types_grouping_and_totals(integrity_client: TestClient) -
     for idx, (ev_type, data) in enumerate(events):
         resp = integrity_client.post(
             f"/session/{session_id}/event",
+            headers=hdr,
             json={
                 "type": ev_type,
                 "timestamp": f"2026-12-19T18:00:0{idx}Z",
@@ -119,9 +122,11 @@ def test_browser_risk_thresholds_from_risk_config(integrity_client: TestClient) 
     assert compute_overall_risk(3, cfg, browser_violation_count=3, browser_seconds_away=0.0) == "high"
 
     # End-to-end check: 1 violation > 30s away => high risk
-    s_long_away = start_assigned_session(integrity_client, "stu-bi-long", "dbms-quick")["session_id"]
+    s_long_started = start_assigned_session(integrity_client, "stu-bi-long", "dbms-quick")
+    s_long_away = s_long_started["session_id"]
     integrity_client.post(
         f"/session/{s_long_away}/event",
+        headers={"X-Session-Token": s_long_started["session_token"]},
         json={"type": "tab_switch", "timestamp": "2026-12-19T18:01:00Z", "data": {"seconds_away": 31.5}},
     )
     rep_long = integrity_client.get(f"/session/{s_long_away}/report").json()
@@ -130,13 +135,17 @@ def test_browser_risk_thresholds_from_risk_config(integrity_client: TestClient) 
     assert rep_long["overall_risk"] == "high"
 
     # End-to-end check: 2 quick violations (<=30s) => medium risk
-    s_med = start_assigned_session(integrity_client, "stu-bi-med", "dbms-quick")["session_id"]
+    s_med_started = start_assigned_session(integrity_client, "stu-bi-med", "dbms-quick")
+    s_med = s_med_started["session_id"]
+    med_hdr = {"X-Session-Token": s_med_started["session_token"]}
     integrity_client.post(
         f"/session/{s_med}/event",
+        headers=med_hdr,
         json={"type": "window_blur", "timestamp": "2026-12-19T18:02:00Z", "data": {}},
     )
     integrity_client.post(
         f"/session/{s_med}/event",
+        headers=med_hdr,
         json={"type": "copy_paste_attempt", "timestamp": "2026-12-19T18:02:05Z", "data": {"action": "copy"}},
     )
     rep_med = integrity_client.get(f"/session/{s_med}/report").json()
@@ -150,20 +159,25 @@ def test_event_endpoint_rejects_unknown_session_404_and_unknown_type_422(
     """POST /session/{id}/event rejects unknown session IDs with 404 and unsupported types with 422."""
     missing_resp = integrity_client.post(
         "/session/nonexistent-session-999/event",
+        headers={"X-Session-Token": "some-token"},
         json={"type": "tab_switch", "timestamp": "2026-12-19T18:05:00Z", "data": {}},
     )
     assert missing_resp.status_code == 404
 
-    session_id = start_assigned_session(integrity_client, "stu-bi-val", "dbms-quick")["session_id"]
+    val_started = start_assigned_session(integrity_client, "stu-bi-val", "dbms-quick")
+    session_id = val_started["session_id"]
+    val_hdr = {"X-Session-Token": val_started["session_token"]}
 
     bad_type = integrity_client.post(
         f"/session/{session_id}/event",
+        headers=val_hdr,
         json={"type": "made_up_violation", "timestamp": "2026-12-19T18:05:05Z", "data": {}},
     )
     assert bad_type.status_code == 422
 
     bad_seconds = integrity_client.post(
         f"/session/{session_id}/event",
+        headers=val_hdr,
         json={"type": "tab_switch", "timestamp": "2026-12-19T18:05:10Z", "data": {"seconds_away": -2}},
     )
     assert bad_seconds.status_code == 422
@@ -171,15 +185,18 @@ def test_event_endpoint_rejects_unknown_session_404_and_unknown_type_422(
 
 def test_end_session_endpoint_and_report_access(integrity_client: TestClient) -> None:
     """POST /session/{id}/end marks session completed while preserving /report access and 404 checks."""
-    assert integrity_client.post("/session/missing-sess/end").status_code == 404
+    assert integrity_client.post("/session/missing-sess/end", headers={"X-Session-Token": "some-token"}).status_code == 404
 
-    session_id = start_assigned_session(integrity_client, "stu-bi-end", "dbms-quick")["session_id"]
+    end_started = start_assigned_session(integrity_client, "stu-bi-end", "dbms-quick")
+    session_id = end_started["session_id"]
+    end_hdr = {"X-Session-Token": end_started["session_token"]}
 
     integrity_client.post(
         f"/session/{session_id}/event",
+        headers=end_hdr,
         json={"type": "copy_paste_attempt", "timestamp": "2026-12-19T18:15:00Z", "data": {"action": "copy"}},
     )
-    end_resp = integrity_client.post(f"/session/{session_id}/end")
+    end_resp = integrity_client.post(f"/session/{session_id}/end", headers=end_hdr)
     assert end_resp.status_code == 200
     assert end_resp.json() == {"status": "ended"}
 
@@ -190,8 +207,9 @@ def test_end_session_endpoint_and_report_access(integrity_client: TestClient) ->
 
 
 def test_session_demo_contains_browser_integrity_hooks(integrity_client: TestClient) -> None:
-    """Live session demo page embeds strict exam lock states, beep alert, overlay, and unlock hooks."""
-    html = integrity_client.get("/dashboard/session-demo").text
+    """Live exam page (and /dashboard/session-demo redirect) embeds strict exam lock states, beep alert, overlay, and unlock hooks."""
+    assign_student(integrity_client, "stu-hooks-1", "dbms-quick")
+    html = student_get(integrity_client, "stu-hooks-1", "/exam").text
     for expected in (
         "sessionState",
         "End Session",
@@ -274,7 +292,8 @@ def test_server_dev_mode_disables_strict_mode_without_exposing_to_student_ui(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """VIVA_DEV_MODE=1 flips strict_mode server-side for rehearsal while absent from student HTML."""
+    assign_student(integrity_client, "stu-dev-1", "dbms-quick")
     assert integrity_client.get("/risk/config").json()["strict_mode"] is True
     monkeypatch.setenv("VIVA_DEV_MODE", "1")
     assert integrity_client.get("/risk/config").json()["strict_mode"] is False
-    assert "VIVA_DEV_MODE" not in integrity_client.get("/dashboard/session-demo").text
+    assert "VIVA_DEV_MODE" not in student_get(integrity_client, "stu-dev-1", "/exam").text

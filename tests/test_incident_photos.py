@@ -18,7 +18,7 @@ from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import BROWSER_INTEGRITY_TYPES, load_report_config
 from scripts.purge_incidents import purge_old_incident_photos
-from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
+from tests.conftest import assign_student, login_instructor, seed_fixture_question_bank, start_assigned_session, student_get
 
 ASSETS_DIR = Path("tests/fixtures/assets")
 
@@ -62,7 +62,9 @@ def test_browser_event_saves_snapshot_for_all_types_and_missing_shows_fallback(
     client, mon_cfg = photo_client
     face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
 
-    sid = start_assigned_session(client, "stu-snap-1", "dbms-quick")["session_id"]
+    started = start_assigned_session(client, "stu-snap-1", "dbms-quick")
+    sid = started["session_id"]
+    hdr1 = {"X-Session-Token": started["session_token"]}
 
     with patch("app.routers.session.load_monitor_config", return_value=mon_cfg), patch(
         "app.routers.dashboard.load_monitor_config", return_value=mon_cfg
@@ -70,6 +72,7 @@ def test_browser_event_saves_snapshot_for_all_types_and_missing_shows_fallback(
         for idx, ev_type in enumerate(sorted(BROWSER_INTEGRITY_TYPES)):
             resp = client.post(
                 f"/session/{sid}/event",
+                headers=hdr1,
                 data={
                     "type": ev_type,
                     "timestamp": f"2026-12-20T10:00:0{idx}Z",
@@ -91,9 +94,11 @@ def test_browser_event_saves_snapshot_for_all_types_and_missing_shows_fallback(
             assert img_resp.headers["content-type"].startswith("image/jpeg")
 
         # Event without snapshot stores frame_path=None and displays "no photo available"
-        sid2 = start_assigned_session(client, "stu-snap-2", "dbms-quick")["session_id"]
+        started2 = start_assigned_session(client, "stu-snap-2", "dbms-quick")
+        sid2 = started2["session_id"]
         no_snap = client.post(
             f"/session/{sid2}/event",
+            headers={"X-Session-Token": started2["session_token"]},
             json={"type": "window_blur", "timestamp": "2026-12-20T10:01:00Z", "data": {}},
         )
         assert no_snap.status_code == 200
@@ -118,7 +123,8 @@ def test_dashboard_and_student_hooks_for_snapshots_and_type_filter(
     assert "no photo available" in dash_html
     assert "openPhotoModal" in dash_html
 
-    demo_html = client.get("/dashboard/session-demo").text
+    assign_student(client, "stu-hooks-photo", "dbms-quick")
+    demo_html = student_get(client, "stu-hooks-photo", "/exam").text
     assert "captureSnapshotBlobSafe" in demo_html
     assert 'form.append("snapshot"' in demo_html
     assert "/incidents/" not in demo_html

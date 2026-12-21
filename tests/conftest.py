@@ -74,11 +74,82 @@ def _default_test_instructor_env(monkeypatch: pytest.MonkeyPatch) -> Generator[N
 def login_instructor(
     client: TestClient,
     password: str = TEST_INSTRUCTOR_PASSWORD,
+    username: str = "instructor",
 ) -> TestClient:
     """Sign into an isolated TestClient as the instructor so its cookie jar holds the session."""
-    resp = client.post("/login", json={"password": password})
+    resp = client.post("/login", json={"username": username, "password": password})
     assert resp.status_code == 200, f"Instructor login failed: {resp.status_code} {resp.text}"
     return client
+
+
+def login_student(
+    client: TestClient,
+    student_id: str,
+    password: str = "",
+) -> TestClient:
+    """Sign into an isolated TestClient as a student via /login/student."""
+    resp = client.post("/login/student", json={"username": student_id, "password": password})
+    assert resp.status_code == 200, f"Student login failed: {resp.status_code} {resp.text}"
+    return client
+
+
+def get_student_cookies(
+    client: TestClient,
+    student_id: str,
+    password: str = "",
+) -> dict[str, str]:
+    """Mint a real student cookie jar without overwriting the caller client's instructor cookie."""
+    saved = dict(client.cookies)
+    client.cookies.clear()
+    try:
+        r = client.post("/login/student", json={"username": student_id, "password": password})
+        assert r.status_code == 200, f"Student login failed: {r.status_code} {r.text}"
+        return dict(client.cookies)
+    finally:
+        client.cookies.clear()
+        client.cookies.update(saved)
+
+
+def student_post_start(
+    client: TestClient,
+    cookie_student_id: str,
+    *,
+    data: dict[str, Any] | None = None,
+    files: dict[str, Any] | None = None,
+) -> Any:
+    """Authenticate as cookie_student_id and POST /session/start without clobbering client cookies."""
+    stu_cookies = get_student_cookies(client, cookie_student_id)
+    saved = dict(client.cookies)
+    client.cookies.clear()
+    client.cookies.update(stu_cookies)
+    try:
+        return client.post(
+            "/session/start",
+            data=data if data is not None else {"student_id": cookie_student_id},
+            files=files,
+        )
+    finally:
+        client.cookies.clear()
+        client.cookies.update(saved)
+
+
+def student_get(
+    client: TestClient,
+    cookie_student_id: str,
+    path: str,
+    *,
+    follow_redirects: bool = True,
+) -> Any:
+    """Authenticate as cookie_student_id and GET a student route without clobbering client cookies."""
+    stu_cookies = get_student_cookies(client, cookie_student_id)
+    saved = dict(client.cookies)
+    client.cookies.clear()
+    client.cookies.update(stu_cookies)
+    try:
+        return client.get(path, follow_redirects=follow_redirects)
+    finally:
+        client.cookies.clear()
+        client.cookies.update(saved)
 
 
 def assign_student(
@@ -112,17 +183,25 @@ def start_assigned_session(
     question_set_id: str = "dbms-quick",
     name: str | None = None,
 ) -> dict[str, Any]:
-    """Assign student with reference photo, verify matching live frame by ID, and return session payload."""
+    """Assign student with reference photo, sign in as student, verify live frame, and return session payload."""
     assign_student(
         client,
         student_id=student_id,
         question_set_id=question_set_id,
         name=name,
     )
-    resp = client.post(
-        "/session/start",
-        data={"student_id": student_id},
-        files={"frame": ("cam.jpg", DEFAULT_FACE_BYTES, "image/jpeg")},
-    )
+    stu_cookies = get_student_cookies(client, student_id)
+    saved = dict(client.cookies)
+    client.cookies.clear()
+    client.cookies.update(stu_cookies)
+    try:
+        resp = client.post(
+            "/session/start",
+            data={"student_id": student_id},
+            files={"frame": ("cam.jpg", DEFAULT_FACE_BYTES, "image/jpeg")},
+        )
+    finally:
+        client.cookies.clear()
+        client.cookies.update(saved)
     assert resp.status_code == 200, f"Unexpected start failure: {resp.status_code} {resp.text}"
     return resp.json()

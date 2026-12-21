@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import Base, get_db
 from app.main import create_app
-from tests.conftest import login_instructor, seed_fixture_question_bank, start_assigned_session
+from tests.conftest import assign_student, login_instructor, seed_fixture_question_bank, start_assigned_session, student_get
 
 
 @pytest.fixture()
@@ -44,10 +44,12 @@ def dashboard_client(tmp_path: Path) -> Generator[TestClient, None, None]:
 
 def test_get_sessions_list_with_risk_and_status(dashboard_client: TestClient) -> None:
     """GET /sessions lists sessions with status, risk badge, scores, and incident counts."""
-    s1 = start_assigned_session(dashboard_client, "stu-dash-1", "dbms-quick")["session_id"]
+    started = start_assigned_session(dashboard_client, "stu-dash-1", "dbms-quick")
+    s1 = started["session_id"]
 
     dashboard_client.post(
         f"/session/{s1}/event",
+        headers={"X-Session-Token": started["session_token"]},
         json={"type": "gaze_away", "timestamp": "2026-12-19T13:00:00Z", "data": {"confidence": 0.9}},
     )
 
@@ -80,7 +82,8 @@ def test_dashboard_and_session_demo_pages_offline(dashboard_client: TestClient) 
     assert "2000" in dash_html
     assert "refining..." in dash_html
 
-    demo_resp = dashboard_client.get("/dashboard/session-demo")
+    assign_student(dashboard_client, "stu-page-1", "dbms-quick")
+    demo_resp = student_get(dashboard_client, "stu-page-1", "/exam")
     assert demo_resp.status_code == 200
     assert "text/html" in demo_resp.headers["content-type"]
     demo_html = demo_resp.text

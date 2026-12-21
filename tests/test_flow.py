@@ -118,11 +118,13 @@ def test_post_answer_audio_and_followup_flow(flow_client: TestClient, tmp_path: 
     """POST /session/{id}/answer accepts audio upload (STT) or text and returns flow state."""
     start_body = start_assigned_session(flow_client, "stu-flow-1", "dbms-quick")
     session_id = start_body["session_id"]
+    hdr = {"X-Session-Token": start_body["session_token"]}
     assert "normalization" in start_body["first_question"].lower()
 
     # 1. Submit empty/weak text -> triggers follow-up on DBMS-01
     weak_resp = flow_client.post(
         f"/session/{session_id}/answer",
+        headers=hdr,
         json={
             "question_id": "DBMS-01",
             "transcript": "I am not sure about that.",
@@ -141,6 +143,7 @@ def test_post_answer_audio_and_followup_flow(flow_client: TestClient, tmp_path: 
     with patch("app.routers.session.load_identity_config", return_value=cfg):
         audio_resp = flow_client.post(
             f"/session/{session_id}/answer",
+            headers=hdr,
             data={"question_id": "DBMS-01"},
             files={"audio": ("sample_answer.wav", wav_bytes, "audio/wav")},
         )
@@ -155,6 +158,7 @@ def test_post_answer_audio_and_followup_flow(flow_client: TestClient, tmp_path: 
     # 3. Answer DBMS-02 -> flow finishes
     final_resp = flow_client.post(
         f"/session/{session_id}/answer",
+        headers=hdr,
         json={
             "question_id": "DBMS-02",
             "transcript": (

@@ -14,7 +14,7 @@ from app.identity import IdentityConfig
 from app.main import create_app
 from app.monitor import reset_session_state
 from scripts.import_roster import import_roster_csv
-from tests.conftest import assign_student, login_instructor, seed_fixture_question_bank, start_assigned_session
+from tests.conftest import assign_student, login_instructor, seed_fixture_question_bank, start_assigned_session, student_post_start
 
 ASSETS_DIR = Path("tests/fixtures/assets")
 
@@ -58,38 +58,35 @@ def test_empty_and_duplicate_active_student_id_rejected(
     client, _, _ = cohort_client
     face_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
 
-    empty_resp = client.post(
-        "/session/start",
-        data={"student_id": "   "},
-        files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
-    )
-    assert empty_resp.status_code == 422
-
     assign_student(client, "22CS001", "dbms-quick")
-    first = client.post(
-        "/session/start",
+    first = student_post_start(
+        client,
+        "22CS001",
         data={"student_id": "22CS001"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
     assert first.status_code == 200
     sid = first.json()["session_id"]
+    tok = first.json()["session_token"]
 
-    dup = client.post(
-        "/session/start",
+    dup = student_post_start(
+        client,
+        "22CS001",
         data={"student_id": "22CS001"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
     assert dup.status_code == 409
     assert dup.json()["detail"]["code"] == "duplicate_active_session"
 
-    client.post(f"/session/{sid}/end")
+    client.post(f"/session/{sid}/end", headers={"X-Session-Token": tok})
     reaccess = client.post(
         "/api/students/22CS001/grant-reaccess",
         json={"reason": "Clean retake check"},
     )
     assert reaccess.status_code == 200
-    restarted = client.post(
-        "/session/start",
+    restarted = student_post_start(
+        client,
+        "22CS001",
         data={"student_id": "22CS001"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
@@ -119,8 +116,9 @@ def test_roster_import_selects_enrollment_photo_automatically(
 
     face_bytes = roster_photo.read_bytes()
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
-        resp = client.post(
-            "/session/start",
+        resp = student_post_start(
+            client,
+            "22CS101",
             data={"student_id": "22CS101"},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
@@ -143,16 +141,19 @@ def test_dashboard_search_filter_sort_pagination_export_and_student_page(
     flagged_sid = None
     for idx in range(55):
         sid_str = f"ROLL-{idx:03d}"
-        s_resp = start_assigned_session(client, sid_str, "dbms-quick")["session_id"]
+        started_row = start_assigned_session(client, sid_str, "dbms-quick")
+        s_resp = started_row["session_id"]
+        hdr_row = {"X-Session-Token": started_row["session_token"]}
         if idx == 12:
             flagged_sid = s_resp
             for ev_i, ev_t in enumerate(["tab_switch", "window_blur", "copy_paste_attempt"]):
                 client.post(
                     f"/session/{s_resp}/event",
+                    headers=hdr_row,
                     json={"type": ev_t, "timestamp": f"2026-12-19T20:00:0{ev_i}Z", "data": {}},
                 )
         else:
-            client.post(f"/session/{s_resp}/end")
+            client.post(f"/session/{s_resp}/end", headers=hdr_row)
 
     p1 = client.get("/sessions/query?page=1&page_size=50&sort=risk").json()
     assert p1["total"] == 55

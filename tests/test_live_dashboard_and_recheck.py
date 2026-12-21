@@ -20,7 +20,7 @@ from app.main import create_app
 from app.models import Incident, Session as SessionModel, Student
 from app.monitor import MonitorConfig, evaluate_periodic_identity_recheck, reset_session_state
 from app.report import ReportConfig
-from tests.conftest import login_instructor, seed_fixture_question_bank
+from tests.conftest import login_instructor, seed_fixture_question_bank, student_post_start
 
 ASSETS_DIR = Path("tests/fixtures/assets")
 
@@ -89,8 +89,9 @@ def _create_student_and_start(
         patch("app.routers.session.load_identity_config", return_value=id_cfg),
         patch("app.routers.session.verify_identity", return_value={"verified": True, "distance": 0.14, "threshold": 0.60, "reason": "matched"}),
     ):
-        start = client.post(
-            "/session/start",
+        start = student_post_start(
+            client,
+            student_id,
             data={"student_id": student_id},
             files={"frame": ("live.jpg", face_bytes, "image/jpeg")},
         )
@@ -263,8 +264,9 @@ def test_live_dashboard_ordering_student_history_and_auth_isolation(
         db.commit()
 
     # Reuse Attempt -> logs reuse_attempt on 22LIVE01
-    reuse = client.post(
-        "/session/start",
+    reuse = student_post_start(
+        client,
+        "22LIVE01",
         data={"student_id": "22LIVE01"},
         files={"frame": ("live.jpg", face_bytes, "image/jpeg")},
     )
@@ -280,8 +282,9 @@ def test_live_dashboard_ordering_student_history_and_auth_isolation(
         patch("app.routers.session.load_identity_config", return_value=id_cfg),
         patch("app.routers.session.verify_identity", return_value={"verified": True, "distance": 0.12, "threshold": 0.60, "reason": "matched"}),
     ):
-        s1_attempt2 = client.post(
-            "/session/start",
+        s1_attempt2 = student_post_start(
+            client,
+            "22LIVE01",
             data={"student_id": "22LIVE01"},
             files={"frame": ("live.jpg", face_bytes, "image/jpeg")},
         ).json()["session_id"]

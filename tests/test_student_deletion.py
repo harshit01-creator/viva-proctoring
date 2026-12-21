@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import ReportConfig
-from tests.conftest import ASSETS_DIR, login_instructor, seed_fixture_question_bank
+from tests.conftest import ASSETS_DIR, login_instructor, seed_fixture_question_bank, student_post_start
 
 
 @pytest.fixture()
@@ -102,8 +102,9 @@ def test_delete_locked_student_blocked_while_active_then_hard_deleted_with_audit
     assert enroll_path.is_file()
 
     # 2. Start session -> while in progress, delete is blocked with clear message.
-    s_start = client.post(
-        "/session/start",
+    s_start = student_post_start(
+        client,
+        "DEL-001",
         data={"student_id": "DEL-001"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     ).json()
@@ -265,8 +266,8 @@ def test_instructor_end_active_session_and_bulk_delete(
         ).status_code == 201
 
     # Start active sessions for both; grant re-access after ending BULK-1 to verify AttemptGrant cleanup too.
-    s1 = client.post("/session/start", data={"student_id": "BULK-1"}, files={"frame": ("1.jpg", face_bytes, "image/jpeg")}).json()
-    s2 = client.post("/session/start", data={"student_id": "BULK-2"}, files={"frame": ("2.jpg", face_bytes, "image/jpeg")}).json()
+    s1 = student_post_start(client, "BULK-1", data={"student_id": "BULK-1"}, files={"frame": ("1.jpg", face_bytes, "image/jpeg")}).json()
+    s2 = student_post_start(client, "BULK-2", data={"student_id": "BULK-2"}, files={"frame": ("2.jpg", face_bytes, "image/jpeg")}).json()
     client.post(f"/session/{s1['session_id']}/end", headers={"X-Session-Token": s1["session_token"]})
     client.post("/api/students/BULK-1/grant-reaccess", json={"reason": "Retry check"})
 

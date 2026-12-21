@@ -18,7 +18,7 @@ from app.main import create_app
 from app.models import Question, QuestionSet, Session as VivaSession, Student
 from app.monitor import MonitorConfig, reset_session_state
 from scripts.reset_data import reset_all_data
-from tests.conftest import ASSETS_DIR, login_instructor
+from tests.conftest import ASSETS_DIR, login_instructor, student_get, student_post_start
 
 
 def _make_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -176,25 +176,34 @@ def test_selection_order_default_set1_assigned_and_reports(
         assert created_auto["question_set_is_auto"] is True
         assert created_auto["question_set_display"] == "General viva (default, auto)"
 
-        r_lookup_c = client.post("/session/lookup", json={"student_id": "AUTO-1"})
-        assert r_lookup_c.status_code == 200
-        lk_c = r_lookup_c.json()
-        assert lk_c["question_set_id"] == DEFAULT_VIVA_SET_ID
-        assert lk_c["question_set_label"] == "General viva (default)"
-        assert lk_c["question_count"] == 8
+        # Authenticate as AUTO-1 to check /session/lookup, /exam, and /session/start.
+        from tests.conftest import get_student_cookies
+        saved_c = dict(client.cookies)
+        client.cookies.clear()
+        client.cookies.update(get_student_cookies(client, "AUTO-1"))
+        try:
+            r_lookup_c = client.post("/session/lookup", json={"student_id": "AUTO-1"})
+            assert r_lookup_c.status_code == 200
+            lk_c = r_lookup_c.json()
+            assert lk_c["question_set_id"] == DEFAULT_VIVA_SET_ID
+            assert lk_c["question_set_label"] == "General viva (default)"
+            assert lk_c["question_count"] == 8
 
-        # Student page renders read-only Question paper text with no editable selector.
-        demo_html = client.get("/dashboard/session-demo")
-        assert demo_html.status_code == 200
-        assert "Question paper:" in demo_html.text
+            # Student exam page renders read-only Question paper text with no editable selector.
+            demo_html = client.get("/exam")
+            assert demo_html.status_code == 200
+            assert "Question paper:" in demo_html.text
 
-        r_start_c = client.post(
-            "/session/start",
-            data={"student_id": "AUTO-1", "question_set_id": "set-2"},
-            files={"frame": ("cam.jpg", sample_jpg, "image/jpeg")},
-        )
-        assert r_start_c.status_code == 200
-        st_c = r_start_c.json()
+            r_start_c = client.post(
+                "/session/start",
+                data={"student_id": "AUTO-1", "question_set_id": "set-2"},
+                files={"frame": ("cam.jpg", sample_jpg, "image/jpeg")},
+            )
+            assert r_start_c.status_code == 200
+            st_c = r_start_c.json()
+        finally:
+            client.cookies.clear()
+            client.cookies.update(saved_c)
         assert st_c["question_set_id"] == DEFAULT_VIVA_SET_ID
         assert st_c["question_set_is_auto"] is True
         assert st_c["question_set_display"] == "General viva (default, auto)"
@@ -221,8 +230,9 @@ def test_selection_order_default_set1_assigned_and_reports(
         assert r_create_b.json()["question_set_is_auto"] is True
         assert r_create_b.json()["question_set_display"] == "Set 1 (auto)"
 
-        r_start_b = client.post(
-            "/session/start",
+        r_start_b = student_post_start(
+            client,
+            "AUTO-2",
             data={"student_id": "AUTO-2"},
             files={"frame": ("cam.jpg", sample_jpg, "image/jpeg")},
         )
@@ -243,8 +253,9 @@ def test_selection_order_default_set1_assigned_and_reports(
         assert r_create_a.json()["question_set_is_auto"] is False
         assert r_create_a.json()["question_set_display"] == "Set 2 (v1)"
 
-        r_start_a = client.post(
-            "/session/start",
+        r_start_a = student_post_start(
+            client,
+            "ASSN-2",
             data={"student_id": "ASSN-2"},
             files={"frame": ("cam.jpg", sample_jpg, "image/jpeg")},
         )

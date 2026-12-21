@@ -22,7 +22,7 @@ from app.main import create_app
 from app.models import Question, QuestionSet, Student
 from app.monitor import MonitorConfig, reset_session_state
 from app.pdf_importer import MAX_PDF_BYTES, validate_pdf_upload, PdfValidationError
-from tests.conftest import ASSETS_DIR, TEST_INSTRUCTOR_PASSWORD, login_instructor
+from tests.conftest import ASSETS_DIR, TEST_INSTRUCTOR_PASSWORD, login_instructor, student_post_start
 
 
 def _build_student_table_pdf(rows: list[tuple[str, str, str, Path | None]]) -> bytes:
@@ -198,8 +198,9 @@ def test_student_list_pdf_table_and_one_per_page_review_reupload_and_locks(
     assert client.get(f"/api/uploads/{prev['stored_pdf_name']}").status_code == 200
 
     # One-per-page PDF test + re-upload confirmation & lock after session starts.
-    r_start = client.post(
-        "/session/start",
+    r_start = student_post_start(
+        client,
+        "STU-1",
         data={"student_id": "STU-1"},
         files={"frame": ("cam.jpg", face_ok.read_bytes(), "image/jpeg")},
     )
@@ -370,8 +371,9 @@ def test_question_paper_pdf_preview_ollama_fallback_save_and_versioning(
         data={"student_id": "OS-STU-1", "name": "Kiran Rao", "question_set_id": "os-midterm"},
         files={"enrollment_photo": ("enroll.jpg", face_ok.read_bytes(), "image/jpeg")},
     )
-    r_start = client.post(
-        "/session/start",
+    r_start = student_post_start(
+        client,
+        "OS-STU-1",
         data={"student_id": "OS-STU-1"},
         files={"frame": ("cam.jpg", face_ok.read_bytes(), "image/jpeg")},
     )

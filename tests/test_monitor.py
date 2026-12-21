@@ -186,12 +186,14 @@ def test_post_session_frame_endpoint_logs_incident(
 ) -> None:
     """POST /session/{id}/frame analyzes uploaded image and logs Incident in report."""
     client, cfg = monitor_client
-    session_id = start_assigned_session(client, "stu-mon-1", "dbms")["session_id"]
+    started = start_assigned_session(client, "stu-mon-1", "dbms")
+    session_id = started["session_id"]
 
     two_faces_bytes = (ASSETS_DIR / "two_faces.jpg").read_bytes()
     with patch("app.routers.session.load_monitor_config", return_value=cfg):
         frame_resp = client.post(
             f"/session/{session_id}/frame",
+            headers={"X-Session-Token": started["session_token"]},
             files={"frame": ("two_faces.jpg", two_faces_bytes, "image/jpeg")},
         )
 
@@ -219,7 +221,9 @@ def test_debug_telemetry_per_class_and_multi_confirm(
             "multiple_faces_confirm_frames": 2,
         }
     )
-    session_id = start_assigned_session(client, "stu-dbg-1", "dbms")["session_id"]
+    started_dbg = start_assigned_session(client, "stu-dbg-1", "dbms")
+    session_id = started_dbg["session_id"]
+    dbg_hdr = {"X-Session-Token": started_dbg["session_token"]}
 
     phone_bytes = (ASSETS_DIR / "phone.jpg").read_bytes()
     two_faces_bytes = (ASSETS_DIR / "two_faces.jpg").read_bytes()
@@ -227,6 +231,7 @@ def test_debug_telemetry_per_class_and_multi_confirm(
     with patch("app.routers.session.load_monitor_config", return_value=cfg):
         p_resp = client.post(
             f"/session/{session_id}/frame",
+            headers=dbg_hdr,
             data={"jpeg_quality": "0.88"},
             files={"frame": ("phone.jpg", phone_bytes, "image/jpeg")},
         )
@@ -245,12 +250,14 @@ def test_debug_telemetry_per_class_and_multi_confirm(
         # multiple_faces_confirm_frames=2: 1st frame does not flag, 2nd frame flags.
         mf1 = client.post(
             f"/session/{session_id}/frame",
+            headers=dbg_hdr,
             files={"frame": ("mf1.jpg", two_faces_bytes, "image/jpeg")},
         ).json()
         assert "multiple_faces" not in [f["type"] for f in mf1["flags"]]
 
         mf2 = client.post(
             f"/session/{session_id}/frame",
+            headers=dbg_hdr,
             files={"frame": ("mf2.jpg", two_faces_bytes, "image/jpeg")},
         ).json()
         assert "multiple_faces" in [f["type"] for f in mf2["flags"]]

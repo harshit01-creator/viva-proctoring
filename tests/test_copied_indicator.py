@@ -20,7 +20,7 @@ from app.main import create_app
 from app.monitor import reset_session_state
 from app.refinement import wait_for_refinements
 from app.scorer import communication_score, get_question_by_id
-from tests.conftest import FIXTURES_DIR, login_instructor, seed_fixture_question_bank, start_assigned_session
+from tests.conftest import FIXTURES_DIR, login_instructor, seed_fixture_question_bank, start_assigned_session, student_get
 
 
 @pytest.fixture(autouse=True)
@@ -138,10 +138,12 @@ def test_indicator_is_instructor_only_and_never_changes_marks_or_risk(
     indicator_client: TestClient,
 ) -> None:
     """Indicator appears on /report, /report.html, and /dashboard only; absent from /answer and student HTML."""
-    sid = start_assigned_session(indicator_client, "stu-ind-1", "dbms-quick")["session_id"]
+    started = start_assigned_session(indicator_client, "stu-ind-1", "dbms-quick")
+    sid = started["session_id"]
 
     ans_resp = indicator_client.post(
         f"/session/{sid}/answer",
+        headers={"X-Session-Token": started["session_token"]},
         json={
             "question_id": "DBMS-01",
             "transcript": (
@@ -173,7 +175,7 @@ def test_indicator_is_instructor_only_and_never_changes_marks_or_risk(
     assert "Experimental, not validated" in dash_html
     assert INDICATOR_DISCLAIMER in dash_html
 
-    student_html = indicator_client.get("/dashboard/session-demo").text
+    student_html = student_get(indicator_client, "stu-ind-1", "/exam").text
     assert "copied_indicator" not in student_html
     assert INDICATOR_DISCLAIMER not in student_html
 

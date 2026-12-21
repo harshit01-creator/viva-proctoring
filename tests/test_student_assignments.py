@@ -17,7 +17,7 @@ from app.identity import IdentityConfig
 from app.main import create_app
 from app.models import Incident, Session as SessionModel
 from app.monitor import MonitorConfig, reset_session_state
-from tests.conftest import login_instructor, seed_fixture_question_bank
+from tests.conftest import login_instructor, seed_fixture_question_bank, student_get, student_post_start
 
 ASSETS_DIR = Path("tests/fixtures/assets")
 
@@ -122,25 +122,18 @@ def test_no_access_codes_in_schema_and_reference_face_validation(
     finally:
         db.close()
 
-    # Old code management routes are removed; student page has NO access-code input
+    # Old code management routes are removed; exam page has NO access-code input
     assert client.post("/api/students/22ID01/set-code", json={"access_code": "ABC12345"}).status_code == 404
     assert client.post("/api/students/22ID01/regenerate-code").status_code == 404
     assert client.post("/api/students/22ID01/revoke-code").status_code == 404
-    demo_html = client.get("/dashboard/session-demo").text
+    demo_html = student_get(client, "22ID01", "/exam").text
     assert 'id="student-id"' in demo_html
     assert 'id="access-code"' not in demo_html
 
-    # Unknown ID returns generic "ID not found"
-    unk_lookup = client.post("/session/lookup", json={"student_id": "UNKNOWN-999"})
-    assert unk_lookup.status_code == 404
-    assert unk_lookup.json()["detail"]["message"] == "ID not found"
-    unk_start = client.post(
-        "/session/start",
-        data={"student_id": "UNKNOWN-999"},
-        files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
-    )
-    assert unk_start.status_code == 404
-    assert unk_start.json()["detail"]["message"] == "ID not found"
+    # Unknown ID returns "Student ID not found. Ask your instructor." on /login/student
+    unk_login = client.post("/login/student", json={"username": "UNKNOWN-999", "password": ""})
+    assert unk_login.status_code == 404
+    assert unk_login.json()["detail"] == "Student ID not found. Ask your instructor."
 
 
 def test_one_time_reuse_refused_logged_and_grant_reaccess_creates_attempt_2(
@@ -163,8 +156,9 @@ def test_one_time_reuse_refused_logged_and_grant_reaccess_creates_attempt_2(
     with patch("app.routers.session.load_identity_config", return_value=id_cfg), patch(
         "app.routers.session.load_monitor_config", return_value=mon_cfg
     ):
-        s1 = client.post(
-            "/session/start",
+        s1 = student_post_start(
+            client,
+            "22ONCE01",
             data={"student_id": "22ONCE01"},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
@@ -175,8 +169,9 @@ def test_one_time_reuse_refused_logged_and_grant_reaccess_creates_attempt_2(
 
         # End attempt 1 -> same Student ID cannot start again without re-access grant
         assert client.post(f"/session/{sid_1}/end", headers={"X-Session-Token": tok_1}).status_code == 200
-        reuse = client.post(
-            "/session/start",
+        reuse = student_post_start(
+            client,
+            "22ONCE01",
             data={"student_id": "22ONCE01"},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
@@ -198,8 +193,9 @@ def test_one_time_reuse_refused_logged_and_grant_reaccess_creates_attempt_2(
         assert grant.json()["current_attempt_number"] == 2
         assert grant.json()["attempt_status"] == "ready"
 
-        s2 = client.post(
-            "/session/start",
+        s2 = student_post_start(
+            client,
+            "22ONCE01",
             data={"student_id": "22ONCE01"},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
@@ -252,8 +248,9 @@ def test_face_mismatch_preserves_attempt_logs_photo_and_locks_after_3_failures(
         ),
     ):
         for attempt in (1, 2):
-            r = client.post(
-                "/session/start",
+            r = student_post_start(
+                client,
+                "22LOCK01",
                 data={"student_id": "22LOCK01"},
                 files={"frame": (f"bad{attempt}.jpg", face_bytes, "image/jpeg")},
             )
@@ -263,8 +260,9 @@ def test_face_mismatch_preserves_attempt_logs_photo_and_locks_after_3_failures(
             assert d["failed_face_attempts"] == attempt
             assert d["face_locked"] is False
 
-        r3 = client.post(
-            "/session/start",
+        r3 = student_post_start(
+            client,
+            "22LOCK01",
             data={"student_id": "22LOCK01"},
             files={"frame": ("bad3.jpg", face_bytes, "image/jpeg")},
         )
@@ -272,8 +270,9 @@ def test_face_mismatch_preserves_attempt_logs_photo_and_locks_after_3_failures(
         assert r3.json()["detail"]["face_locked"] is True
 
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
-        locked_start = client.post(
-            "/session/start",
+        locked_start = student_post_start(
+            client,
+            "22LOCK01",
             data={"student_id": "22LOCK01"},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
@@ -299,8 +298,9 @@ def test_face_mismatch_preserves_attempt_logs_photo_and_locks_after_3_failures(
 
     assert client.post("/api/students/22LOCK01/unlock").status_code == 200
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
-        ok = client.post(
-            "/session/start",
+        ok = student_post_start(
+            client,
+            "22LOCK01",
             data={"student_id": "22LOCK01"},
             files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
         )
@@ -327,8 +327,9 @@ def test_tamper_attempt_and_fixed_paper_order(
     with patch("app.routers.session.load_identity_config", return_value=id_cfg), patch(
         "app.routers.session.load_monitor_config", return_value=mon_cfg
     ):
-        start = client.post(
-            "/session/start",
+        start = student_post_start(
+            client,
+            "22TAMP-A",
             data={
                 "student_id": "22TAMP-A",
                 "name": "Spoofed Name",

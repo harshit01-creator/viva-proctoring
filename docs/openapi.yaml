@@ -4,6 +4,35 @@ info:
   description: CPU-only offline viva proctoring and automated evaluation API.
   version: 0.1.0
 paths:
+  /:
+    get:
+      tags:
+      - auth
+      summary: Home Page
+      description: Serve the offline front page with Instructor and Student login
+        cards.
+      operationId: home_page__get
+      parameters:
+      - name: next
+        in: query
+        required: false
+        schema:
+          type: string
+          default: /dashboard
+          title: Next
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /login:
     get:
       tags:
@@ -36,9 +65,23 @@ paths:
       tags:
       - auth
       summary: Login Submit
-      description: Authenticate instructor password, issue signed HttpOnly/SameSite=Strict
-        cookie (8h).
+      description: Authenticate instructor username + password, issue HttpOnly/SameSite=Strict
+        8h cookie.
       operationId: login_submit_login_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /login/student:
+    post:
+      tags:
+      - auth
+      summary: Student Login Submit
+      description: Authenticate student ID against roster (any password accepted &
+        discarded), issue 4h student cookie.
+      operationId: student_login_submit_login_student_post
       responses:
         '200':
           description: Successful Response
@@ -50,8 +93,8 @@ paths:
       tags:
       - auth
       summary: Logout Submit
-      description: Revoke active instructor cookie and redirect to /login (or JSON
-        ok).
+      description: Revoke active instructor and/or student cookies and redirect to
+        '/' (or JSON ok).
       operationId: logout_submit_logout_post
       responses:
         '200':
@@ -59,12 +102,59 @@ paths:
           content:
             application/json:
               schema: {}
+  /student:
+    get:
+      tags:
+      - student-portal
+      summary: Student Portal Page
+      description: Serve the student landing portal (rules, camera/mic test, status,
+        Start exam button).
+      operationId: student_portal_page_student_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+  /exam:
+    get:
+      tags:
+      - student-portal
+      summary: Student Exam Page
+      description: Serve the locked live viva exam page (requires student cookie).
+      operationId: student_exam_page_exam_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+  /api/student/me:
+    get:
+      tags:
+      - student-portal
+      summary: Get Student Portal Info
+      description: Return assigned paper, attempt, plain-words status, rules, and
+        conditionally released scores.
+      operationId: get_student_portal_info_api_student_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Get Student Portal Info Api Student Me Get
   /session/lookup:
     post:
       tags:
       - session
       summary: Lookup Assignment By Id
-      description: Validate Student ID and return read-only assignment metadata.
+      description: Return read-only assignment metadata strictly for the logged-in
+        student cookie ID.
       operationId: lookup_assignment_by_id_session_lookup_post
       requestBody:
         content:
@@ -90,7 +180,7 @@ paths:
       tags:
       - session
       summary: Start Session
-      description: Verify student_id + live face match against instructor reference
+      description: Verify student cookie ID + live face match against instructor reference
         photo before starting.
       operationId: start_session_session_start_post
       responses:
@@ -628,17 +718,16 @@ paths:
     get:
       tags:
       - dashboard
-      summary: Live Session Demo
-      description: Serve the offline browser webcam/mic live proctoring demo screen
-        (student portal).
-      operationId: live_session_demo_dashboard_session_demo_get
+      summary: Legacy Session Demo Redirect
+      description: Redirect legacy /dashboard/session-demo path to /exam (requires
+        student cookie).
+      operationId: legacy_session_demo_redirect_dashboard_session_demo_get
       responses:
         '200':
           description: Successful Response
           content:
-            text/html:
-              schema:
-                type: string
+            application/json:
+              schema: {}
   /dashboard/tools:
     get:
       tags:
@@ -992,6 +1081,34 @@ paths:
       summary: Unlock Student Face Lock
       description: Clear 3-failure face lock so the candidate can verify again.
       operationId: unlock_student_face_lock_api_students__student_id__unlock_post
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Student Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentAssignmentOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/students/{student_id}/release-results:
+    post:
+      tags:
+      - students
+      summary: Toggle Student Results Released
+      description: Toggle whether the student may view their viva scores on /student
+        (default False).
+      operationId: toggle_student_results_released_api_students__student_id__release_results_post
       parameters:
       - name: student_id
         in: path
@@ -3230,6 +3347,10 @@ components:
           type: boolean
           title: Face Locked
           default: false
+        results_released:
+          type: boolean
+          title: Results Released
+          default: false
         reaccess_grants:
           items:
             additionalProperties: true
@@ -3325,6 +3446,10 @@ components:
           type: boolean
           title: Face Locked
           default: false
+        results_released:
+          type: boolean
+          title: Results Released
+          default: false
         reaccess_grants:
           items:
             additionalProperties: true
@@ -3353,13 +3478,12 @@ components:
       properties:
         student_id:
           type: string
-          minLength: 1
           title: Student Id
+          default: ''
       type: object
-      required:
-      - student_id
       title: StudentLookupRequest
-      description: Payload for ID-only student assignment lookup.
+      description: Optional payload for student assignment lookup (server resolves
+        identity from student cookie).
     StudentLookupResponse:
       properties:
         student_id:

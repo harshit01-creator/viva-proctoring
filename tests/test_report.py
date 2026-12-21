@@ -15,7 +15,7 @@ from app.identity import IdentityConfig
 from app.main import create_app
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import ReportConfig, compute_overall_risk, render_report_html
-from tests.conftest import assign_student_code, login_instructor, seed_fixture_question_bank, start_assigned_session
+from tests.conftest import assign_student_code, login_instructor, seed_fixture_question_bank, start_assigned_session, student_post_start
 
 ASSETS_DIR = Path("tests/fixtures/assets")
 
@@ -77,20 +77,23 @@ def test_end_to_end_viva_session_report_and_html(
     # 1. Start session with real InsightFace photo verification by Student ID.
     assign_student_code(client, "stu-e2e-1", "dbms-quick", name="Student stu-e2e-1")
     with patch("app.routers.session.load_identity_config", return_value=id_cfg):
-        start_resp = client.post(
-            "/session/start",
+        start_resp = student_post_start(
+            client,
+            "stu-e2e-1",
             data={"student_id": "stu-e2e-1"},
             files={"frame": ("webcam.jpg", face_bytes, "image/jpeg")},
         )
     assert start_resp.status_code == 200
     start_body = start_resp.json()
     session_id = start_body["session_id"]
+    hdr = {"X-Session-Token": start_body["session_token"]}
     assert start_body["identity_verified"] is True
     assert "normalization" in start_body["first_question"].lower()
 
     # 2. Answer 2 questions by text.
     ans1_resp = client.post(
         f"/session/{session_id}/answer",
+        headers=hdr,
         json={
             "question_id": "DBMS-01",
             "transcript": (
@@ -108,6 +111,7 @@ def test_end_to_end_viva_session_report_and_html(
 
     ans2_resp = client.post(
         f"/session/{session_id}/answer",
+        headers=hdr,
         json={
             "question_id": "DBMS-02",
             "transcript": (
@@ -129,6 +133,7 @@ def test_end_to_end_viva_session_report_and_html(
     with patch("app.routers.session.load_monitor_config", return_value=mon_cfg):
         clean_frame_resp = client.post(
             f"/session/{session_id}/frame",
+            headers=hdr,
             files={"frame": ("normal.jpg", face_bytes, "image/jpeg")},
         )
         assert clean_frame_resp.status_code == 200
@@ -136,6 +141,7 @@ def test_end_to_end_viva_session_report_and_html(
 
         phone_frame_1 = client.post(
             f"/session/{session_id}/frame",
+            headers=hdr,
             files={"frame": ("phone1.jpg", phone_bytes, "image/jpeg")},
         )
         assert phone_frame_1.status_code == 200
@@ -143,6 +149,7 @@ def test_end_to_end_viva_session_report_and_html(
 
         phone_frame_2 = client.post(
             f"/session/{session_id}/frame",
+            headers=hdr,
             files={"frame": ("phone2.jpg", phone_bytes, "image/jpeg")},
         )
         assert phone_frame_2.status_code == 200
@@ -229,11 +236,13 @@ def test_unauthorized_object_grouping_for_phone_laptop_and_book(
 ) -> None:
     """cell_phone, laptop, and book preserve raw type while grouping under unauthorized_object."""
     client, _, _ = e2e_client
-    session_id = start_assigned_session(client, "stu-grp-1", "dbms-quick")["session_id"]
+    started_grp = start_assigned_session(client, "stu-grp-1", "dbms-quick")
+    session_id = started_grp["session_id"]
 
     for idx, flag_type in enumerate(("cell_phone", "laptop", "book", "gaze_away")):
         ev_resp = client.post(
             f"/session/{session_id}/event",
+            headers={"X-Session-Token": started_grp["session_token"]},
             json={
                 "type": flag_type,
                 "timestamp": f"2026-12-19T15:50:0{idx}Z",

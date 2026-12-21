@@ -454,10 +454,12 @@ def scorer_client(tmp_path: Path) -> Generator[TestClient, None, None]:
 
 def test_post_answer_stores_scores_and_updates_report(scorer_client: TestClient) -> None:
     """POST /session/{id}/answer persists Answer row and GET /report reflects scores."""
-    session_id = start_assigned_session(scorer_client, "stu-scorer-1", "dbms")["session_id"]
+    started = start_assigned_session(scorer_client, "stu-scorer-1", "dbms")
+    session_id = started["session_id"]
 
     ans_resp = scorer_client.post(
         f"/session/{session_id}/answer",
+        headers={"X-Session-Token": started["session_token"]},
         json={
             "question_id": "DBMS-01",
             "transcript": (

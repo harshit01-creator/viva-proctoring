@@ -19,7 +19,7 @@ from app.main import create_app
 from app.models import Incident, Session as VivaSession, Student
 from app.monitor import MonitorConfig, reset_session_state
 from app.report import ReportConfig
-from tests.conftest import ASSETS_DIR, login_instructor
+from tests.conftest import ASSETS_DIR, login_instructor, student_get, student_post_start
 
 
 def _make_sample_question(q_id: str, prompt: str, marks: float = 5.0) -> dict[str, object]:
@@ -178,8 +178,9 @@ def test_question_set_presets_duplicate_lock_and_versioning(
     assert listed["set-1"]["locked"] is False
 
     # Start session with SET-STU-1 on set-1 -> set-1 becomes read-only.
-    s1_start = client.post(
-        "/session/start",
+    s1_start = student_post_start(
+        client,
+        "SET-STU-1",
         data={"student_id": "SET-STU-1"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
@@ -212,8 +213,9 @@ def test_question_set_presets_duplicate_lock_and_versioning(
         data={"student_id": "SET-STU-2", "name": "Bob Two", "question_set_id": "Set 1 v2"},
         files={"enrollment_photo": ("f.jpg", face_bytes, "image/jpeg")},
     )
-    s2_start = client.post(
-        "/session/start",
+    s2_start = student_post_start(
+        client,
+        "SET-STU-2",
         data={"student_id": "SET-STU-2"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
@@ -290,8 +292,9 @@ def test_student_pdf_csv_aliases_unknown_set_blocking_and_bulk_distribution(
     assert csv_res["unknown_sets"] == [{"student_id": "C-02", "question_set": "MissingSet"}]
 
     # Lock A-01 by starting a session; confirm student cannot tamper/change set.
-    s_a1 = client.post(
-        "/session/start",
+    s_a1 = student_post_start(
+        client,
+        "A-01",
         data={"student_id": "A-01", "question_set_id": "set-2"},
         files={"frame": ("cam.jpg", face_bytes, "image/jpeg")},
     )
@@ -304,8 +307,8 @@ def test_student_pdf_csv_aliases_unknown_set_blocking_and_bulk_distribution(
     # Verify PUT /api/students/{id} blocks changing started student's set.
     assert client.put("/api/students/A-01", json={"question_set_id": "set-2"}).status_code == 409
 
-    # Verify student demo page has no <select> and shows Question paper read-only text.
-    demo_html = client.get("/dashboard/session-demo").text
+    # Verify student exam page has no <select> and shows Question paper read-only text.
+    demo_html = student_get(client, "A-02", "/exam").text
     assert "Question paper:" in demo_html
     assert '<select id="question-set"' not in demo_html
 

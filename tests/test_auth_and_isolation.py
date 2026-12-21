@@ -138,8 +138,11 @@ def test_all_instructor_routes_require_login_and_reject_student_tokens(
                 assert resp.status_code == 200
                 assert 'action="/logout"' in resp.text
 
-        # Unauthenticated student client starts Session A & Session B cleanly by ID
-        with TestClient(test_app) as stu_a, TestClient(test_app) as stu_b:
+        # Student clients log in via /login/student and start Session A & Session B cleanly by ID
+        with TestClient(test_app) as stu_a, TestClient(test_app) as stu_b, TestClient(test_app) as anon:
+            assert stu_a.post("/login/student", json={"username": "22AUTH-A", "password": ""}).status_code == 200
+            assert stu_b.post("/login/student", json={"username": "22AUTH-B", "password": ""}).status_code == 200
+
             start_a = stu_a.post(
                 "/session/start",
                 data={"student_id": "22AUTH-A"},
@@ -173,7 +176,7 @@ def test_all_instructor_routes_require_login_and_reject_student_tokens(
             assert stu_a.post(f"/session/{sid_a}/end").status_code == 401
             assert stu_a.post(f"/session/{sid_b}/end", headers={"X-Session-Token": tok_a}).status_code == 403
 
-            # Unauthenticated AND Student-token clients are rejected on EVERY instructor route
+            # Unauthenticated AND Student clients are rejected on EVERY instructor route
             instructor_get_routes = [
                 "/dashboard",
                 "/dashboard/students",
@@ -193,7 +196,7 @@ def test_all_instructor_routes_require_login_and_reject_student_tokens(
                 "/router/status",
             ]
             for route in instructor_get_routes:
-                unauth_api = stu_a.get(route, follow_redirects=False)
+                unauth_api = anon.get(route, follow_redirects=False)
                 assert unauth_api.status_code == 401, f"{route} did not return 401 unauthenticated"
 
                 with_stu_tok = stu_a.get(
@@ -201,18 +204,19 @@ def test_all_instructor_routes_require_login_and_reject_student_tokens(
                     headers={"X-Session-Token": tok_a},
                     follow_redirects=False,
                 )
-                assert with_stu_tok.status_code == 401, f"{route} leaked data to student token"
+                assert with_stu_tok.status_code in (401, 403), f"{route} leaked data to student cookie/token"
 
-            # Browser navigation (Accept: text/html) to dashboard redirects cleanly to /login
-            redir = stu_a.get("/dashboard", headers={"Accept": "text/html"}, follow_redirects=False)
+            # Browser navigation (Accept: text/html) to dashboard redirects cleanly to '/'
+            redir = anon.get("/dashboard", headers={"Accept": "text/html"}, follow_redirects=False)
             assert redir.status_code in (302, 307)
-            assert "/login" in redir.headers["location"]
+            assert redir.headers["location"] == "/"
 
-            # Also verify protected POST/PUT instructor routes
-            assert stu_a.put("/monitor/config", json={}).status_code == 401
-            assert stu_a.put("/stt/config", json={}).status_code == 401
-            assert stu_a.post("/api/students", json={}).status_code == 401
-            assert stu_a.post("/dashboard/tools/session").status_code == 401
+            # Also verify protected POST/PUT instructor routes reject both unauth & student
+            for check_c in (anon, stu_a):
+                assert check_c.put("/monitor/config", json={}).status_code in (401, 403)
+                assert check_c.put("/stt/config", json={}).status_code in (401, 403)
+                assert check_c.post("/api/students", json={}).status_code in (401, 403)
+                assert check_c.post("/dashboard/tools/session").status_code in (401, 403)
 
         # Logged-in instructor CAN fetch report, HTML report, and incident photo
         with TestClient(test_app) as instr:

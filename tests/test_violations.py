@@ -59,11 +59,14 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
     assert risk_cfg["max_violations"] == 5
     assert risk_cfg["warn_at"] == 3
 
-    session_id = start_assigned_session(client, "stu-viol-1", "dbms-quick")["session_id"]
+    started = start_assigned_session(client, "stu-viol-1", "dbms-quick")
+    session_id = started["session_id"]
+    hdr = {"X-Session-Token": started["session_token"]}
 
     # 1. Rapid repeat of same event type (<1.5s) is debounced and does not increment count.
     r1 = client.post(
         f"/session/{session_id}/event",
+        headers=hdr,
         json={"type": "copy_paste_attempt", "timestamp": "2026-12-19T19:00:00.0Z", "data": {}},
     ).json()
     assert r1["status"] == "logged"
@@ -72,6 +75,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
 
     r1_dup = client.post(
         f"/session/{session_id}/event",
+        headers=hdr,
         json={"type": "copy_paste_attempt", "timestamp": "2026-12-19T19:00:00.8Z", "data": {}},
     ).json()
     assert r1_dup["status"] == "debounced"
@@ -80,6 +84,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
     # 2. Violation #2 -> still none; #3 -> warn_at; #4 -> final warning; #5 -> terminated_violations.
     r2 = client.post(
         f"/session/{session_id}/event",
+        headers=hdr,
         json={"type": "window_blur", "timestamp": "2026-12-19T19:00:02.0Z", "data": {}},
     ).json()
     assert r2["violation_count"] == 2
@@ -87,6 +92,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
 
     r3 = client.post(
         f"/session/{session_id}/event",
+        headers=hdr,
         json={"type": "tab_switch", "timestamp": "2026-12-19T19:00:04.0Z", "data": {"seconds_away": 2.0}},
     ).json()
     assert r3["violation_count"] == 3
@@ -95,6 +101,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
 
     r4 = client.post(
         f"/session/{session_id}/event",
+        headers=hdr,
         json={"type": "devtools_shortcut", "timestamp": "2026-12-19T19:00:06.0Z", "data": {"shortcut": "F12"}},
     ).json()
     assert r4["violation_count"] == 4
@@ -103,6 +110,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
 
     r5 = client.post(
         f"/session/{session_id}/event",
+        headers=hdr,
         json={"type": "fullscreen_exit", "timestamp": "2026-12-19T19:00:08.0Z", "data": {}},
     ).json()
     assert r5["violation_count"] == 5
@@ -125,6 +133,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
     # 3. Further /event, /answer, and /frame calls return 409 Conflict with clear body.
     ev_409 = client.post(
         f"/session/{session_id}/event",
+        headers=hdr,
         json={"type": "window_blur", "timestamp": "2026-12-19T19:00:10.0Z", "data": {}},
     )
     assert ev_409.status_code == 409
@@ -132,6 +141,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
 
     ans_409 = client.post(
         f"/session/{session_id}/answer",
+        headers=hdr,
         json={"question_id": "DBMS-01", "transcript": "Normalization reduces redundancy.", "duration_seconds": 5.0},
     )
     assert ans_409.status_code == 409
@@ -141,6 +151,7 @@ def test_event_debounce_warnings_auto_termination_and_409_rejects(
     with patch("app.routers.session.load_monitor_config", return_value=cfg):
         frame_409 = client.post(
             f"/session/{session_id}/frame",
+            headers=hdr,
             files={"frame": ("normal.jpg", normal_bytes, "image/jpeg")},
         )
     assert frame_409.status_code == 409
@@ -160,7 +171,9 @@ def test_monitor_episode_counting_across_frames_clear_and_cooldown(
 ) -> None:
     """Continuous monitor flag counts once per episode; restarts after clear or 5s cooldown."""
     client, _, cfg = violation_client
-    session_id = start_assigned_session(client, "stu-ep-1", "dbms-quick")["session_id"]
+    ep_started = start_assigned_session(client, "stu-ep-1", "dbms-quick")
+    session_id = ep_started["session_id"]
+    ep_hdr = {"X-Session-Token": ep_started["session_token"]}
 
     normal_bytes = (ASSETS_DIR / "normal_face.jpg").read_bytes()
     with patch("app.routers.session.load_monitor_config", return_value=cfg):
@@ -197,11 +210,13 @@ def test_monitor_episode_counting_across_frames_clear_and_cooldown(
         ):
             f1 = client.post(
                 f"/session/{session_id}/frame",
+                headers=ep_hdr,
                 files={"frame": ("f1.jpg", normal_bytes, "image/jpeg")},
             ).json()
             assert f1["violation_count"] == 1
             f2 = client.post(
                 f"/session/{session_id}/frame",
+                headers=ep_hdr,
                 files={"frame": ("f2.jpg", normal_bytes, "image/jpeg")},
             ).json()
             assert f2["violation_count"] == 1

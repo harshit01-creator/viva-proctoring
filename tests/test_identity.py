@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.database import Base, get_db
 from app.identity import IdentityConfig, verify_identity
 from app.main import create_app
-from tests.conftest import assign_student_code, login_instructor, seed_fixture_question_bank
+from tests.conftest import assign_student_code, login_instructor, seed_fixture_question_bank, student_post_start
 from app.models import Session as SessionModel
 
 
@@ -143,8 +143,9 @@ def test_session_start_multipart_verified_and_blocked(
         "app.routers.session.verify_identity",
         return_value={"verified": True, "distance": 0.12, "threshold": 0.60, "reason": "ok"},
     ):
-        ok_resp = client.post(
-            "/session/start",
+        ok_resp = student_post_start(
+            client,
+            "stu-id-1",
             data={"student_id": "stu-id-1"},
             files={"frame": ("frame.jpg", img_bytes, "image/jpeg")},
         )
@@ -158,8 +159,9 @@ def test_session_start_multipart_verified_and_blocked(
         "app.routers.session.verify_identity",
         return_value={"verified": False, "distance": 0.92, "threshold": 0.60, "reason": "mismatch"},
     ):
-        blocked_resp = client.post(
-            "/session/start",
+        blocked_resp = student_post_start(
+            client,
+            "stu-id-2",
             data={"student_id": "stu-id-2"},
             files={"frame": ("frame.jpg", img_bytes, "image/jpeg")},
         )

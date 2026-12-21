@@ -41,6 +41,7 @@ data/uploads/
 data/incidents/
 data/models/
 tests/assets/identity/
+data/calibration*/
 data/calibration/
 data/calibration_v2/
 data/calibration_v2_new/
@@ -48,3 +49,11 @@ data/calibration_v2_old/
 data/calibration_v3/
 tests/assets/answers/
 data/model_answers_cache.json
+demo_photos/
+student_photos/
+student_list_demo.pdf
+demo_pack.pdf
+reports/
+*_report.html
+*_report.csv
+viva_sessions*.csv

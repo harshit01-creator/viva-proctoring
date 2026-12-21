@@ -103,6 +103,7 @@ def get_student_session_summary(db: OrmSession, student: Student) -> dict[str, A
         "current_attempt_number": int(getattr(student, "current_attempt_number", 1) or 1),
         "failed_face_attempts": int(getattr(student, "failed_face_attempts", 0) or 0),
         "face_locked": bool(getattr(student, "face_locked", False)),
+        "results_released": bool(getattr(student, "results_released", False)),
         "reaccess_grants": [
             {
                 "attempt_number": g.attempt_number,

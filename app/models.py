@@ -22,6 +22,7 @@ class Student(Base):
     current_attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     failed_face_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     face_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    results_released: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     window_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

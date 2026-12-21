@@ -28,6 +28,7 @@ from app.routers.dashboard import router as dashboard_router
 from app.routers.questions import router as questions_router
 from app.routers.router_status import router as router_status_router
 from app.routers.session import router as session_router
+from app.routers.student_portal import router as student_portal_router
 from app.routers.students import router as students_router
 from app.routers.v1 import router as v1_router
 from app.schemas import HealthResponse
@@ -106,6 +107,7 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(auth_router)
+    application.include_router(student_portal_router)
     application.include_router(session_router)
     application.include_router(router_status_router)
     application.include_router(dashboard_router)

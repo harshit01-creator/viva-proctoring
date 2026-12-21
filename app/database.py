@@ -97,6 +97,10 @@ def init_db() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE students ADD COLUMN face_locked BOOLEAN NOT NULL DEFAULT 0"
             )
+        if stu_cols and "results_released" not in stu_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE students ADD COLUMN results_released BOOLEAN NOT NULL DEFAULT 0"
+            )
         if stu_cols and "window_start" not in stu_cols:
             conn.exec_driver_sql("ALTER TABLE students ADD COLUMN window_start DATETIME")
         if stu_cols and "window_end" not in stu_cols:

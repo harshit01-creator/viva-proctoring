@@ -51,9 +51,9 @@ class SessionStartResponse(BaseModel):
 
 
 class StudentLookupRequest(BaseModel):
-    """Payload for ID-only student assignment lookup."""
+    """Optional payload for student assignment lookup (server resolves identity from student cookie)."""
 
-    student_id: str = Field(..., min_length=1)
+    student_id: str = Field(default="")
 
 
 AccessCodeLookupRequest = StudentLookupRequest
@@ -110,6 +110,7 @@ class StudentAssignmentOut(BaseModel):
     current_attempt_number: int = 1
     failed_face_attempts: int = 0
     face_locked: bool = False
+    results_released: bool = False
     reaccess_grants: list[dict[str, Any]] = Field(default_factory=list)
     window_start: str | None = None
     window_end: str | None = None
@@ -373,6 +374,7 @@ class StudentDetailResponse(BaseModel):
     current_attempt_number: int = 1
     failed_face_attempts: int = 0
     face_locked: bool = False
+    results_released: bool = False
     reaccess_grants: list[dict[str, Any]] = Field(default_factory=list)
     security_events: list[IncidentOut] = Field(default_factory=list)
     sessions: list[SessionSummaryOut]

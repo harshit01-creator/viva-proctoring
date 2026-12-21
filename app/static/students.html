@@ -393,6 +393,7 @@
             <td class="actions-col">
               <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
                 <button type="button" class="secondary" onclick="openEditModal('${esc(s.student_id)}')">Edit</button>
+                <button type="button" style="background:${s.results_released ? '#15803d' : '#64748b'};" onclick="toggleReleaseResults('${esc(s.student_id)}', ${s.results_released ? 'false' : 'true'})">Release results: ${s.results_released ? 'ON' : 'OFF'}</button>
                 <button type="button" style="background:#0f766e;" onclick="openReaccessModal('${esc(s.student_id)}')" ${canReaccess ? "" : "disabled"}>Grant Re-Access</button>
                 ${s.face_locked ? `<button type="button" class="danger" onclick="unlockFace('${esc(s.student_id)}')">Unlock Face</button>` : ""}
                 <button type="button" class="danger" onclick="openDeleteModal(['${esc(s.student_id)}'])">Delete student</button>
@@ -443,6 +444,15 @@
 
     async function unlockFace(studentId) {
       const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/unlock`, { method: "POST" });
+      if (res.ok) await loadStudents();
+    }
+
+    async function toggleReleaseResults(studentId, nextVal) {
+      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/release-results`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ released: Boolean(nextVal) }),
+      });
       if (res.ok) await loadStudents();
     }
 

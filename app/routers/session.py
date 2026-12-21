@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session as OrmSession
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.assignments import resolve_student_for_session_start
-from app.auth import require_instructor, require_student_session
+from app.auth import require_instructor, require_student_portal, require_student_session
 from app.copied_indicator import evaluate_copied_indicator, has_cached_model_answer
 from app.database import get_db
 from app.flow import (
@@ -310,11 +310,22 @@ def _save_upload_bytes(
 @router.post("/lookup", response_model=StudentLookupResponse)
 def lookup_assignment_by_id(
     payload: StudentLookupRequest,
+    cookie_student_id: str = Depends(require_student_portal),
     db: OrmSession = Depends(get_db),
 ) -> StudentLookupResponse:
-    """Validate Student ID and return read-only assignment metadata."""
+    """Return read-only assignment metadata strictly for the logged-in student cookie ID."""
+    sent_sid = (payload.student_id or "").strip()
+    if sent_sid and sent_sid != cookie_student_id:
+        from app.assignments import _record_security_incident
+
+        _record_security_incident(
+            db,
+            student_id=cookie_student_id,
+            incident_type="tamper_attempt",
+            detail={"field": "student_id", "sent": sent_sid, "assigned": cookie_student_id, "endpoint": "/session/lookup"},
+        )
     student = resolve_student_for_session_start(
-        db, payload.student_id, log_failures=False
+        db, cookie_student_id, log_failures=False
     )
     eff_qs, is_auto = resolve_effective_question_set(db, student.question_set_id)
     eff_qset_id = eff_qs.id if eff_qs is not None else (student.question_set_id or "")
@@ -343,9 +354,14 @@ def _detect_tamper_attempt(
     sent_question_set_id: str | None,
     sent_attempt: str | None = None,
     effective_question_set_id: str | None = None,
+    sent_student_id: str | None = None,
+    cookie_student_id: str | None = None,
 ) -> dict[str, object] | None:
-    """Return tamper metadata if client attempted to override assigned name, paper, or attempt."""
+    """Return tamper metadata if client attempted to override assigned ID, name, paper, or attempt."""
     mismatches: dict[str, dict[str, str]] = {}
+    expected_sid = cookie_student_id or student.id
+    if sent_student_id and sent_student_id.strip() and sent_student_id.strip() != expected_sid:
+        mismatches["student_id"] = {"sent": sent_student_id.strip(), "assigned": expected_sid}
     if sent_name and sent_name.strip() and sent_name.strip() != student.name:
         mismatches["name"] = {"sent": sent_name.strip(), "assigned": student.name}
     expected_set = effective_question_set_id or student.question_set_id
@@ -373,18 +389,20 @@ def _detect_tamper_attempt(
 @router.post("/start", response_model=SessionStartResponse)
 async def start_session(
     request: Request,
+    cookie_student_id: str = Depends(require_student_portal),
     db: OrmSession = Depends(get_db),
 ) -> SessionStartResponse:
-    """Verify student_id + live face match against instructor reference photo before starting."""
+    """Verify student cookie ID + live face match against instructor reference photo before starting."""
     content_type = request.headers.get("content-type", "").lower()
     if "multipart/form-data" not in content_type:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="multipart/form-data with student_id and webcam frame is required.",
+            detail="multipart/form-data with webcam frame is required.",
         )
 
     form = await request.form()
-    student_id = str(form.get("student_id") or "").strip()
+    sent_student_id = str(form.get("student_id") or "").strip() or None
+    student_id = cookie_student_id
     sent_name = str(form.get("name") or form.get("student_name") or "").strip() or None
     sent_qset = str(form.get("question_set_id") or "").strip() or None
     sent_attempt = str(form.get("attempt_number") or "").strip() or None
@@ -409,7 +427,13 @@ async def start_session(
     eff_qs, is_auto = resolve_effective_question_set(db, student.question_set_id)
     eff_qset_id = eff_qs.id if eff_qs is not None else (student.question_set_id or "")
     tamper_info = _detect_tamper_attempt(
-        student, sent_name, sent_qset, sent_attempt, effective_question_set_id=eff_qset_id
+        student,
+        sent_name,
+        sent_qset,
+        sent_attempt,
+        effective_question_set_id=eff_qset_id,
+        sent_student_id=sent_student_id,
+        cookie_student_id=cookie_student_id,
     )
 
     enroll_path = Path(student.enrollment_photo_path or "")

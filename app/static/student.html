@@ -79,6 +79,16 @@
         loadStudent();
       }
     }
+    async function toggleReleaseResults(studentId, nextVal) {
+      const res = await fetch(`/api/students/${encodeURIComponent(studentId)}/release-results`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ released: Boolean(nextVal) }),
+      });
+      if (res.ok) {
+        loadStudent();
+      }
+    }
     async function loadStudent() {
       const parts = window.location.pathname.split("/");
       const studentId = decodeURIComponent(parts[parts.length - 1] || "");
@@ -104,7 +114,10 @@
         `<div><strong>Assigned Question Set:</strong> ${esc(data.question_set_display || `${data.question_set_label || data.question_set_id || "-"} (v${Number(data.question_set_version || 1)})`)} &bull; <strong>Attempt Progress:</strong> ${Number(data.current_attempt_number || 1)} / ${Number(data.max_attempts || 2)}</div>` +
         `<div><strong>Total Sessions:</strong> ${(data.sessions || []).length}</div>` +
         `</div>` +
-        `<div><button type="button" style="background:#dc2626;color:#fff;border:none;padding:0.45rem 0.85rem;border-radius:6px;cursor:pointer;font-weight:600;" onclick="openSingleDeleteModal('${esc(data.student_id)}')">Delete student</button></div>` +
+        `<div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">` +
+        `<button type="button" style="background:${data.results_released ? '#15803d' : '#64748b'};color:#fff;border:none;padding:0.45rem 0.85rem;border-radius:6px;cursor:pointer;font-weight:600;" onclick="toggleReleaseResults('${esc(data.student_id)}', ${data.results_released ? 'false' : 'true'})">Release results: ${data.results_released ? 'ON' : 'OFF'}</button>` +
+        `<button type="button" style="background:#dc2626;color:#fff;border:none;padding:0.45rem 0.85rem;border-radius:6px;cursor:pointer;font-weight:600;" onclick="openSingleDeleteModal('${esc(data.student_id)}')">Delete student</button>` +
+        `</div>` +
         `</div>`;
       const tbody = document.getElementById("sessions-body");
       tbody.innerHTML = (data.sessions || []).map(s => `

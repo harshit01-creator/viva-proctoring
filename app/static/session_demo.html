@@ -51,8 +51,13 @@
 </head>
 <body>
   <header>
-    <strong>Live Viva Session Demo (Webcam + Mic)</strong>
-    <a href="/dashboard">Back to Instructor Dashboard</a>
+    <strong>Live Viva Exam</strong>
+    <div style="display:flex;gap:0.75rem;align-items:center;">
+      <a href="/student">Back to Student Portal</a>
+      <form method="post" action="/logout" style="margin:0;">
+        <button type="submit" style="margin-top:0;background:#475569;">Logout</button>
+      </form>
+    </div>
   </header>
 
   <div id="violation-flash" class="violation-flash" aria-hidden="true"></div>
@@ -91,11 +96,11 @@
 
       <div class="form-row" style="grid-template-columns: 1fr auto; align-items: end; gap: 0.5rem;">
         <div>
-          <label for="student-id">Student ID</label>
-          <input id="student-id" value="" placeholder="e.g. 22CS042" autocomplete="off" required />
+          <label for="student-id">Student ID (from login)</label>
+          <input id="student-id" value="" placeholder="Loading signed-in Student ID..." autocomplete="off" readonly required />
         </div>
         <div>
-          <button id="btn-lookup-id" type="button" class="secondary" onclick="lookupStudentId()">Verify ID</button>
+          <button id="btn-lookup-id" type="button" class="secondary" onclick="lookupStudentId()">Refresh Info</button>
         </div>
       </div>
 
@@ -495,18 +500,17 @@
     }
 
     async function lookupStudentId() {
-      const studentId = document.getElementById("student-id").value.trim();
       const statusDiv = document.getElementById("identity-status");
-      if (!studentId) {
-        resetAssignmentReadonly();
-        statusDiv.innerHTML = `<span class="flag-pill">Student ID is required.</span>`;
-        return null;
-      }
+      const studentIdEl = document.getElementById("student-id");
       const res = await fetch("/session/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ student_id: studentId }),
+        body: JSON.stringify({ student_id: (studentIdEl.value || "").trim() }),
       });
+      if (res.status === 401 || res.status === 403) {
+        window.location.href = "/";
+        return null;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         resetAssignmentReadonly();
@@ -515,11 +519,12 @@
         return null;
       }
       loadedAssignment = data;
+      studentIdEl.value = data.student_id;
       document.getElementById("assigned-student-name").textContent = data.name;
       const setLabel = data.question_set_label || data.question_set_id || "-";
       document.getElementById("assigned-question-set").textContent = `${setLabel} (${data.question_count} questions)`;
       document.getElementById("assigned-attempt").textContent = `${data.attempt_number} / ${data.max_attempts}`;
-      statusDiv.innerHTML = `<span class="ok-pill">ID verified — center your face in the preview and click Start Session.</span>`;
+      statusDiv.innerHTML = `<span class="ok-pill">Signed in as ${data.student_id} — center your face and click Start Session.</span>`;
       return loadedAssignment;
     }
 
@@ -965,12 +970,7 @@
 
     initMedia();
     loadLiveConfig();
-    const urlParams = new URLSearchParams(window.location.search);
-    const urlSid = urlParams.get("student_id");
-    if (urlSid) {
-      document.getElementById("student-id").value = urlSid.trim();
-      lookupStudentId();
-    }
+    lookupStudentId();
   </script>
 </body>
 </html>

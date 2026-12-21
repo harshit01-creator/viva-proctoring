@@ -12,7 +12,7 @@ import secrets
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session as OrmSession
 
 from app.auth import require_instructor
@@ -384,6 +384,7 @@ def get_student_detail(student_id: str, db: OrmSession = Depends(get_db)) -> Stu
         current_attempt_number=int(getattr(student, "current_attempt_number", 1) or 1) if student else 1,
         failed_face_attempts=int(getattr(student, "failed_face_attempts", 0) or 0) if student else 0,
         face_locked=bool(getattr(student, "face_locked", False)) if student else False,
+        results_released=bool(getattr(student, "results_released", False)) if student else False,
         reaccess_grants=[
             {
                 "attempt_number": g.attempt_number,
@@ -412,11 +413,10 @@ def instructor_dashboard() -> HTMLResponse:
     return HTMLResponse(content=html_text)
 
 
-@router.get("/dashboard/session-demo", response_class=HTMLResponse)
-def live_session_demo() -> HTMLResponse:
-    """Serve the offline browser webcam/mic live proctoring demo screen (student portal)."""
-    html_text = (STATIC_DIR / "session_demo.html").read_text(encoding="utf-8")
-    return HTMLResponse(content=html_text)
+@router.get("/dashboard/session-demo")
+def legacy_session_demo_redirect() -> RedirectResponse:
+    """Redirect legacy /dashboard/session-demo path to /exam (requires student cookie)."""
+    return RedirectResponse(url="/exam", status_code=status.HTTP_302_FOUND)
 
 
 @router.get("/dashboard/tools", response_class=HTMLResponse, dependencies=[Depends(require_instructor)])

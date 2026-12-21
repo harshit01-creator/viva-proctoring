@@ -265,6 +265,7 @@ async def update_student_assignment(
         win_end_raw = form.get("window_end")
         if "max_attempts" in form and str(form.get("max_attempts") or "").strip():
             raw_max_attempts = str(form.get("max_attempts")).strip()
+        raw_release = form.get("results_released") if "results_released" in form else "__UNCHANGED__"
         photo_upload = form.get("enrollment_photo")
         if photo_upload is not None and getattr(photo_upload, "filename", None):
             new_photo_path = _validate_and_save_reference_photo(photo_upload, student.id)
@@ -278,6 +279,7 @@ async def update_student_assignment(
         win_end_raw = payload.get("window_end") if "window_end" in payload else "__UNCHANGED__"
         if "max_attempts" in payload and payload.get("max_attempts") is not None:
             raw_max_attempts = str(payload.get("max_attempts")).strip()
+        raw_release = payload.get("results_released") if "results_released" in payload else "__UNCHANGED__"
 
     if new_qset:
         matched_qs = resolve_question_set(db, new_qset)
@@ -342,6 +344,12 @@ async def update_student_assignment(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="window_end must be after window_start.",
         )
+
+    if raw_release != "__UNCHANGED__":
+        if isinstance(raw_release, bool):
+            student.results_released = raw_release
+        else:
+            student.results_released = str(raw_release).strip().lower() in ("1", "true", "yes", "on")
 
     db.commit()
     db.refresh(student)
@@ -566,6 +574,29 @@ def unlock_student_face_lock(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
     student.face_locked = False
     student.failed_face_attempts = 0
+    db.commit()
+    db.refresh(student)
+    return StudentAssignmentOut.model_validate(get_student_session_summary(db, student))
+
+
+@router.post("/api/students/{student_id}/release-results", response_model=StudentAssignmentOut)
+async def toggle_student_results_released(
+    student_id: str,
+    request: Request,
+    db: OrmSession = Depends(get_db),
+) -> StudentAssignmentOut:
+    """Toggle whether the student may view their viva scores on /student (default False)."""
+    student = db.get(Student, student_id)
+    if student is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student '{student_id}' not found.")
+    payload = await request.json()
+    if "released" in payload:
+        released_val = bool(payload.get("released"))
+    elif "results_released" in payload:
+        released_val = bool(payload.get("results_released"))
+    else:
+        released_val = not bool(getattr(student, "results_released", False))
+    student.results_released = released_val
     db.commit()
     db.refresh(student)
     return StudentAssignmentOut.model_validate(get_student_session_summary(db, student))
